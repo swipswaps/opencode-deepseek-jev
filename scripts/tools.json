@@ -1,5 +1,90 @@
 [
   {
+    "id": "host-access-probe",
+    "title": "Probe why the container cannot ssh/docker to the host",
+    "where": "both",
+    "purpose": "Read-only capability probe: checks ssh, /tmp/sshroot, the container key, docker/socket; prints the host-side commands for the host/policy items. Explains that a missing client (not a missing key) is the usual blocker.",
+    "commands": [
+      "bash scripts/host-access-probe.sh",
+      "bash scripts/host-access-probe.sh --self-test"
+    ]
+  },
+  {
+    "id": "ux-audit",
+    "title": "Playwright UX audit for :5099/app",
+    "where": "host",
+    "purpose": "Desktop/mobile screenshots and metrics (overflow, headings, card alignment, small targets, Lineage nodes/table, console errors) for #overview and #lineage. Runs in the pinned official Playwright image via docker/playwright.yml or against a host Chrome over CDP; auth from OPENCODE_SERVER_PASSWORD; never prints it.",
+    "commands": [
+      "docker compose -f docker/playwright.yml run --rm playwright",
+      "node scripts/ux-audit.mjs --url https://10.100.0.24:5099/app/ --out data/observability/ux-audit",
+      "CDP_URL=http://127.0.0.1:9222 node scripts/ux-audit.mjs"
+    ]
+  },
+  {
+    "id": "lineage",
+    "title": "Failure/win lineage at :5099/app/#lineage",
+    "where": "host",
+    "purpose": "Builds the derived failure/win graph and the signature triage from guard.log, observability.db ledger, learned-paths (chat DB), learned-rules, and a live tail of the last 400 chat parts. Triage closes by a later win, catches guard blocks, accepts test/agent paths and monitor advisories, and counts all events before the 500-node graph cap. GET /api/lineage serves counts + triage; the React view shows outstanding signatures separately from failure events. Read-only.",
+    "commands": [
+      "node scripts/lineage.mjs --self-test",
+      "node scripts/lineage.mjs --triage",
+      "node scripts/lineage.mjs --write",
+      "node scripts/lineage.mjs --stdout"
+    ]
+  },
+  {
+    "id": "response-gate",
+    "title": "Enforce the response rules on the latest assistant text",
+    "where": "container",
+    "purpose": "Extracts the latest assistant text (joins message.role=assistant), runs check-actionable and check-command-paths --target host --no-exists, and enforces the octothorpe rule: findings are #-prefixed, text/output fences contain only # comments, and bash/sh fences pass bash -n. Exits 1 on findings; reports line numbers, not text. test-hygiene runs its self-test.",
+    "commands": [
+      "python3 scripts/response-gate.py --self-test",
+      "python3 scripts/response-gate.py",
+      "python3 scripts/response-gate.py --text draft.md"
+    ]
+  },
+  {
+    "id": "check-actionable",
+    "title": "Detect prose-only recommendations",
+    "where": "container",
+    "purpose": "Scans a message/file for actionable list items that carry no fenced block, script path, or line-leading command. Enforces RULES #88 and the typed-must-be-scripted contract: a recommendation the operator can type must be runnable. Heuristic; exit 1 on findings, 0 clean.",
+    "commands": [
+      "python3 scripts/check-actionable.py <file>",
+      "python3 scripts/check-actionable.py --self-test"
+    ]
+  },
+  {
+    "id": "check-command-paths",
+    "title": "Detect host/container path mismatches in commands",
+    "where": "both",
+    "purpose": "Flags absolute command paths that cannot exist on the target, including the container-only /workspace root handed to a host shell. Checks fences, inline code, and command lines; reads data/observability/learned-paths.json by default for --target host and refuses a container-only input fixture. The refusal hint is paste-safe: comment lines plus one runnable command.",
+    "commands": [
+      "python3 scripts/check-command-paths.py --target host <file>",
+      "python3 scripts/check-command-paths.py --self-test"
+    ]
+  },
+  {
+    "id": "learn-paths",
+    "title": "Mine path failures and wins from the session DB",
+    "where": "container",
+    "purpose": "Extracts paths named in No such file/can't open file/command not found, groups them by root, and records container-only roots plus a portable win ledger in data/observability/learned-paths.json. Prints a count heartbeat on a TTY (--progress forces, --quiet disables) so a long DB scan is visible. The checker consumes the roots, so a repeated host/container mistake is blocked next time.",
+    "commands": [
+      "python3 scripts/learn-paths.py --since-days 30 --write",
+      "python3 scripts/learn-paths.py --self-test"
+    ]
+  },
+  {
+    "id": "learn-loop",
+    "title": "Regenerate learned advisories from the corpus",
+    "where": "container",
+    "purpose": "One command that runs learn-paths.py and learn-rules.py over the opencode DB, writes the learned files the checker and guard read, and never advances a gate cursor. Run after a failure or a win so the next session starts from evidence.",
+    "commands": [
+      "./scripts/learn-loop.sh",
+      "./scripts/learn-loop.sh --write --since-days 30",
+      "./scripts/learn-loop.sh --self-test"
+    ]
+  },
+  {
     "id": "harvest",
     "title": "URL harvest with provenance",
     "where": "container",
@@ -1943,6 +2028,98 @@
       "python3 scripts/self-test-contract.py --check",
       "python3 scripts/self-test-contract.py --trace guard-health.sh",
       "python3 scripts/self-test-contract.py --self-test"
+    ]
+  },
+  {
+    "id": "audit-source",
+    "title": "Scan any checkout for code-execution bypasses",
+    "where": "both",
+    "purpose": "Points the existing constraint classifier at an external checkout so subprocess.run/getoutput/call/check_output, os.system, and shell=True are flagged before closeout. Defaults to those process-execution constructs; --all applies this repo's full shell hygiene set. Self-test proves a code hit is flagged and a prose mention is ignored. Closes the 2026-11-26 foil.cfd miss where every scanner defaulted to this repo's scripts/*.sh.",
+    "commands": [
+      "bash scripts/audit-source.sh /audit/foil-cfd-site",
+      "bash scripts/audit-source.sh /audit/foil-cfd-site/backend --quiet",
+      "bash scripts/audit-source.sh --self-test"
+    ]
+  },
+  {
+    "id": "source-guard",
+    "title": "Vendor a source scanner into any repository",
+    "where": "both",
+    "purpose": "Standalone, stdlib-only scanner for process-execution constructs in source: subprocess dot run/call/check_call/check_output/getoutput, os.system, os.popen, shell-assign true, getattr(subprocess, run), and from subprocess import run. Skips comment-only lines and ignored build dirs. --ext limits the scan; --json is machine-readable; --self-test proves a bad file is flagged and a comment/Popen is not. The portable form used by the pre-push hook and CI.",
+    "commands": [
+      "python3 scripts/source-guard.py .",
+      "python3 scripts/source-guard.py scripts --ext .py,.sh",
+      "python3 scripts/source-guard.py --self-test"
+    ]
+  },
+  {
+    "id": "install-source-guard",
+    "title": "Install the source guard in any repository",
+    "where": "both",
+    "purpose": "Vendors source-guard.py into a target repo, writes a pre-push hook, sets core.hooksPath=.githooks, and with --ci github adds a Source guard workflow. Dry run by default; --apply writes. The hook blocks a local push, CI is the backstop after a bypass, and branch protection should require the source-guard check. Self-test proves the hook blocks a banned file and allows the Popen form.",
+    "commands": [
+      "bash scripts/install-source-guard.sh --repo /path/to/repo",
+      "bash scripts/install-source-guard.sh --repo /path/to/repo --ci github --apply",
+      "bash scripts/install-source-guard.sh --self-test"
+    ]
+  },
+  {
+    "id": "tailnet-policy",
+    "title": "Print the full foil tailnet policy and JSON editor URL",
+    "where": "both",
+    "purpose": "Prints the canonical docs/foil-tailnet-acl-2026-11-27.json as a complete file, never a partial snippet, and the direct Tailscale JSON editor URL. --check validates the tag owner and grant with the agent-host-ops acl_check.py, which tolerates huJSON comments and trailing commas. --copy puts the exact file on the X11 or Wayland clipboard so the editor paste cannot lose the first line or include status output. The file keeps the allow-all grant and adds the member-to-member tcp:22 SSH grant for the pre-lockdown step.",
+    "commands": [
+      "bash scripts/tailnet-policy.sh",
+      "bash scripts/tailnet-policy.sh --copy",
+      "bash scripts/tailnet-policy.sh --raw",
+      "bash scripts/tailnet-policy.sh --check"
+    ]
+  },
+  {
+    "id": "tailnet-ssh-check",
+    "title": "Telemetry for the tailnet SSH path",
+    "where": "both",
+    "purpose": "Run on the client, not the server: prints target, key fingerprint, TCP port 22 reachability, SSH exit code, elapsed time, and full stderr; labels the host certificate-principal warning as non-fatal when the authenticated exit is 0. TS_SSH_HOST, TS_SSH_USER, TS_SSH_KEY, TS_SSH_PORT, and TS_SSH_TIMEOUT override the defaults.",
+    "commands": [
+      "bash scripts/tailnet-ssh-check.sh",
+      "TS_SSH_HOST=10.100.0.24 bash scripts/tailnet-ssh-check.sh"
+    ]
+  },
+  {
+    "id": "tailnet-acl-check",
+    "title": "Verify the Tailscale ACL and the key's tailnet",
+    "where": "both",
+    "purpose": "Repo entry point for the agent-host-ops checker. --devices prints the key's device list and the expected foil tailnet, so a key scoped to the Google tailnet is caught before an ACL edit; --check validates tag:server and the grant; --self-test covers the huJSON parser and the wrong-tailnet fixture. Reads TS_API_KEY or --key-file and never prints the key.",
+    "commands": [
+      "bash scripts/tailnet-acl-check.sh --devices --prompt-key",
+      "bash scripts/tailnet-acl-check.sh --check --prompt-key",
+      "bash scripts/tailnet-acl-check.sh --self-test"
+    ]
+  },
+  {
+    "id": "selfheal-monitor",
+    "title": "Self-healing monitor for the JEF/foil stack",
+    "where": "both",
+    "purpose": "One pass over the guard, last gate, doc budget, source guard, tailnet policy, :5099 dashboard, host tailnet identity, optional key/ACL, and the foil secure-origin audit. --apply safely restarts the dashboard, same-origin proxy, reapplies the 8443 Serve mapping, and turns Funnel off. Guard reloads, ACL edits, account switches, and key creation remain operator actions. --json, --loop, --sample, --self-test.",
+    "commands": [
+      "bash scripts/selfheal-monitor.sh",
+      "bash scripts/selfheal-monitor.sh --apply",
+      "bash scripts/selfheal-monitor.sh --json",
+      "bash scripts/selfheal-monitor.sh --loop 300 --sample 10",
+      "bash scripts/selfheal-monitor.sh --self-test"
+    ]
+  },
+  {
+    "id": "stack-diagnostics",
+    "title": "Layered, provenance-first stack diagnostics",
+    "where": "both",
+    "purpose": "Collects host, tailnet, edge, app, guard, agent, chat_db, and gates layers. Every item has where (layer), what (value), why (evidence), source (command/file/DB query), status, and latency. --write persists diagnostics.json for the D3 Lineage view and observability.db:diagnostics; --watch repeats. Reads the opencode chat DB read-only and links the latest session id; never prints secrets. Container runs mark host-only probes SKIP.",
+    "commands": [
+      "python3 scripts/stack-diagnostics.py",
+      "python3 scripts/stack-diagnostics.py --json",
+      "python3 scripts/stack-diagnostics.py --write",
+      "python3 scripts/stack-diagnostics.py --watch 10",
+      "python3 scripts/stack-diagnostics.py --self-test"
     ]
   }
 ]

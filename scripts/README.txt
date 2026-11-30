@@ -337,6 +337,82 @@ audit-tool-calls.py
     Prints counts, sessions, samples, the sanctioned substitute. --recent N,
     --json, --fail.
 
+audit-source.sh
+    Points the same classifier at any checkout, including an external repo, so
+    a closeout can prove the source is clean before it is pushed. Defaults to
+    code-execution constructs (subprocess.run/getoutput/call/check_output,
+    os.system, shell=True); --all applies this repo's full shell hygiene set.
+    Skips node_modules/.git/dist/build/__pycache__/.repair-backups. --quiet,
+    --self-test (flags a code hit, ignores a prose mention). The foil.cfd
+    backend was the 2026-11-26 miss this closes.
+
+tailnet-policy.sh
+    Prints the complete foil tailnet policy from
+    docs/foil-tailnet-acl-2026-11-27.json and the direct JSON editor URL
+    (https://console.tailscale.com/admin/acls/file). --check validates the
+    tag owner and grant with the agent-host-ops acl_check.py; huJSON comments
+    and trailing commas are accepted. --copy puts the exact file on the X11
+    or Wayland clipboard so the editor paste cannot lose the first line or
+    include status output; --raw prints only the file. The default prints the
+    absolute file path and the exact xclip command. Deliver the whole file,
+    never a partial snippet. The file keeps the allow-all grant and adds the
+    member-to-member tcp:22 SSH grant for the pre-lockdown step.
+
+tailnet-ssh-check.sh
+    Run on the client (the connecting machine), not the server. Prints the
+    target, key fingerprint, TCP port 22 reachability, SSH exit code, elapsed
+    time, and the full stderr. A host certificate-principal warning is labelled
+    non-fatal when the authenticated exit is 0; a failure prints the exact
+    stderr and result=FAIL. TS_SSH_HOST, TS_SSH_USER, TS_SSH_KEY, TS_SSH_PORT,
+    and TS_SSH_TIMEOUT override the defaults, so the same probe can test the
+    tailnet name or the Nebula address.
+
+tailnet-acl-check.sh
+    Repo entry point for the agent-host-ops checker. --devices --prompt-key prompts for the key and prints the
+    key's devices and the expected foil tailnet (swipswaps.github with ws24
+    100.119.125.16 and the client 100.70.43.78); a device list with only
+    fedora 100.95.53.23 is the Google tailnet, not the foil tailnet. --check --prompt-key validates tag:server and the grant; --self-test covers the huJSON parser
+    and the wrong-tailnet fixture. Reads TS_API_KEY or --key-file and never
+    prints the key.
+
+selfheal-monitor.sh
+    One pass over the guard, last gate, doc budget, source guard, tailnet
+    policy, :5099 dashboard, host tailnet identity, optional key/ACL, and the
+    foil secure-origin audit. Dry run by default; --apply safely restarts the
+    dashboard, same-origin proxy, reapplies Serve 8443, and turns Funnel off.
+    It never restarts the guard/agent, edits the ACL, switches accounts, or
+    creates/revokes keys. --json, --loop SECONDS, --self-test. For the live ACL
+    key checks, set TS_KEY_FILE to a 0600 file or TS_API_KEY in the environment.
+
+stack-diagnostics.py
+    Layered, provenance-first diagnostics. Layers: host (load, memory, disk,
+    pressure, uptime), tailnet (identity, peers, Serve, Funnel), edge
+    (dashboard/proxy/backend code and latency, listener PIDs), app (backend
+    health JSON, secure origin), guard (loaded/file hashes, stale, recent
+    verdicts, global copy), agent (latest chat DB session, context budget,
+    cost), chat_db (lineage counts and open signatures), and gates/actions
+    (latest selfheal records). Every item has where, what, why, source,
+    status, and latency. --write persists diagnostics.json for the D3 Lineage
+    and observability.db:diagnostics; --watch repeats. The opencode chat DB is
+    read-only; its session id is linked, never written. --json, --quiet,
+    --self-test.
+source-guard.py
+    Standalone, stdlib-only scanner for process-execution constructs in source
+    (subprocess dot run/call/check_call/check_output/getoutput, os.system,
+    os.popen, shell-assign true, getattr(subprocess, run), and from subprocess
+    import run). Skips comment-only lines and build dirs; --ext limits the
+    extensions, --json is machine-readable, --self-test proves a bad file is
+    flagged and a comment/Popen is not. This is the copy vendored into other
+    repos by install-source-guard.sh.
+
+install-source-guard.sh
+    Installs source-guard.py into any git worktree: vendors the scanner under
+    .github/scripts, writes an executable .githooks/pre-push, sets
+    core.hooksPath=.githooks, and with --ci github writes a Source guard
+    workflow. Dry run by default; --apply writes. The hook blocks a local push;
+    CI is the backstop after --no-verify, and branch protection should require
+    the source-guard check. --self-test proves both outcomes.
+
 tool-call-contract-gate.py
     New-hits ratchet over the same matcher: seeds the baseline on a session's
     first run, fails closed when the current session's count grows, records a

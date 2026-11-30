@@ -1,0 +1,22 @@
+# docker/playwright.yml — reproducible Playwright for the :5099/app audit.
+# The browser libraries are the image's responsibility, not an ad-hoc apt list.
+# Run on the host:
+#   docker compose -f docker/playwright.yml run --rm playwright
+# The app is reached through network_mode: host; OPENCODE_SERVER_PASSWORD comes from the host shell.
+services:
+  playwright:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    network_mode: host
+    working_dir: /work
+    volumes:
+      - ..:/work
+    environment:
+      # Pass the same password the dashboard uses from the host shell.
+      - OPENCODE_SERVER_PASSWORD
+    command:
+      - node
+      - scripts/ux-audit.mjs
+      - --url
+      - https://10.100.0.24:5099/app/
+      - --out
+      - /work/data/observability/ux-audit

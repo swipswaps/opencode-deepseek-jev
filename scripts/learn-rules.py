@@ -61,11 +61,18 @@ def signature(err: str) -> str:
 
 def shape(tool: str, cmd: str) -> str:
     if tool == "bash" and cmd:
-        for tok in cmd.strip().split():
+        toks = cmd.strip().split()
+        first = None
+        for tok in toks:
             if "=" in tok and not tok.startswith("-"):
                 continue
-            return tok
-        return "bash"
+            first = tok
+            break
+        if first == "kill":
+            rest = toks[toks.index(first) + 1:]
+            if rest and rest[0].startswith("-") and rest[0] not in ("-l", "-n"):
+                return "kill-signal"
+        return first or "bash"
     return tool or "?"
 
 
@@ -120,7 +127,11 @@ def learn(parts: list[dict], min_total: int, fail_rate: float, ok_rate: float) -
         shapes.append({"shape": s, "total": n, "errors": e, "rate": (e / n) if n else 0.0})
     shapes.sort(key=lambda x: (-x["rate"], -x["total"]))
 
-    avoid = [x for x in shapes if x["total"] >= min_total and x["rate"] >= fail_rate]
+    # A bare PID kill is blocked deterministically by the guard; learning it as
+    # an advisory only creates a stale open signature. Signal kills are safe and
+    # are tracked separately as kill-signal.
+    ENFORCED_SHAPES = {"kill"}
+    avoid = [x for x in shapes if x["total"] >= min_total and x["rate"] >= fail_rate and x["shape"] not in ENFORCED_SHAPES]
     prefer = [x for x in shapes if x["total"] >= min_total and x["rate"] <= ok_rate]
 
     rec = []
@@ -175,6 +186,10 @@ def self_test() -> int:
          "command": None, "error": "JEV_API_KEY rejected"},
         {"session": "s", "ts": 4, "tool": "jev-review_jev_review", "status": "error",
          "command": None, "error": "JEV_API_KEY rejected"},
+        {"session": "s", "ts": 5, "tool": "bash", "status": "error",
+         "command": "kill 1234", "error": "blacklist-guard blocked this command"},
+        {"session": "s", "ts": 6, "tool": "bash", "status": "completed",
+         "command": "kill -TERM 1234", "error": None},
     ]
     r = learn(parts, min_total=1, fail_rate=0.5, ok_rate=0.1)
     checks = [
@@ -185,6 +200,12 @@ def self_test() -> int:
         ("grep is preferred", any(x["shape"] == "grep" for x in r["prefer"])),
         ("signature normalises the message",
          signature("fail /a/b 42") == "fail PATH N"),
+        ("signal kill is not the bare kill shape",
+         shape("bash", "kill -TERM 1234") == "kill-signal"),
+        ("bare kill remains its own shape",
+         shape("bash", "kill 1234") == "kill"),
+        ("enforced bare kill is not an advisory",
+         not any(x["shape"] == "kill" for x in r["avoid"])),
     ]
     fails = 0
     for name, ok in checks:

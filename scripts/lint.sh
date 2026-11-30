@@ -151,6 +151,19 @@ main() {
         skip 'scan-constraints.py not available'
     fi
 
+    if [ -f "$REPO/scripts/source-guard.py" ] && have python3; then
+        if python3 "$REPO/scripts/source-guard.py" "$REPO/scripts" \
+                --quiet --ext .py,.sh >/dev/null; then
+            ok 'source-guard: no process-execution constructs (scripts .py/.sh)'
+        else
+            bad 'source-guard: process-execution constructs (scripts .py/.sh)'
+            python3 "$REPO/scripts/source-guard.py" "$REPO/scripts" \
+                --ext .py,.sh | head -12
+        fi
+    else
+        skip 'source-guard.py not available'
+    fi
+
     local v=""
     for f in "$REPO"/scripts/*.sh; do
         [ -f "$f" ] || continue

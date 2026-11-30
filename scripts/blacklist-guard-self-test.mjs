@@ -3,8 +3,9 @@
 // Imported by test-hygiene.sh. Kept as .mjs (not .sh) so the literal patterns
 // under test do not trip lint.sh's RULES grep over scripts/*.sh. The plugin
 // file is ESM (see .opencode/package.json {"type":"module"}).
-import { inspect, stripQuotes, remediate2devnull, innerScripts, BlacklistGuard, injectionVerdict, remediateProse } from "../.opencode/plugins/blacklist-guard.js";
+import { inspect, stripQuotes, remediate2devnull, innerScripts, BlacklistGuard, injectionVerdict, remediateProse, actionableAdvice } from "../.opencode/plugins/blacklist-guard.js";
 import { readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const has = (cmd, name) => inspect(cmd).some((h) => h.name === name);
 
@@ -47,6 +48,9 @@ const cases = [
   ["set -o pipefail", "set -e", false],
   ["echo 'set -e'", "set -e", false],
   ["exit 1", "exit 1", true],
+  ["  exit 1", "exit 1", true],
+  ["\n  exit 1", "exit 1", true],
+  ["grep '  exit 1' f", "exit 1", false],
   ["exit 0", "exit 1", false],
   ["grep 'exit 1' f", "exit 1", false],
   ["exit 2", "exit 2", true],
@@ -242,24 +246,55 @@ const multiSessionOk = typeof laterBefore === "function" && laterThrew;
 if (!multiSessionOk) fail++;
 console.log((multiSessionOk ? "  PASS " : "  FAIL ") + "a later session still gets a blocking hook (no process-global dedupe)");
 
-// edit pre-check: an `edit` whose oldString is absent must be recorded as an
-// advisory (the recurring "Could not find oldString" class), and a present
-// oldString must NOT add one.
+// edit pre-check: an absent oldString and an identical oldString/newString
+// must block before the tool call; a real edit must pass.
 const guardLogPath = tmp + "/data/observability/guard.log";
-const countAdvisory = () => (readFileSync(guardLogPath, "utf8").match(/"verdict":"advisory"/g) || []).length;
 const editTarget = tmp + "/edit-target.txt";
 writeFileSync(editTarget, "hello world\n");
-const adv0 = countAdvisory();
-await before({ tool: "edit", sessionID: "s" }, { args: { filePath: editTarget, oldString: "NOPE", newString: "x" } });
-const advMiss = countAdvisory();
-await before({ tool: "edit", sessionID: "s" }, { args: { filePath: editTarget, oldString: "hello", newString: "hi" } });
-const advHit = countAdvisory();
-const editMissOk = advMiss === adv0 + 1;
-const editHitOk = advHit === advMiss;
-if (!editMissOk) fail++;
-if (!editHitOk) fail++;
-console.log((editMissOk ? "  PASS " : "  FAIL ") + "edit oldString pre-check records an advisory when absent");
-console.log((editHitOk ? "  PASS " : "  FAIL ") + "edit pre-check is silent when oldString is present");
+const editBlocksBefore = (readFileSync(guardLogPath, "utf8").match(/"verdict":"block"/g) || []).length;
+let editMissThrew = false;
+try { await before({ tool: "edit", sessionID: "s" }, { args: { filePath: editTarget, oldString: "NOPE", newString: "x" } }); } catch { editMissThrew = true; }
+const editBlocksAfterMiss = (readFileSync(guardLogPath, "utf8").match(/"verdict":"block"/g) || []).length;
+let editHitThrew = false;
+try { await before({ tool: "edit", sessionID: "s" }, { args: { filePath: editTarget, oldString: "hello", newString: "hi" } }); } catch { editHitThrew = true; }
+let editSameThrew = false;
+try { await before({ tool: "edit", sessionID: "s" }, { args: { filePath: editTarget, oldString: "hello", newString: "hello" } }); } catch { editSameThrew = true; }
+const editLog = readFileSync(guardLogPath, "utf8");
+const editChecks = [
+  ["edit oldString absent blocks before the tool call", editMissThrew],
+  ["edit block is recorded in guard.log", editBlocksAfterMiss === editBlocksBefore + 1 && editLog.includes("edit oldString not found")],
+  ["edit with a present oldString passes", !editHitThrew],
+  ["identical oldString/newString blocks", editSameThrew && editLog.includes("oldString equals newString")],
+];
+for (const [name, ok] of editChecks) {
+  if (!ok) fail++;
+  console.log((ok ? "  PASS " : "  FAIL ") + name);
+}
+
+// Source writes: a banned process construct must block (not warn), a reviewed
+// Popen helper must pass, and prose must stay a warning. This is the foil.cfd
+// class: the content hit was visible but never stopped the change.
+const blocksBefore = (readFileSync(guardLogPath, "utf8").match(/"verdict":"block"/g) || []).length;
+const badSource = "import subprocess\n" + "subprocess" + ".run(['true'])\n";
+let sourceThrew = false;
+try { await before({ tool: "write", sessionID: "s" }, { args: { filePath: tmp + "/bad.py", content: badSource } }); } catch { sourceThrew = true; }
+const blocksAfter = (readFileSync(guardLogPath, "utf8").match(/"verdict":"block"/g) || []).length;
+const safeSource = "import subprocess\nproc = subprocess.Popen(['true'], stdout=subprocess.PIPE)\n";
+let safeThrew = false;
+try { await before({ tool: "write", sessionID: "s" }, { args: { filePath: tmp + "/safe.py", content: safeSource } }); } catch { safeThrew = true; }
+const proseSource = "The banned form is " + "subprocess" + ".run(...); use Popen.\n";
+let proseThrew = false;
+try { await before({ tool: "write", sessionID: "s" }, { args: { filePath: tmp + "/note.md", content: proseSource } }); } catch { proseThrew = true; }
+const sourceChecks = [
+  ["source write with banned process construct is blocked", sourceThrew],
+  ["source block is recorded in guard.log", blocksAfter === blocksBefore + 1],
+  ["Popen source write is allowed", !safeThrew],
+  ["prose mention stays a warning", !proseThrew],
+];
+for (const [name, ok] of sourceChecks) {
+  if (!ok) fail++;
+  console.log((ok ? "  PASS " : "  FAIL ") + name);
+}
 
 // fix -> advisory: the model must SEE the rewrite in the tool result, exactly
 // once, and a clean call must get no appended text. Without this the `fix`
@@ -351,6 +386,48 @@ const warnProse = remediateProse("```bash\nls 2>/dev/null\n```\n", "warn");
 const warnProseOk = warnProse.changed === false && warnProse.patterns.includes("2>/dev/null");
 if (!warnProseOk) fail++;
 console.log((warnProseOk ? "  PASS " : "  FAIL ") + "prose warn mode logs but does not rewrite");
+
+// Regression: a fenced block that is meant to be pasted must stay runnable.
+// The old English marker contained `(` and produced "syntax error near
+// unexpected token `('" for a closeout heredoc. Remediation must be a comment.
+const heredocProse = "```bash\nset -u\nif [ -d /x ]; then\n  exit 1\nfi\n```\n";
+const hr = remediateProse(heredocProse, "block");
+const hrBody = hr.text.replace(/^```[^\n]*\n/, "").replace(/```\s*$/, "");
+const hrTmp = "/tmp/blacklist-prose-selftest-" + process.pid + ".sh";
+let hrParses = true;
+try {
+  writeFileSync(hrTmp, hrBody);
+  execFileSync("bash", ["-n", hrTmp], { stdio: "pipe" });
+} catch {
+  hrParses = false;
+} finally {
+  rmSync(hrTmp, { force: true });
+}
+const hrOk = hr.changed && hrParses &&
+  !/\[blacklist-guard blocked/.test(hrBody) &&
+  /# blacklist-guard blocked/.test(hrBody);
+if (!hrOk) fail++;
+console.log((hrOk ? "  PASS " : "  FAIL ") +
+  "prose: fenced remediation stays shell-valid (comment, not marker)");
+
+// Prose-only advice: the 2026-11-26 review found three actionable bullets with
+// no command. The guard records the finding; the review detector fails on it.
+const proseOnly = [
+  "- Move or ignore `build_android_suw_dpc_auditor_next_v3.sh` before git add.",
+  "- ACL — apply the proposed `tag:server` policy in the console.",
+  "- Also: restart it to pick up the remediation.",
+].join("\n") + "\n";
+const adviceHits = actionableAdvice(proseOnly);
+const adviceOk = adviceHits.length === 3 &&
+  actionableAdvice("- Move it.\n\n```bash\nmv a b\n```\n").length === 0 &&
+  actionableAdvice("- Run `./scripts/x.sh` and paste it.\n").length === 0 &&
+  actionableAdvice("- `check-command-paths.py --self-test`: PASS\n").length === 0 &&
+  actionableAdvice("- Note that the funnel is off.\n").length === 0 &&
+  actionableAdvice("- Constraints: no `subprocess.run` (use Popen).\n").length === 0;
+if (!adviceOk) fail++;
+console.log((adviceOk ? "  PASS " : "  FAIL ") +
+  "prose: actionable bullets without a command are detected (3/3)");
+
 
 console.log("result: " + (fail ? "FAIL" : "PASS"));
 process.exit(fail ? 1 : 0);

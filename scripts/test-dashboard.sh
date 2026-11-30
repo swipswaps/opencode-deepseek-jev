@@ -61,11 +61,17 @@ main() {
         return 2
     fi
 
-    local db="$REPO/data/opencode/opencode.db"
+    local db="${TEST_DASH_DB:-$REPO/data/opencode/opencode.db}"
+    if [ ! -f "$db" ] && [ -x "$REPO/scripts/db-path.sh" ]; then
+        local resolved
+        resolved=$("$REPO/scripts/db-path.sh" 2>&1)
+        if [ -f "$resolved" ]; then db="$resolved"; fi
+    fi
     if [ ! -f "$db" ]; then
         printf 'FAIL: no database at %s\n' "$db"
         return 1
     fi
+    printf 'db: %s\n' "$db"
     local t
     for t in node curl python3; do
         if ! have "$t"; then

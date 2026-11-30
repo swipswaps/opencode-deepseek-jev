@@ -105,7 +105,12 @@ check_catalog_coverage() {
 import os, subprocess, sys
 repo = sys.argv[1]
 try:
-    tracked = subprocess.check_output(["git", "-C", repo, "ls-files"], text=True).splitlines()
+    proc = subprocess.Popen(["git", "-C", repo, "ls-files"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out, err = proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError((err or "").strip() or ("git exit %s" % proc.returncode))
+    tracked = out.splitlines()
 except Exception as e:
     print("  SKIP  not a git worktree:", e)
     raise SystemExit(0)

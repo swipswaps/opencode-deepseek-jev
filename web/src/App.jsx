@@ -14,6 +14,8 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   ThemeProvider,
   Toolbar,
@@ -29,6 +31,8 @@ import StorageIcon from "@mui/icons-material/Storage";
 import ChecklistIcon from "@mui/icons-material/Checklist";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import SettingsIcon from "@mui/icons-material/Settings";
+import AccountTreeIcon from "@mui/icons-material/AccountTree";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import Overview from "./components/Overview.jsx";
@@ -37,6 +41,7 @@ import Sessions from "./components/Sessions.jsx";
 import Todos from "./components/Todos.jsx";
 import Usability from "./components/Usability.jsx";
 import Settings from "./components/Settings.jsx";
+import Lineage from "./components/Lineage.jsx";
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
 import { useLive, useRemote } from "./useLive.js";
@@ -45,10 +50,13 @@ const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
   { id: "sessions", label: "Sessions", icon: <StorageIcon /> },
+  { id: "lineage", label: "Lineage", icon: <AccountTreeIcon /> },
   { id: "todos", label: "Todos", icon: <ChecklistIcon /> },
   { id: "usability", label: "Usability", icon: <FactCheckIcon /> },
   { id: "settings", label: "Settings", icon: <SettingsIcon /> },
 ];
+
+const MOBILE_PRIMARY = ["overview", "activity", "sessions", "lineage"];
 
 const viewFromHash = () => {
   const raw = String(window.location.hash || "").replace(/^#/, "");
@@ -60,6 +68,7 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [view, setView] = useState(viewFromHash);
+  const [moreEl, setMoreEl] = useState(null);
   const live = useLive();
   const health = useRemote("/api/health", 60000);
   const sessions = useRemote("/api/sessions?limit=200", 60000);
@@ -217,10 +226,12 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
               healthError={health.error}
               sessions={sessions.data}
               onNavigate={selectView}
+              lineageRev={live.lineageRev}
             />
           )}
           {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
           {view === "sessions" && <Sessions sessions={sessions.data} error={sessions.error} isMobile={isMobile} />}
+          {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
           {view === "todos" && <Todos todos={live.todos} />}
           {view === "usability" && <Usability />}
           {view === "settings" && <Settings />}
@@ -229,8 +240,8 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
 
       <BottomNavigation
         showLabels
-        value={view}
-        onChange={(e, v) => v && selectView(v)}
+        value={MOBILE_PRIMARY.includes(view) ? view : "more"}
+        onChange={(e, v) => { if (v && v !== "more") selectView(v); }}
         sx={{
           display: { xs: "flex", md: "none" },
           position: "fixed",
@@ -241,11 +252,30 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
           bgcolor: "background.paper",
         }}
       >
-        {VIEWS.map((v) => (
+        {VIEWS.filter((v) => MOBILE_PRIMARY.includes(v.id)).map((v) => (
           <BottomNavigationAction key={v.id} value={v.id} label={v.label} icon={v.icon}
-            aria-current={view === v.id ? "page" : undefined} />
+            aria-current={view === v.id ? "page" : undefined}
+            sx={{ minWidth: 0, "& .MuiBottomNavigationAction-label": { fontSize: 11 } }} />
         ))}
+        <BottomNavigationAction value="more" label="More" icon={<MoreHorizIcon />}
+          onClick={(e) => setMoreEl(e.currentTarget)}
+          aria-haspopup="menu" aria-expanded={Boolean(moreEl)}
+          sx={{ minWidth: 0, "& .MuiBottomNavigationAction-label": { fontSize: 11 } }} />
       </BottomNavigation>
+      <Menu anchorEl={moreEl} open={Boolean(moreEl)} onClose={() => setMoreEl(null)}>
+        {VIEWS.filter((v) => !MOBILE_PRIMARY.includes(v.id)).map((v) => (
+          <MenuItem key={v.id} selected={view === v.id}
+            onClick={() => { selectView(v.id); setMoreEl(null); }}>
+            <ListItemIcon>{v.icon}</ListItemIcon>
+            <ListItemText>{v.label}</ListItemText>
+          </MenuItem>
+        ))}
+        <Divider />
+        <MenuItem component="a" href="/" target="_blank" rel="noopener">
+          <ListItemIcon><TimelineIcon /></ListItemIcon>
+          <ListItemText>Classic view</ListItemText>
+        </MenuItem>
+      </Menu>
     </Box>
   );
 }

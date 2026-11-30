@@ -112,20 +112,11 @@ main() {
         printf 'GATE FAIL: cannot resolve repo root\n'
         return 2
     fi
-    DB="$REPO/data/opencode/opencode.db"
+    DB=""
     [ -n "$IDX" ] || IDX="$REPO/data/search/opencode-index.db"
     case " $* " in
         *" --self-test "*) selftest; return $? ;;
     esac
-    if [ ! -f "$DB" ]; then
-        printf 'FAIL: no database at %s\n' "$DB"
-        return 1
-    fi
-    if ! have sqlite3; then
-        printf 'FAIL: sqlite3 required\n'
-        return 1
-    fi
-    mkdir -p "$(dirname "$IDX")"
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -142,6 +133,17 @@ main() {
             *) QUERY="$QUERY $1"; shift ;;
         esac
     done
+
+    if [ -z "$DB" ]; then DB="$REPO/data/opencode/opencode.db"; fi
+    if [ ! -f "$DB" ]; then
+        printf 'FAIL: no database at %s\n' "$DB"
+        return 1
+    fi
+    if ! have sqlite3; then
+        printf 'FAIL: sqlite3 required\n'
+        return 1
+    fi
+    mkdir -p "$(dirname "$IDX")"
 
     if [ "$REBUILD" -eq 1 ] || [ ! -f "$IDX" ]; then
         build || return 1

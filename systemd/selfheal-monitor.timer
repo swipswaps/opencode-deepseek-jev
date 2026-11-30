@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the JEF/foil self-healing monitor every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Persistent=true
+RandomizedDelaySec=20
+Unit=selfheal-monitor.service
+
+[Install]
+WantedBy=timers.target

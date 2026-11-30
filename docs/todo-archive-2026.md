@@ -1496,3 +1496,310 @@ Older Done entries (2026-10-22 and earlier), moved to hold the tier-1 read-first
 
 - [x] **Older Done (2026-10-22 and earlier) archived 2026-11-05.** See [`docs/todo-archive-2026.md`](docs/todo-archive-2026.md).
 
+
+
+## TODO snapshot moved 2026-11-26
+
+The completed entries below and the historical segmented plan were moved out of
+`TODO.md` to hold the tier-1 read-first budget. Newest first.
+
+## Done (most recent first)
+
+- [x] **GUARD-PROSE-1 — 2026-11-25.** Fenced-block remediation stays runnable.
+      `processCode` no longer substitutes an English marker for a banned line;
+      shell fences get `false` / `set -o pipefail` / `:` plus a comment, so an
+      `if` body still parses. Rules compile with `m` and leading indentation is
+      normalised, so `  exit 1` in a heredoc is seen. Self-test now runs
+      `bash -n` on a remediated fence. Added
+      `scripts/audit-foil-closeout.sh` (skill) as the file-not-heredoc
+      replacement (`docs/HANDOFF-2026-11-25-guard-fenced-remediation.md`).
+
+- [x] **AUDIT-1 — 2026-11-26.** First host run of `audit-foil-closeout.sh` found
+      three tool defects, not host defects: a Funnel false positive on
+      `(tailnet only)`, a dead CI assertion (`state` never printed, 7-vs-12 SHA
+      compare), and a 404/`{}` protection response read as present. Fixed and
+      the real host output is now a `--self-test` fixture. The apply path also
+      snapshots the protection object and refuses to drop required
+      reviews/restrictions without `--force-protection`.
+
+- [x] **PROSE-1 — 2026-11-26.** Prose-only recommendations are now detectable.
+      `scripts/check-actionable.py` (wired into `test-hygiene.sh`, documented in
+      `tools.json`) flags actionable bullets with no fence, script path, or
+      line-leading command; run on the 2026-11-26 review it found 3/3. The
+      guard also records `prose-actionable` for the same shape. Replaced the
+      three prose items with `quarantine-untracked.sh` (dry-run/apply/self-test)
+      and `tailnet-acl-check.sh` + `acl_check.py` (proposal/live check/self-test);
+      guard reload uses the existing `web-restart.sh` / `guard-health.sh --check`.
+
+- [x] **PATH-1 — 2026-11-26.** A host command used the container mount
+      `/workspace`; the host failed with `No such file or directory`. Added
+      `scripts/check-command-paths.py` (`--forbid-root /workspace`, `--map`,
+      `--self-test`), wired into `test-hygiene.sh` and `tools.json`, and a
+      RULES bullet: host commands use the host checkout from
+      `findmnt -T /workspace`, not `/workspace`. The corrected host form is
+      `cd /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo && python3 scripts/check-actionable.py --self-test`.
+
+- [x] **LEARN-1 — 2026-11-26.** The path class repeated with a `/tmp/opencode`
+      fixture on the host. Added `scripts/learn-paths.py` (mines
+      `No such file`/`can't open file` paths, classifies roots, keeps a portable
+      win ledger) and `scripts/learn-loop.sh` (regenerates `learned-paths.json`
+      and `learned-rules.json`, never advances a cursor).
+      `check-command-paths.py --target host` now reads the learned roots by
+      default and refuses a container-only **input** fixture before opening it.
+      On the real DB: 594 failure parts, 59 paths, roots
+      `/workspace`, `/tmp/opencode`, `/home/node`.
+      Follow-up (same day): the refusal hint was prose followed by a command,
+      so a full copy-paste ran `create`; it is now two `#` comment lines plus
+      one runnable command (`bash -n` on the block passes). `learn-paths.py`
+      prints a count heartbeat on a TTY (`--progress` forces, `--quiet` hides)
+      so the DB scan is visible instead of a stall.
+
+- [x] **LINEAGE-1 — 2026-11-26.** Added the failure/win lineage:
+      `scripts/lineage.mjs` builds a derived, redacted graph from `guard.log`,
+      `observability.db.ledger`, `learned-paths.json` (chat DB samples), and
+      `learned-rules.json`; `GET /api/lineage` serves it; `web/src/components/
+      Lineage.jsx` renders a D3 force graph in `:5099/app/#lineage` with a
+      detail drawer, related-outstanding list, table fallback, and live refresh
+      via the SSE `lineageRev` plus a 10 s poll. Nodes capped at 500; `learn-
+      paths.py` now carries session/message/part samples for drill-down.
+      Builder self-test, web build, and `lineageRev` change proof pass.
+      Follow-up: live chat tail (`chatNodes` last 400 parts), full counts before
+      the 500-node cap, `lineageRev` includes the chat DB/WAL, SSE rev + 5 s
+      poll, and the Overview summary refetches on the rev. API proof: chat
+      error insert changed failures 559 -> 560; the running :5099 server needs
+      `./scripts/web-restart.sh` to load this code.
+
+
+- [x] **UX-2 — 2026-11-26.** Playwright audit at 1440x900 and 390x844:
+      mobile bottom nav cut views and overflowed; Overview had a mixed 3/6 KPI
+      grid, a tall secondary pulse card, and no lineage entry; Lineage overflowed
+      on mobile and used a hairball graph. Fixed: 5 primary nav items + More menu,
+      6-across KPI strip, "Failures & wins" summary on Overview, 8px rhythm,
+      compact pulse actions, Lineage table-by-default on mobile, focus cap,
+      shape encoding (diamond failure / circle win), touch targets, and live chip.
+      Result: no horizontal overflow at 390/1440; drawer opens; KPI row aligned.
+
+- [x] **DEP-1 — 2026-11-26.** Playwright in the sandbox: the browser cache
+      existed but `libnss3`/`libnspr4` and X/GBM libs were missing. `apt-get
+      download` + `dpkg-deb -x` into `/tmp` was a discovery spike, not a
+      strategy. Terraform is the wrong layer (infrastructure, not OS packages);
+      Ansible is host configuration and needs root/SSH the sandbox lacks.
+      Durable artifact added: `docker/playwright.yml` runs
+      `mcr.microsoft.com/playwright:v1.65.1-noble` with `network_mode: host`
+      and `.env.local`, executing `scripts/ux-audit.mjs`; the same script
+      supports `CDP_URL` for the host Chrome. No apt provisioner.
+
+
+- [x] **FOIL-1 — 2026-11-26.** Quarantined the unrelated untracked
+      `build_android_suw_dpc_auditor_next_v3.sh` from the foil repo (mount
+      `/audit/foil-cfd-site`) to `/workspace/data/foil-quarantine/
+      20261126T124628Z/`; the foil `git status --porcelain` is clean. Restore
+      on the host from `repo/data/foil-quarantine/20261126T124628Z/` to
+      `foil-cfd-site/`.
+
+- [x] **TRIAGE-1 — 2026-11-26.** The claim "all open issues closed" was
+      falsified by `failure=560`; that count was events, not issues. Added
+      `triageNodes()` + `--triage` + `lineage-triage.json` + API/UI
+      "outstanding signatures" and a test-dashboard proof. Current reducer:
+      562 failure events -> **3 outstanding**: `ledger GATE:` 18 (3 open,
+      15 closed by later PASS), `guard edit oldString` 82, `rules kill` 1;
+      107 caught, 217 accepted (monitor/test/agent), 152 fixed by later wins.
+      The API returns counts before the 500-node cap; the UI shows both the
+      3 outstanding and the 562 events. Self-test covers later-win, caught,
+      stale/test accepted, and ledger PASS.
+
+- [x] **RESPONSE-GATE-1 — 2026-11-26.** Host `response-gate.py` hung in
+      `latest_text` because it filtered `part.session_id` and sorted by
+      `time_created` over the >1 GB store. Switched to `order by p.rowid desc
+      limit 2000` + in-window session filter; `--self-test` PASS, container 0
+      findings, host rerun fast.
+
+- [x] **COST-1 — 2026-11-26.** Final harness passed **5/0**, closing the ledger
+      `GATE:` group (20 events, later win); triage is now **3** unresolved.
+      Cost closeout handoff written
+      (`docs/HANDOFF-2026-11-26-cost-closeout.md`): tier-1 38,169 vs 35,000
+      tokens (+3,169), total ~90,811, non-flash 10.3% / $4.10, 441 error
+      retries. Fix is a fresh session reading the handoff + RULES only, long
+      docs on demand, flash model, and the doc/cost budget scripts.
+
+- [x] **CITE-1 — 2026-11-26.** Added `docs/CITATIONS.md` and a "Method &
+      sources" panel in the Lineage view. Every reducer/label/session-link
+      claim now maps to a code path plus an official HTTP reference (SQLite,
+      OpenCode, D3, MUI, WAI-ARIA, Material, NN/g, Playwright) or an ISBN
+      (DDIA, Tufte, Krug). Labels changed to Unresolved / Blocked by guard /
+      Archived (monitor/test) / Resolved later; the raw count is "raw failure
+      records", not "failure events".
+
+- [x] **LINK-1 — 2026-11-26.** "Open session" used the nonexistent
+      `/session?id=...` route. It now uses `sessionHref()` (the real
+      host:4096 opencode server URL, same as Sessions); the part has no
+      deep-link, so "Copy part ID" copies it.
+
+- [x] **HOST-1 — 2026-11-26.** Added `scripts/host-access-probe.sh` with
+      verbose rationale and a self-test. It proves the usual ssh blocker is a
+      missing client (and `/tmp/sshroot` being wiped), not the key; it prints
+      the host-side commands for the host/policy items. Wired into
+      `test-hygiene.sh` and `tools.json`.
+
+- [x] **ENFORCE-1 — 2026-11-26.** Added `scripts/response-gate.py`: it extracts
+      the latest **assistant** text (joins `message.role=assistant`), runs
+      `check-actionable.py` and `check-command-paths.py --target host
+      --no-exists`, skips shell comments and non-shell evidence fences, and
+      exits 1 on findings. The gate caught the previous answer's
+      `/tmp/opencode/...` command and a false positive on a plain evidence
+      fence; both were fixed. Wired into `test-hygiene.sh` and `tools.json`;
+      RULES says run it before handoff. Draft pass: `response-gate: 0`.
+
+- [x] **PASTE-1 — 2026-11-26.** The gate's own `path line 11: ...` output was
+      pasted into bash and hit `(`. DB audit: 48 parts with
+      `syntax error near unexpected token`, 14 with a pasted `path line`.
+      Added the octothorpe rule: gate findings are `#`-prefixed, `text`/`output`
+      fences may contain only `#` comments, and `bash`/`sh` fences must pass
+      `bash -n`. The gate self-test now has both cases; a draft passes with
+      `# response-gate: 0 finding(s)`. `check-actionable` and
+      `check-command-paths` also prefix findings with `#`.
+
+
+
+
+
+
+
+- [x] **GUARD-BODY-1 — 2026-11-24.** Runtime script-body inspection in
+      `blacklist-guard.js`: `bash script.sh` no longer hides a banned construct.
+      Body enforcement is the destructive set only (command-line conventions and
+      redirects stay out to avoid false positives on repo/skill scripts). New
+      self-tests cover block / comment-only allow / unreachable-helper allow /
+      reachable-helper block; repo scripts scan clean. Global copy synced and
+      the server restarted; `guard-health.sh --check` confirms the loaded plugin
+      matches the file (SHA-256), and a temp script was blocked live at its line.
+      Also added the `guard-self-improvement` skill
+      (`docs/HANDOFF-2026-11-24-guard-body.md`).
+
+Older Done entries are in
+[`docs/todo-archive-2026.md`](docs/todo-archive-2026.md) (newest-first); moving
+them holds the tier-1 read-first budget (RULE #77).
+
+## Segmented plan (do not balloon — one segment per session)
+
+- **A — local, doable now:** **ALL DONE 2026-10-18** — ~~tier-1 doc trim~~ (TODO
+  Done → archive; RULES #77; `scripts/README.txt` is tier-2, not budgeted),
+  ~~`quirks` fuzzy precision~~ (word-boundary regexes, held-out FPR 0),
+  ~~`ensure-env.sh` password-regen review~~ (restart note + scripted runbook).
+  Next local work moves to the C groups (own session).
+- **B — needs a host/test this container cannot run:** `doctor.sh --full` Tier 10,
+  `ux-audit.py`/`ux-test.py`, `test-sidebar-streaming.sh`, `rotate-api-keys.sh`
+  end-to-end.
+- **C — larger code (own session):** per-model adaptation, client-vs-agent
+  stall, Plot migration, embeddings rerank, and auto-handoff **action** — all
+  **DONE 2026-10-18** (RULES #87). ~~Residual: G1 UX drill-down~~ **DONE
+  2026-10-19** (telemetry (3): health · patterns · pivot · cloud).
+- **D — external / new deps (never batch):** upstream SPA, LiteLLM `max_budget`
+  routing, finos/perspective, Laya, Blockly/n8n.
+- **E — durable-agent gaps (deduced 2026-10-18; own session each).** Four
+  structural gaps the loop still has, each with the GitHub tool that closes it.
+  **E1 claims → enforced gates: DONE 2026-10-18** (RULE #84): the live
+  capability registry now fails closed on unaccepted DEGRADED/MISSING
+  (`accepted_degraded` = explicit waivers), gated by `test-hygiene.sh`.
+  (Regression-eval tooling `promptfoo`/`inspect_ai` stays a D-decision.)
+  **E2 external-state bridge:**
+  `gh` is absent in-container, so an issue hand-off was a manual body-file relay
+  with no read-back. **DONE 2026-10-18** (`scripts/issue-bridge.py`:
+  link/poll/status → ledger; the hand-off now prints the read-back step;
+  next-action surfaces open external issues). **`poll --api` (2026-10-19)**
+  closes the read-back from the container for public repos (stdlib, no gh/token;
+  `GITHUB_TOKEN` optional); TUNNEL-1 `#5` re-read **OPEN** (updated 10-18).
+  **E3 concurrency lock/merge key:
+  DONE 2026-10-18** (RULE #85): `loop-lock.sh` — a TTL, actor-tagged
+  single-writer lease (`flock`-serialised, atomic write) that `loop-state.sh
+  --begin` requires and `next-action.sh` surfaces; a dead holder is reclaimed by
+  TTL. (Dolt/`backlog` zero-conflict *merge* stays a D-decision — only needed if
+  we want parallel writers, not one owner.) **E4 owned task identity: DONE
+  2026-10-18** (RULE #86): `task-id.py` — a durable, addressed id (id → title +
+  owner) on the ledger; `loop-state.sh` registers/closes it and `next-action.sh`
+  surfaces open tasks. (`beads`/`backlog` add zero-conflict *merge* if parallel
+  writers are ever wanted.)
+
+
+## Resolved outstanding issues moved 2026-11-26
+
+Completed items from `TODO.md` "Outstanding issues", kept here so the
+tier-1 read-first budget stays under 35,000 tokens.
+
+- [x] **GATE-1 — gate observability, not blind timeouts.** (renamed from OPS-4; that ID collides with OUTSTANDING OPS-4 = eval/bash.) Verified 2026-11-11: full dashboard 161/0; use `gate-watch.sh` for full runs, no blind timers.
+      `./scripts/gate-watch.sh ./scripts/harness.sh` (live log + heartbeat, no
+      deadline) and record the last `ms=/ts=` line. The full-harness attempt
+      was killed by a tool-level 420 s timeout under host load 19 (`dsh web`
+      117% + Chromium), not a harness hang. Relieve the load and rerun; never
+      add a blind timer.
+
+- [x] **DASH-1 — 2026-11-04.** `08` persisted `DASH_SEGMENTS=cost`, so the SSE
+      snapshot omitted activity/todos. Restored `cost,activity,todos` in
+      `.env.local` and 08; added the `shed` flag/message and
+      `dashboard-restart.sh`; live proof activity=80, todos=4.
+
+- [x] **UX-1..UX-3 — 2026-11-04.** Resolved dashboard/observability work, moved
+      to `docs/todo-archive-2026.md` to hold the tier-1 read-first budget.
+
+- [x] **UX-4 — 2026-11-04.** Second `/app/` UX pass: steps hidden by default
+      (switch), `/` focuses Activity search, Sessions sort (recent/cost/tokens/
+      duration), 14-day cost trend on Overview, and Chrome install prompt.
+      Desktop/mobile Playwright rechecked; installability `[]`.
+
+- [x] **UX-5 — 2026-11-04.** Created `swipswaps/opencode-observability` as a
+      standalone Vite/MUI Pages build. No synthetic data: GitHub Pages shows
+      real `status-mui-*.png` captures with a clear "No live API" notice; the
+      local `/app/` keeps the live API. App manifest/service worker, Pages
+      workflow, monitoring, and xdg-open included. Public URL:
+      <https://swipswaps.github.io/opencode-observability/>.
+
+- [x] **UX-6 — 2026-11-04.** Pages app now probes the live API and renders the
+      real Shell when reachable; screenshots remain the fallback. Dashboard
+      permits only `https://swipswaps.github.io` with CORS + Private Network
+      Access preflight. No changes to the other receipts Pages sites.
+
+- [x] **SEC-3 — repo-mounted secrets (CLOSED 2026-11-11).** Container mounts prove `.env.local` and `docker/litellm-db.env` -> `/dev/null`, `docker/certs` -> `empty-certs`; the only remaining posture fail is the host `../notes/` secret. Original text: The web
+      container still reads `/workspace/.env.local`,
+      `/workspace/docker/litellm-db.env`, and `/workspace/docker/certs/*`.
+      The override now hides them with empty binds (`/dev/null`, `empty-certs`);
+      run `./scripts/web-restart.sh --recreate` and expect
+      `security-posture.sh` **19/0**. Then: rebuild the image to bake
+      `openssh-client`, clean stale `opencode-container` authorized keys, and
+      consider an app/agent env split (`.env.local` values still reach the
+      agent shell; the guard asks, it is not a sandbox).
+
+- [x] **Prompt-injection residual (mitigated 2026-11-05).** The tripwire still
+      logs `verdict=injection` and model-level compliance remains a residual,
+      but the blast radius is now bounded deterministically: `opencode.json`
+      denies `.env*`, `docker/certs/*`, and `docker/litellm-db.env` reads,
+      denies `opencode debug config`, and asks on `task`/`webfetch`/`doom_loop`.
+      `test-hygiene.sh` asserts the policy; re-run `red-team.sh` after any
+      model/policy change and keep untrusted content out of instruction
+      position.
+
+- [x] **Script catalog was incomplete (resolved 2026-10-18, see Done).** The
+      dead-ref sweep found 30 tracked scripts uncataloged (the audit's 23 was a
+      stricter match; its "chatlog.sh/ask.sh no longer exist" premise was false).
+      All 30 cataloged + a `test-hygiene.sh` coverage gate — the README claim is
+      true again and now enforced.
+
+- [x] **Telemetry-console upgrade** (deduced from the DB's own frequency:
+      `ux 66 / telemetry 60 / dashboard 54 / cost 27 / drill 15 / slow 15 /
+      flag 14`). Doctrine codified as **RULE #67** +
+      `.opencode/skills/telemetry-dashboard/SKILL.md` (declarative + DB-driven +
+      drill-down-native; Grafana / Vega-Lite / TanStack; **not Flutter**).
+      Plan, in order: (1) **clickable Gantt** bars → session timeline;
+      (2) a **"flagged" panel** — bottlenecks (slow endpoints), high-cost
+      ($ by session/model), slowdowns (T4) as counts + examples; (3) drill-down
+      across every section; (4) offer **Grafana + SQLite** as the non-bespoke
+      ops view. **DONE: offload `/api/board`** to `query-worker.mjs` (RULE:
+      heavy reads off the event loop) — `/api/board` now computes in the worker
+      (ported `apiBoardFresh` into `query-lib.mjs` + `query-worker.mjs`,
+      `asyncCached` + inline fallback). Proof: `/` stayed ~10 ms during the cold
+      board compute; api/board shape PASS. **Shipped (2026-10-17 audit):**
+      clickable **Gantt** → session timeline (`GANTT_WIRED` + the `drill()`
+      listener) and the **Flags panel** (`#flags-card` — bottlenecks · cost ·
+      slowdowns · stalls, each example click-to-drill via `data-go`).
+      **(3) drill-down on the remaining session-bearing sections: DONE
+      2026-10-19** (health · patterns · pivot · word cloud; see Done). Residual:
+      (4) Grafana+SQLite offer (host).

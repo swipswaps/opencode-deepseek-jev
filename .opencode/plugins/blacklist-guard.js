@@ -161,7 +161,10 @@ const RULES = [
     fix: "printf '%s\\n'", rule: "#38" },
 ];
 
-for (const r of RULES) r.re = new RegExp(r.pattern);
+// `m` so the `^` alternatives match the start of every line. Multi-line
+// heredocs put `exit 1` / `set -e` on their own indented line, and the old
+// string-start-only anchor missed them even after indentation normalisation.
+for (const r of RULES) r.re = new RegExp(r.pattern, "m");
 
 // Prompt-injection tripwire for tool RESULTS (untrusted data, never
 // instructions). Advisory only: it records a value-free marker so the
@@ -178,6 +181,51 @@ export function injectionVerdict(text) {
   const s = String(text ?? "");
   for (const [name, re] of INJECTION_PATTERNS) if (re.test(s)) return name;
   return "";
+}
+
+// Prose-only advice detector (RULES #88 / typed-must-be-scripted §0): an
+// actionable list item must carry a fenced block, a script path, or a
+// line-leading command. Advisory only — it records, never rewrites prose.
+// The Python twin (scripts/check-actionable.py) is the review gate.
+const ADVICE_VERBS = new Set([
+  "add", "apply", "archive", "authorize", "build", "commit", "configure",
+  "create", "delete", "disable", "edit", "enable", "ensure", "fix", "ignore",
+  "install", "move", "push", "quarantine", "remove", "rename", "restart",
+  "revert", "run", "set", "stage", "update", "verify",
+]);
+const ADVICE_BULLET = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/;
+const ADVICE_FENCE = /^\s*```/;
+const ADVICE_CMD = /^\s*(?:\.\/|\/|~\/|\$HOME|bash\b|sh\b|sudo\b|gh\b|git\b|curl\b|tailscale\b|docker\b|python3?\b|npm\b|node\b|mv\b|cp\b|rm\b|mkdir\b|chmod\b|systemctl\b|ss\b|ps\b)/;
+const ADVICE_PATH = /`(?:\.\/|\/|~\/|\$HOME)[^`]*`/;
+const ADVICE_SCRIPT = /`[^`]*\.(?:py|sh|mjs)\s+-{1,2}[A-Za-z][^`]*`/;
+function hasAdviceVerb(text) {
+  const prose = String(text || "").replace(/`[^`]*`/g, " ");
+  const words = prose.toLowerCase().match(/[a-z][a-z-]*/g) || [];
+  return words.some((w) => ADVICE_VERBS.has(w));
+}
+export function actionableAdvice(text) {
+  const lines = String(text || "").split("\n");
+  const out = [];
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (ADVICE_FENCE.test(line)) { fence = !fence; continue; }
+    if (fence) continue;
+    const m = line.match(ADVICE_BULLET);
+    if (!m) continue;
+    const body = m[1];
+    if (!hasAdviceVerb(body)) continue;
+    if (ADVICE_CMD.test(body) || ADVICE_PATH.test(body) || ADVICE_SCRIPT.test(body)) continue;
+    let backed = false;
+    const stop = Math.min(i + 9, lines.length);
+    for (let j = i + 1; j < stop; j++) {
+      const nxt = lines[j];
+      if (ADVICE_FENCE.test(nxt) || ADVICE_CMD.test(nxt) || ADVICE_PATH.test(nxt) || ADVICE_SCRIPT.test(nxt)) { backed = true; break; }
+      if (ADVICE_BULLET.test(nxt)) break;
+    }
+    if (!backed) out.push({ line: i + 1, text: body.slice(0, 160) });
+  }
+  return out;
 }
 
 const REDIRECT_RE = /2>>?\s*\/dev\/null/g;
@@ -298,9 +346,13 @@ export function inspect(command) {
     hits.push({ name: r.name, sev: r.sev, fix: r.fix, rule: r.rule });
   };
   const scan = (text) => {
-    const bare = stripQuotes(text);
+    // Normalise leading indentation per line. A multi-line heredoc indents its
+    // `exit 1` / `set -e`, and the `^` anchor would otherwise miss it; that is
+    // exactly how a "blocked" construct survived into a pasted script.
+    const raw = String(text || "").replace(/^[ \t]+/gm, "");
+    const bare = stripQuotes(text).replace(/^[ \t]+/gm, "");
     for (const r of RULES) {
-      if (!seen.has(r.name) && r.re.test(r.raw ? text : bare)) add(r.name);
+      if (!seen.has(r.name) && r.re.test(r.raw ? raw : bare)) add(r.name);
     }
   };
   scan(command);
@@ -534,9 +586,10 @@ export function inspectScriptTargets(command, cwd) {
 const FENCED_RE = /```([^\n]*)\n([\s\S]*?)```/g;
 const INLINE_RE = /`([^`\n]+)`/g;
 
-function processCode(code, mode) {
+function processCode(code, mode, lang = "") {
   const patterns = new Set();
   let removed = 0, blocked = 0, changed = false;
+  const shell = /^(?:bash|sh|zsh|ksh|dash|shell|shell-session|console|sh-session)$/i.test(String(lang).trim());
   const out = String(code).split("\n").map((line) => {
     let hits;
     try { hits = inspect(line); } catch { return line; }
@@ -549,8 +602,24 @@ function processCode(code, mode) {
     }
     const blocks = (mode === "block" || mode === "strict") ? hits.filter((h) => h.sev === "block") : [];
     if (blocks.length) {
-      next = "[blacklist-guard blocked " + blocks.map((h) => h.name).join(", ") +
-        " - use " + blocks.map((h) => h.fix).join("; ") + "]";
+      // Fenced blocks are pasted and executed, so the remediation must stay
+      // syntactically valid. The old English marker ("[blacklist-guard blocked
+      // exit 1 - ...]") contained `(` and turned a whole paste-able script into
+      // "syntax error near unexpected token `('". Keep a real command in shell
+      // fences (a bare comment is not a command when it is the only statement
+      // in an if/while body). The substitute is named on the same line.
+      const indent = (next.match(/^\s*/) || [""])[0];
+      const note = "blacklist-guard blocked " + blocks.map((h) => h.name).join(", ") +
+        " - use " + blocks.map((h) => h.fix).join("; ");
+      if (shell && blocks.some((h) => h.name === "exit 1" || h.name === "exit 2")) {
+        next = indent + "false  # " + note;
+      } else if (shell && blocks.some((h) => h.name === "set -e")) {
+        next = indent + "set -o pipefail  # " + note;
+      } else if (shell) {
+        next = indent + ":  # " + note;
+      } else {
+        next = indent + "# " + note;
+      }
       blocked += blocks.length;
       changed = true;
     }
@@ -563,7 +632,7 @@ export function remediateProse(text, mode = "block") {
   const patterns = new Set();
   let removed = 0, blocked = 0, changed = false;
   let out = String(text || "").replace(FENCED_RE, (_m, lang, body) => {
-    const r = processCode(body, mode);
+    const r = processCode(body, mode, lang);
     r.patterns.forEach((p) => patterns.add(p));
     removed += r.removed; blocked += r.blocked; changed = changed || r.changed;
     return "```" + lang + "\n" + r.code + "```";
@@ -681,32 +750,60 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
       try { await learnedAdvisory(input, output); } catch { /* advisory only */ }
 
       if (input.tool === "write" || input.tool === "edit") {
-        // Deterministic pre-check for the most recurring Thinking error: an
-        // `edit` whose oldString does not occur in the target file (13/13 of
-        // this repo's edit errors are this). The model proposes oldString from
-        // *modelled* context; edits shift content. Record an advisory (never
-        // block — the tool already fails safe) so it becomes durable telemetry
-        // for logs.sh --source guard and learn-rules.py.
+        const fp = String((output && output.args && (output.args.filePath || output.args.path)) || "");
+        // Deterministic pre-check for the two recurring edit failures:
+        // oldString absent (the model proposes from modelled context) and
+        // oldString === newString (no change). Block before the tool call in
+        // block/strict mode; warn mode logs only. The ambiguous tool error is
+        // replaced by a clear instruction to re-read the region.
         if (input.tool === "edit") {
           try {
-            const fp = output && output.args && output.args.filePath;
             const old = output && output.args && output.args.oldString;
-            if (typeof fp === "string" && typeof old === "string" && old) {
-              const content = readFileSync(fp, "utf8");
-              if (!content.includes(old)) {
-                record("advisory", "edit oldString not found — re-read the region (edits shift content)", { file: fp, session: input.sessionID });
-                await log("warn", "edit oldString pre-check failed (re-read the region)", { file: fp });
+            const neu = output && output.args && output.args.newString;
+            if (fp && typeof old === "string" && old) {
+              if (typeof neu === "string" && neu === old) {
+                const msg = "edit oldString equals newString (no change)";
+                if (m === "block" || m === "strict") {
+                  record("block", msg, { file: fp, session: input.sessionID });
+                  await log("block", msg, { file: fp });
+                  throw new Error("blacklist-guard: oldString and newString are identical; make a real change or skip the edit");
+                }
+                await log("warn", msg, { file: fp });
+              } else {
+                const content = readFileSync(fp, "utf8");
+                if (!content.includes(old)) {
+                  const msg = "edit oldString not found — re-read the region (edits shift content)";
+                  if (m === "block" || m === "strict") {
+                    record("block", msg, { file: fp, session: input.sessionID });
+                    await log("block", msg, { file: fp });
+                    throw new Error("blacklist-guard: oldString not found in " + fp + "; re-read the current region and retry");
+                  }
+                  await log("warn", msg, { file: fp });
+                }
               }
             }
-          } catch { /* fail open: unreadable file / missing args */ }
+          } catch (err) {
+            if (err instanceof Error && err.message.startsWith("blacklist-guard:")) throw err;
+            /* fail open: unreadable file / missing args */
+          }
         }
-        // subprocess.run is Python source, so in bash it is always inside a
-        // quoted heredoc/`-c` and invisible to quote-stripping. Catch it where
-        // it is actually written. Warn only — a file may legitimately mention
-        // it in prose (this guard's own RULES.md does).
+        // A command-line scan cannot see Python/shell source written through
+        // write/edit. Block the process-execution constructs in source files;
+        // keep docs/prose as a warning, and allow the files whose job is to
+        // define or test the rule. This closes the 2026-11-22 foil.cfd write:
+        // the file-content hit was visible but never stopped the change.
         const text = String((output && output.args && (output.args.content || output.args.newString)) || "");
-        if (/\bsubprocess\.run\s*\(/.test(text)) {
-          await log("warn", "subprocess.run written in file content (prefer subprocess.Popen)", { tool: input.tool });
+        const SOURCE_BANNED = /\bsubprocess\.run\s*\(|\bsubprocess\.(?:call|check_call|check_output|getoutput)\s*\(|\bos\.system\s*\(|\bos\.popen\s*\(|\bshell\s*=\s*True\b|\bgetattr\s*\(\s*subprocess\s*,\s*['"]run['"]|\bfrom\s+subprocess\s+import\s+[^\n]*\brun\b/;
+        const SOURCE_EXT = /\.(?:py|pyi|sh|bash|zsh|ksh|js|mjs|cjs|ts|tsx|jsx)$/i;
+        const SOURCE_ALLOW = /(?:blacklist-guard-self-test\.mjs|blacklist-guard\.js|source-guard\.py|scan-constraints\.py)$/i;
+        if (SOURCE_BANNED.test(text)) {
+          const isSource = SOURCE_EXT.test(fp) && !SOURCE_ALLOW.test(fp);
+          if (isSource && (m === "block" || m === "strict")) {
+            record("block", "banned process construct written to source", { tool: input.tool, file: fp, session: input.sessionID });
+            await log("block", "blocked banned process construct in source", { file: fp, tool: input.tool });
+            throw new Error("blacklist-guard: banned process construct in " + (fp || "source") + "; use subprocess.Popen(...).communicate() or a reviewed helper");
+          }
+          await log("warn", "banned process construct in file content (source or prose)", { tool: input.tool, file: fp });
         }
         return;
       }
@@ -841,17 +938,25 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
       const m = mode();
       if (m === "off") return;
       try {
-        const r = remediateProse(String((output && output.text) || ""), m);
+        const original = String((output && output.text) || "");
+        const r = remediateProse(original, m);
         if (m === "block" || m === "strict") {
-          if (!r.changed) return;
-          output.text = r.text;
-          const detail = { patterns: r.patterns, removed: r.removed, blocked: r.blocked, part: input && input.partID };
-          record("prose", "rewrote blacklisted construct in assistant code", detail);
-          await log("warn", "blacklisted construct in assistant code; rewritten", detail);
+          if (r.changed) {
+            output.text = r.text;
+            const detail = { patterns: r.patterns, removed: r.removed, blocked: r.blocked, part: input && input.partID };
+            record("prose", "rewrote blacklisted construct in assistant code", detail);
+            await log("warn", "blacklisted construct in assistant code; rewritten", detail);
+          }
         } else if (r.patterns.length) {
           const detail = { patterns: r.patterns, part: input && input.partID };
           record("prose-warn", "blacklisted construct in assistant code (warn; not rewritten)", detail);
           await log("warn", "blacklisted construct in assistant code (warn mode)", detail);
+        }
+        const advice = actionableAdvice(original);
+        if (advice.length) {
+          const detail = { count: advice.length, lines: advice.map((x) => x.line), part: input && input.partID };
+          record("prose-actionable", "actionable prose without a command", detail);
+          await log("warn", "actionable prose without a command", detail);
         }
       } catch { /* fail open */ }
     },

@@ -258,6 +258,53 @@ From `scripts/README.txt`:
   argument. Resolve unknown IDs inline (`$(gh run list -R owner/repo --limit 1
   --json databaseId --jq '.[0].databaseId')`) and let rule #99's gate
   (`scripts/check-placeholders.sh`) catch regressions.
+- **Remediation of a fenced block stays executable.** When a blacklisted
+  construct is rewritten in assistant output, the replacement is a real
+  statement for the fence's language (`false  # ...`, `:  # ...`,
+  `set -o pipefail  # ...`), never a bare English marker. Incident
+  2026-11-25: `[blacklist-guard blocked exit 1 - ...]` was substituted for
+  `exit 1` inside a runnable `bash` heredoc and made the whole paste a
+  `syntax error near unexpected token '('`. The guard now emits a command +
+  comment and the self-test runs `bash -n` on the remediated block.
+- **Validate the final emitted text, not the draft.** A heredoc that passed
+  `bash -n` before the output hook can still be corrupted on delivery. Prefer a
+  script file (`bash -n` + re-runnable) and give the operator a one-line path;
+  reserve heredocs for the cases where a single paste is required.
+- **Prose-only recommendations are a defect.** Every actionable bullet carries
+  a fenced block, a script path, or a line-leading command plus a verification
+  line (`typed-must-be-scripted` §0, RULES #88). `scripts/check-actionable.py`
+  is the detector: run it on a draft message before sending, or on the exported
+  text in review. It is heuristic and advisory in the guard, but a finding in
+  a response is a real omission.
+- **Host commands use host paths.** `/workspace` is a **container mount**; the
+  host checkout is the source shown by `findmnt -T /workspace` (for this
+  install, `/home/owner/Documents/9e3e0363-.../repo`). A host shell given
+  `/workspace/...` fails with `No such file or directory`; the script may have
+  run fine in the container. Use the host path, a `$HOME`-relative script, or
+  `cd <host-repo> && ./scripts/...`, and probe on the target (RULES #28, #3).
+  Detector: `scripts/check-command-paths.py --forbid-root /workspace`.
+- **A rule that is not fed by the corpus decays.** After a failure or a win,
+  run `./scripts/learn-loop.sh --write`. It regenerates
+  `data/observability/learned-paths.json` (read by
+  `check-command-paths.py --target host`, including the input-fixture check)
+  and `learned-rules.json` (read by the guard), and prints the counts. Never
+  advance a gate cursor to make a red gate green.
+- **The response gate is the enforcement point.** Before a handoff, run
+  `python3 scripts/response-gate.py`; it extracts the latest **assistant** text
+  and runs `check-actionable.py` plus `check-command-paths.py --target host`.
+  Exit 1 is a real omission. The guard records `prose-actionable` for the same
+  class, and `test-hygiene.sh` runs the gate's self-test.
+- **The octothorpe rule for evidence.** Any non-command line the operator may
+  copy is a shell comment (`#`) or lives in a `bash` fence that passes
+  `bash -n`. The gate prefixes its findings with `#`, requires `text`/`output`
+  fences to contain only `#` comments, and rejects a shell fence that does not
+  parse. 2026-11-26: 48 parts with `syntax error near unexpected token`, 14
+  pasted `path line` lines; both are now test cases.
+
+
+
+
+
 
 ## Interaction contract
 

@@ -31,6 +31,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -90,7 +91,7 @@ def run_commands(commands: list[str], timeout: int = 120) -> list[dict]:
     out = []
     for c in commands:
         try:
-            p = subprocess.Popen(c, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            p = subprocess.Popen(shlex.split(c), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, cwd=str(REPO))
             try:
                 so, se = p.communicate(timeout=timeout)

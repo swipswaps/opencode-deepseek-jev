@@ -94,6 +94,34 @@ main() {
         tail -6 "$work/sc.txt"
     fi
 
+    if "$REPO/scripts/audit-source.sh" --self-test > "$work/as.txt" 2>&1; then
+        ok 'audit-source: external-checkout scan self-test'
+    else
+        bad 'audit-source: external-checkout scan self-test'
+        tail -6 "$work/as.txt"
+    fi
+
+    if python3 "$REPO/scripts/source-guard.py" --self-test > "$work/sg.txt" 2>&1; then
+        ok 'source-guard: vendorable scanner self-test'
+    else
+        bad 'source-guard: vendorable scanner self-test'
+        tail -6 "$work/sg.txt"
+    fi
+
+    if python3 "$REPO/scripts/stack-diagnostics.py" --self-test > "$work/sd.txt" 2>&1; then
+        ok 'stack-diagnostics: layered snapshot self-test'
+    else
+        bad 'stack-diagnostics: layered snapshot self-test'
+        tail -6 "$work/sd.txt"
+    fi
+
+    if "$REPO/scripts/install-source-guard.sh" --self-test > "$work/isg.txt" 2>&1; then
+        ok 'install-source-guard: hook + CI installer self-test'
+    else
+        bad 'install-source-guard: hook + CI installer self-test'
+        tail -6 "$work/isg.txt"
+    fi
+
     if "$REPO/scripts/media-budget.sh" > "$work/mb.txt" 2>&1; then
         ok 'media-budget: tracked media within budget'
     else
@@ -1370,6 +1398,83 @@ PY
     else
         bad 'hardening-gate: self-test'
         tail -n 3 "$work/hardening_st.txt"
+    fi
+
+    if [ -f "$REPO/scripts/check-actionable.py" ]; then
+        if python3 "$REPO/scripts/check-actionable.py" --self-test > "$work/actionable_st.txt" 2>&1; then
+            ok 'check-actionable: self-test (prose-only advice detected)'
+        else
+            bad 'check-actionable: self-test'
+            tail -n 3 "$work/actionable_st.txt"
+        fi
+    else
+        bad 'check-actionable.py present (typed-must-be-scripted detector)'
+    fi
+
+    if [ -f "$REPO/scripts/check-command-paths.py" ]; then
+        if python3 "$REPO/scripts/check-command-paths.py" --self-test > "$work/paths_st.txt" 2>&1; then
+            ok 'check-command-paths: self-test (container-only root detected)'
+        else
+            bad 'check-command-paths: self-test'
+            tail -n 3 "$work/paths_st.txt"
+        fi
+    else
+        bad 'check-command-paths.py present (host/container path detector)'
+    fi
+
+    if [ -f "$REPO/scripts/learn-paths.py" ]; then
+        if python3 "$REPO/scripts/learn-paths.py" --self-test > "$work/learnpaths_st.txt" 2>&1; then
+            ok 'learn-paths: self-test (failure paths + wins)'
+        else
+            bad 'learn-paths: self-test'
+            tail -n 3 "$work/learnpaths_st.txt"
+        fi
+    else
+        bad 'learn-paths.py present (failure/wins miner)'
+    fi
+
+    if [ -f "$REPO/scripts/learn-loop.sh" ]; then
+        if bash "$REPO/scripts/learn-loop.sh" --self-test > "$work/learnloop_st.txt" 2>&1; then
+            ok 'learn-loop: self-test (regenerates advisories)'
+        else
+            bad 'learn-loop: self-test'
+            tail -n 3 "$work/learnloop_st.txt"
+        fi
+    else
+        bad 'learn-loop.sh present (corpus learning loop)'
+    fi
+
+    if [ -f "$REPO/scripts/response-gate.py" ]; then
+        if python3 "$REPO/scripts/response-gate.py" --self-test > "$work/gate_st.txt" 2>&1; then
+            ok 'response-gate: self-test (assistant text, actionable + paths)'
+        else
+            bad 'response-gate: self-test'
+            tail -n 3 "$work/gate_st.txt"
+        fi
+    else
+        bad 'response-gate.py present (pre-handoff enforcement)'
+    fi
+
+    if [ -f "$REPO/scripts/lineage.mjs" ]; then
+        if node "$REPO/scripts/lineage.mjs" --self-test > "$work/lineage_st.txt" 2>&1; then
+            ok 'lineage: self-test (guard/ledger/chat graph + redaction)'
+        else
+            bad 'lineage: self-test'
+            tail -n 3 "$work/lineage_st.txt"
+        fi
+    else
+        bad 'lineage.mjs present (failure/win graph)'
+    fi
+
+    if [ -f "$REPO/scripts/host-access-probe.sh" ]; then
+        if bash "$REPO/scripts/host-access-probe.sh" --self-test > "$work/probe_st.txt" 2>&1; then
+            ok 'host-access-probe: self-test (ssh/docker capability evidence)'
+        else
+            bad 'host-access-probe: self-test'
+            tail -n 3 "$work/probe_st.txt"
+        fi
+    else
+        bad 'host-access-probe.sh present (host capability evidence)'
     fi
 
     rm -f "$work"/*.txt "$work"/*.json "$work/live.db"

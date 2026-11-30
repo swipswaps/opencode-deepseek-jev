@@ -28,6 +28,7 @@ import { annotateReport, modelLedger } from "./quirks.mjs";
 import { apiSignalsFresh as signalsFresh, apiPatternsFresh as patternsFresh, apiWordsFresh as wordsFresh, apiSemanticFresh as semanticFresh, apiTrendsFresh,
          apiSearchFresh as searchFresh, apiIntegrationsFresh as integrationsFresh, apiCostFresh as costFresh, apiActivityFresh as activityFresh,
          loadJsonCache, saveJsonCache } from "./query-lib.mjs";
+import { buildLineage, lineageRev } from "./lineage.mjs";
 import { redact } from "./redact.mjs";
 
 const execFileP = promisify(execFile);
@@ -513,7 +514,7 @@ const API_ROUTES = [
   "/api/cost", "/api/balance", "/api/activity", "/api/todos", "/api/sessions", "/api/session",
   "/api/parts", "/api/search", "/api/semantic", "/api/overview", "/api/trends", "/api/schema",
   "/api/integrations", "/api/ab", "/api/ocr", "/api/duplicates", "/api/signals", "/api/guard",
-  "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board",
+  "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
   "/api/choices", "/api/pulse", "/api/recovery", "/api/graph",
 ];
@@ -4251,6 +4252,23 @@ function apiResources() {
 // cost/activity are async (worker-backed); awaiting them is what makes the
 // snapshot real. Returning the promises stringified to `{}`, which made the
 // client render nothing and left "Live activity"/"Todos" at "loading...".
+let LINEAGE_CACHE = { rev: "", at: 0, data: null };
+function lineagePayload(dbArg) {
+  const rev = lineageRev(dbArg);
+  const now = Date.now();
+  if (!LINEAGE_CACHE.data || rev !== LINEAGE_CACHE.rev || now - LINEAGE_CACHE.at > 5000) {
+    try {
+      LINEAGE_CACHE = { rev, at: now, data: buildLineage({ chatDb: dbArg }) };
+    } catch {
+      /* keep the last good graph */
+    }
+  }
+  return LINEAGE_CACHE.data || {
+    generated: null, rev, counts: { failure: 0, win: 0, open: 0, fixed: 0 },
+    sources: {}, nodes: [], edges: [],
+  };
+}
+
 async function ssePayload(segments = SEGMENTS) {
   const shed = AUTO_SHED && psiCpu10() > 30;
   let active = segments;
@@ -4262,7 +4280,16 @@ async function ssePayload(segments = SEGMENTS) {
     want("cost") ? apiCost() : Promise.resolve(null),
     want("activity") ? apiActivity() : Promise.resolve(null),
   ]);
-  return { cost, activity, todos: want("todos") ? apiTodos() : [], shed };
+  const safeCost = cost && typeof cost === "object" ? cost : { totals: {}, sessions: [] };
+  const safeActivity = Array.isArray(activity) ? activity : [];
+  const todos = want("todos") ? apiTodos() : [];
+  return {
+    cost: safeCost,
+    activity: safeActivity,
+    todos: Array.isArray(todos) ? todos : [],
+    shed,
+    lineageRev: lineageRev(dbPath),
+  };
 }
 function recoveryPage() {
   const e = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -4440,7 +4467,7 @@ const server = http.createServer(async (req, res) => {
         : SEGMENTS;
       client.write("snapshot", await ssePayload(segs));
     } catch {
-      client.write("snapshot", { cost: null, activity: null, todos: [] });
+      client.write("snapshot", { cost: { totals: {}, sessions: [] }, activity: [], todos: [] });
     }
     req.on("close", () => SSE_CLIENTS.delete(client));
   } else if (url === "/") {
@@ -4532,6 +4559,18 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(await apiSignals()), "application/json");
   } else if (url === "/api/guard") {
     send(res, 200, JSON.stringify(apiGuard(Number(params.limit) || 30)), "application/json");
+  } else if (url === "/api/lineage") {
+    const graph = lineagePayload(dbPath);
+    if (params.id) {
+      const node = graph.nodes.find((n) => n.id === params.id) || null;
+      const neighbors = node ? graph.edges
+        .filter((e) => e.source === node.id || e.target === node.id)
+        .map((e) => graph.nodes.find((n) => n.id === (e.source === node.id ? e.target : e.source)))
+        .filter(Boolean) : [];
+      send(res, 200, JSON.stringify({ node, neighbors }), "application/json");
+    } else {
+      send(res, 200, JSON.stringify(graph), "application/json");
+    }
   } else if (url === "/api/health") {
     send(res, 200, JSON.stringify(await apiHealth()), "application/json");
   } else if (url === "/api/ops") {

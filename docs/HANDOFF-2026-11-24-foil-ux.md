@@ -239,3 +239,149 @@ TAILNET_APP_URL="https://ws24.taile17668.ts.net:8443/" \
 4. Continue to P1 only after the P0 proof is committed and pushed.
 5. Push from `ws24` with
    `bash "$HOME/.config/opencode/skills/agent-host-ops/push-all.sh"`.
+
+## Update 2026-11-26 — probe station clarity
+
+The lab already had the keyboard probe table, chart summary, coach mark, and
+44-pixel mobile controls. The remaining first-run gap was that the station
+slider showed a caption with no values until the user nudged it, and the chart
+did not show where the station was.
+
+Changed in the foil working tree (not committed):
+
+- `src/sections/CfdLab.tsx`: a visible `Probe` button with the accessible name
+  `Probe station`; the caption now says `no sample yet` until a sample exists,
+  with a one-line hint; the station is passed to the chart.
+- `src/components/CpDistributionChart.tsx`: a dashed `Probe station` trace at
+  the selected `x/c`.
+- `src/index.css`: the probe button/hint styles; the existing mobile 44-pixel
+  rule covers the button through `.upload-btn`.
+- `tests/e2e/foil-ux.spec.ts`: asserts the empty caption, the `Probe station`
+  trace, and that the button fills the table.
+
+Container proof:
+
+```bash
+cd /audit/foil-cfd-site
+npm run typecheck
+npm run lint
+npm run build
+node scripts/check-bundle-budget.mjs
+npx playwright test --list
+```
+
+Playwright execution and the push remain host-side in that session; the
+container now has a working recipe (below). The next host action is to run the
+new spec and push the UX commit plus `ff56c6d`.
+
+## Update 2026-11-27 — container Playwright and UX batch
+
+The container **can** run the foil e2e. Chromium is in
+`~/.cache/ms-playwright`; the missing shared libraries are already extracted in
+`/tmp/pwlibs/root` and `/tmp/opencode/chrome-libs`.
+
+```bash
+cd /audit/foil-cfd-site
+npx vite build --base=/
+python3 -m http.server 4180 --bind 127.0.0.1 --directory dist &
+export LD_LIBRARY_PATH=/tmp/pwlibs/root/usr/lib/x86_64-linux-gnu:/tmp/pwlibs/root/lib/x86_64-linux-gnu:/tmp/opencode/chrome-libs/usr/lib/x86_64-linux-gnu:/tmp/opencode/chrome-libs/lib/x86_64-linux-gnu
+PLAYWRIGHT_GATE=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4180/ npx playwright test tests/e2e/foil-ux.spec.ts --project=desktop-chrome --retries=0 --workers=1
+```
+
+Result: **20 passed** in 6.4 minutes. Use `python3 -m http.server` rooted at
+`dist`, not `vite preview`: the preview server applies the Pages base and serves
+the app under `/foil-cfd-site/`, while the same-origin build is rooted at `/`.
+
+Changes in the foil working tree (not committed):
+
+- Probe station clarity (prior session): a visible `Probe` button, an empty
+  caption with a hint until a sample exists, and a dashed `Probe station` trace
+  on the Cp chart.
+- Mobile lab header: the tabs no longer overlap the “CFD Laboratory” heading
+  (`.hero-lab` gets extra top padding at 600 px and below).
+- Hero: removed the redundant “Live sample wing · 3D lab” link; the hero now
+  has exactly two actions, the primary lab link and the docs link.
+- Regression tests for the probe station, the mobile tab/heading gap, and the
+  single hero action.
+
+Container gates: typecheck 0, lint 0, build OK, bundle budget PASS,
+`source_guard.py` 0 findings. Commit and push from the host; the pre-push hook
+runs the source guard automatically.
+
+## Update 2026-11-27 — P0 secure origin closed
+
+- Serve `8443` maps to `http://127.0.0.1:4174` (tailnet only); the app and API
+  both return `200` on `https://ws24.taile17668.ts.net:8443/`.
+- Tailnet e2e with `--retries=0`: **2 passed, 0 skipped**. The badge
+  auto-connects; no Connect click is needed.
+- The same-origin build is `npx vite build --base=/`. The loopback proxy on
+  `127.0.0.1:4174` serves it. A second `nohup` proxy failed with
+  `Address already in use`; that is harmless because Serve uses the existing
+  loopback listener.
+- The direct `http://100.119.125.16:4174/` fallback is optional; the secure
+  origin is the supported path.
+
+## Update 2026-11-27 — ACL tag rule live; do not tag ws24 yet
+
+- The `tag:server` owner and the member-to-`tag:server` grant on `tcp:443` and
+  `tcp:8443` are live; `tailnet-acl-check.sh --check` prints both PASS.
+- The existing allow-all grant remains. Do not remove it yet.
+- **Critical:** the current SSH rule is `src autogroup:member`,
+  `dst autogroup:self`. A tagged `ws24` is tag-owned and no longer matches
+  `autogroup:self`, and the tag grant omits `tcp:22`. Tagging `ws24` as
+  `tag:server` would therefore break SSH to it.
+- Safer path: keep `ws24` and the client user-owned. Add a member-to-member
+  `tcp:22` grant before removing allow-all. Tag only future web-only servers.
+  If `ws24` must be tagged, add a dedicated SSH tag/grant and an SSH rule for
+  `tag:server` first, then retest SSH and HTTPS from the client.
+- The client is the source (`autogroup:member`); do not tag it as
+  `tag:server`. Tagging the client would also break its `autogroup:self`
+  semantics.
+- `tailnet-policy.sh --copy` puts the complete file on the X11 or Wayland
+  clipboard; the default prints the absolute path, the editor URL, and the
+  exact xclip command. Use it instead of copying the terminal output.
+- SSH probes must run from the client, not from `ws24` to its own tailnet
+  name. A TCP connect to port 22 proves the member-to-member grant; the
+  client's “Certificate invalid … principal” plus “Permission denied” is an
+  SSH identity/certificate issue, not an ACL denial. Capture `ssh -G` and
+  `ssh -vvv` if it persists.
+- The client's `id_ed25519` was offered but rejected: install it over the
+  working LAN path with `ssh-copy-id -i ~/.ssh/id_ed25519.pub owner@10.100.0.24`,
+  then retry `ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519
+  owner@ws24.taile17668.ts.net true`. Run `ssh-copy-id` on the **client**:
+  it installs the key of the machine where it runs. Running it on `ws24`
+  installs `ws24`'s key on `ws24`, not the client's. The “Certificate invalid …
+  principal” line is the host certificate warning, not the ACL; the port-22
+  reachability is the grant proof.
+- Use `scripts/tailnet-ssh-check.sh` on the client for telemetry. It prints
+  the key fingerprint, `tcp22`, `ssh_exit`, elapsed time, full stderr, and
+  `result=PASS|FAIL`, and labels the host certificate warning non-fatal when
+  the authenticated exit is 0. Copy it to the client with `scp` from the JEF
+  checkout; run it there, not on `ws24`.
+- Verified 2026-11-27 from the client: key `SHA256:wVrT6Ei8…`, `tcp22=PASS`,
+  `ssh_exit=0`, `ssh=PASS`, `result=PASS`. The certificate-principal warning is
+  the host certificate and is non-fatal. The allow-all grant remains because the
+  live app on `ws24` is user-owned; removing it now would break HTTPS/SSH to it.
+  Full removal waits for a deliberate tag migration with its own SSH grant/rule.
+
+## Update 2026-11-27 — wrong tailnet caught before the next edit
+
+The console session is `ihydrocarbon@gmail.com` and the Machines page shows
+**1 machine: `fedora` 100.95.53.23**. That is the Google tailnet, not
+`swipswaps.github` (ws24 100.119.125.16 and client 100.70.43.78). The ACL
+patch was applied to the Google tailnet; the active `swipswaps.github` tailnet
+still has the default allow-all. The SSH and port-22 passes on ws24 are from
+that old allow-all, not the new grant. The API key was scoped to the wrong
+tailnet and was revoked; good.
+
+`tailnet-policy.sh` now prints `expected tailnet: swipswaps.github` and the
+`--devices` verification command. `bash scripts/tailnet-acl-check.sh --devices --prompt-key` lists
+device, addresses, user, and tags, and prints the expected foil tailnet; its
+self-test includes the wrong-tailnet fixture (`fedora` 100.95.53.23). Create the
+next key after switching the console to GitHub `swipswaps`/`swipswaps.github`,
+and run `--devices` before touching the ACL. The `fedora` is the only node in
+the Google tailnet, not an extra node in the correct tailnet.
+
+
+
+

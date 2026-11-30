@@ -8,6 +8,7 @@ const initial = {
   shed: false,
   connected: false,
   polling: false,
+  lineageRev: null,
   last: null,
   error: null,
 };
@@ -27,6 +28,7 @@ export function useLive() {
         activity: Array.isArray(payload.activity) ? payload.activity : s.activity,
         todos: Array.isArray(payload.todos) ? payload.todos : s.todos,
         shed: Boolean(payload.shed),
+        lineageRev: payload.lineageRev ?? s.lineageRev,
         connected: true,
         polling: false,
         last: Date.now(),
@@ -102,7 +104,7 @@ export function useLive() {
   return state;
 }
 
-export function useRemote(path, interval = 60000) {
+export function useRemote(path, interval = 60000, rev = null) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
 
@@ -131,7 +133,7 @@ export function useRemote(path, interval = 60000) {
       closed = true;
       if (timer) clearTimeout(timer);
     };
-  }, [path, interval]);
+  }, [path, interval, rev]);
 
   return { data, error };
 }
