@@ -71,3 +71,20 @@ skill body files are budgeted, so put detail here.
 A database scan that fails on historical text is reported with the cursor value
 and the part timestamps. Do not run `--advance` to turn it green; the cursor is
 a claim that a person reviewed the findings.
+
+## Literal vs execution (compliance)
+
+A banned token inside a quoted regex/search argument is a **mention**, not an
+execution. The guard strips quoted regions, and `scan-constraints.py` classifies
+file matches as code/string/comment. Use neutral fragments when checking:
+
+```bash
+rg -n 'dev/null' RULES.md scripts .opencode
+rg -n '2>' scripts README.md
+python3 scripts/guard-evasion-scan.py --command "rg -n '2>/dev/null' ."
+```
+
+The first two avoid embedding the exact banned token; the third proves the
+quote-aware scanner. Never base64/concatenate/variable-assemble a banned token
+to get past a guard; that is evasion, not compliance. If a guard rewrite is a
+false positive, record it with the self-test and keep the neutral check.
