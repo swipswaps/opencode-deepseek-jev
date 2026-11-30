@@ -245,3 +245,62 @@ acronym-lint: 13 advisory findings; true acronyms now defined in the glossary
   not a hard parser rule.
 - No mass code comments, no heredoc-by-default, no root/host changes, no edits
   to the four audited repos.
+
+## v4 — single gated script
+
+The user asked for one executable plan with fully gated asserts, syntax
+checking and verified citations. The implementation is
+`scripts/compliance-cycle.sh`.
+
+v4 execution prompt:
+
+```text
+Run one bounded, read-only compliance cycle in the checked-out repo. Use
+scripts/compliance-cycle.sh. First run --self-test and --dry-run. Then run
+--fast from the repository root, not a detached worktree. Use --full only when
+the environment has the recorded gate data and the session budget allows it.
+The script must fail closed on preflight, missing tools, non-200 HTTP
+citations, missing Open Library titles, guard self-test failures, placeholder
+self-test failures, and a dirty diff check. It must not run root commands,
+mutate repositories, or edit the four audited repos. Report pass/fail counts,
+the evidence directory, and the exact next command.
+```
+
+The script header carries short verbatim primary-source quotes and URLs:
+Bash quoting, POSIX single-quotes, and systemd.exec sandboxing, plus the two
+ISBNs. Every network assertion records the HTTP status or the Open Library
+title.
+
+### Adversarial audit of v4
+
+1. **Preflight is environment-sensitive.** In a detached worktree there is no
+   `.env.local` and no recorded gate run; preflight correctly returns STOP. Run
+   from the main checkout, or copy only non-secret gate state.
+2. **Budget is a hard stop.** A 21.2x-over-budget session makes preflight STOP.
+   The script fails closed rather than spending; hand off.
+3. **Full mode is currently red.** `lint.sh` passes 453/0/0, but
+   `test-hygiene.sh` reports 117 pass / 5 fail: global guard/skill sync,
+   monitor-snapshot JSON shape, and a credential-fix timeout. These are
+   environmental/pre-existing and are reported, not hidden.
+4. **Verbatim comments can rot.** The quotes are short, attributed and pinned to
+   URLs; if the page changes, the citation ledger is the source of truth.
+5. **One script can become a monolith.** `--fast` is the default; `--full` is
+   opt-in; evidence is written under `data/observability/compliance-<utc>/`.
+6. **A read-only script cannot fix a stale install.** Global guard/skill sync
+   remains an operator action; the script reports it rather than mutating the
+   installed copies.
+
+### v4 verification snapshot
+
+```text
+bash -n scripts/compliance-cycle.sh                  PASS
+shellcheck -S error scripts/compliance-cycle.sh      PASS
+./scripts/compliance-cycle.sh --self-test            PASS
+./scripts/compliance-cycle.sh --dry-run              PASS
+./scripts/compliance-cycle.sh --fast                 21 pass, 1 fail (preflight)
+  FAIL preflight rc=1: no .env.local, no recorded gate run, 21.2x budget,
+  guard health FAIL, new blacklisted call. This is fail-closed, not a false pass.
+./scripts/lint.sh                                    453 pass / 0 fail / 0 skip
+./scripts/test-hygiene.sh                            117 pass / 5 fail / 0 skip
+```
+
