@@ -9,6 +9,12 @@ Loop: mine the session database -> find the class of failure or the win ->
 codify it in `.opencode/plugins/blacklist-guard.js` -> prove it -> record it.
 The corpus supplies evidence; the harness enforces; a person decides.
 
+- Literal vs execution: a banned token inside a quoted search pattern is data.
+  Prefer neutral fragments (`rg -n 'dev/null'`, `rg -n '2>'`) when scanning so
+  the guard cannot mistake the check for the act. Never obfuscate to evade.
+  Prove allow/deny with `guard-evasion-scan.py --self-test` and the guard
+  self-test.
+
 - Resolve the store with `./scripts/db-path.sh`; pass `--db` to the learning
   tools (the sandbox path is not the repo path).
 - Enforce convention and stderr-redirect rules on the command line only; a

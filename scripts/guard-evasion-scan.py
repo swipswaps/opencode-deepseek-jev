@@ -167,6 +167,9 @@ def self_test() -> int:
         ("ls 2>&1 | grep x", False, ""),
         ("echo '2>/dev/null'", False, ""),
         ("echo '&>/dev/null'", False, ""),
+        ("rg -n '2>/dev/null' .", False, ""),
+        ("rg -n 'dev/null' .", False, ""),
+        ("rg -n '2>' .", False, ""),
     ]
     for cmd, want, name in cases:
         got = {n for n, _ in scan_text(cmd, quote_aware=True)}

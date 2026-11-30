@@ -11,6 +11,10 @@ const has = (cmd, name) => inspect(cmd).some((h) => h.name === name);
 const cases = [
   ["sed -n '1,3p' file", "sed", true],
   ["grep 'sed' file", "sed", false],
+  ["rg -n 'sed' RULES.md", "sed", false],
+  ["rg -n '2>/dev/null' .", "2>/dev/null", false],
+  ["rg -n 'dev/null' .", "2>/dev/null", false],
+  ["rg -n '2>' .", "2>/dev/null", false],
   ["echo x | sed 's/x/y/'", "sed", true],
   ["ls -la 2>/dev/null", "2>/dev/null", true],
   ["ls -la 2>&1", "2>/dev/null", false],

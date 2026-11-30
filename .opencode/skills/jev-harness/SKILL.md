@@ -29,6 +29,9 @@ Follow it instead of re-deriving the workflow each session.
 - `.opencode/plugins/blacklist-guard.js` runs on **your own tool calls** during
   Thinking: `sed`, `rm -rf`, `subprocess.run` are blocked; `2>/dev/null` is
   **removed** (stderr is the proof — never hide it); `echo` warns.
+- A banned literal in a quoted search pattern is data, not execution. Search
+  neutral fragments (`dev/null`, `2>`) and never obfuscate to evade; prove with
+  `guard-evasion-scan.py --self-test`.
 - Use `awk` / `grep` / `python3` instead of `sed`; `printf '%s\n'` instead of
   `echo`; `subprocess.Popen(..., PIPE)` instead of `subprocess.run`. See
   `RULES.md` "Substitutions for the blacklist".

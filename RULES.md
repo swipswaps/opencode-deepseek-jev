@@ -77,6 +77,7 @@ number and a constraint overlap, both are listed.
 | #98 | **No silent critical failure.** A step the harness depends on (guard/plugin install, credential or certificate install, gate artifact) is checked (`if ! cp ...; then exit 1`), verified (`cmp -s`, `test -f`) and **fails closed**; never `|| true` it. The 2026-11-20 guard outage was exactly this class: `cp -f` onto a dangling symlink failed, the entrypoint continued, and `sed`/`2>/dev/null` ran unblocked. Optional steps may warn, never fail silently. | `docker/web-entrypoint.sh`; `guard-health.sh` |
 | #99 | **A copy-paste command carries resolved values, never placeholders.** `<run-id>`, `<your-key>`, `YOUR_TOKEN`, or `...` in a shell block is a delivery defect: the operator pastes it and the shell fails (`-bash: run-id: No such file or directory`; chat DB 2026-11-20, assistant part `prt_1fb3ed842001YVny3TQwCtYIyV`). Resolve the value with a lookup (`gh run list -R owner/repo --limit 1 --json databaseId --jq '.[0].databaseId'`) or print the lookup command first; if the flag does not exist (`gh run watch --latest`), do not invent a placeholder path. Enforced by `scripts/check-placeholders.sh` (self-test plus a cursor over assistant shell fences in the chat DB). | `scripts/check-placeholders.sh`; `scripts/check-placeholders.py` |
 | #100 | **Resolve host/URL identifiers too; angle-bracket placeholders are the same defect as #99 even outside fenced code.** An angle-bracket token inside a hostname or URL is not copy-pasteable and fails (the operator pastes the literal brackets). Compute the value inline and use it, e.g. Tailscale DNS Name (TSN): `TSN="$(tailscale status --json \| python3 -c 'import sys,json;print((json.load(sys.stdin).get("Self") or {}).get("DNSName","").rstrip("."))')"` then `"https://$TSN/api/health"`; the detector now scans URLs and dotted angle-bracket hosts (not only shell fences). Every assertion in a gate fails closed (`\|\| true` on a dependency is #98). Expand acronyms on first mention (#96). | `check-placeholders.py` `scan_urls`; `secure-tailnet-backend.sh` |
+| #101 | **A banned literal in quoted search data is a mention, not an execution.** Prefer neutral fragments when scanning (`rg -n 'dev/null'`, `rg -n '2>'`) so the guard cannot mistake the check for the act; never base64/concatenate to evade. A false-positive rewrite is evidence to record, not a reason to obfuscate. | this session; `guard-evasion-scan.py`; `blacklist-guard-self-test.mjs` |
 
 ## Substitutions for the blacklist
 
@@ -101,6 +102,12 @@ A blacklisted token that is merely *named* (in a prompt, comment, or a search
 pattern) is not a violation. `scan-constraints.py` classifies file matches as
 code / string / comment and only fails on code; `audit-tool-calls.py` strips
 quoted regions before matching so `grep 'sed'` is not counted as `sed`.
+
+Prefer neutral fragments when checking: `rg -n 'dev/null'` or `rg -n '2>'`
+finds the construct without embedding the exact banned token. Do not obfuscate
+(base64, concatenation, variable assembly) to get past the guard; that is
+evasion, not compliance. If the guard rewrites a quoted mention anyway, record
+the false positive with `guard-evasion-scan.py --command` and the self-test.
 
 ## Service exposure and data egress
 
