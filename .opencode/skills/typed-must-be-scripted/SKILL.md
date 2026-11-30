@@ -48,6 +48,12 @@ exact procedure and a verification script. No "should", "consider", or
   observed cold-load/p95/rate, print the basis and elapsed time, and print
   the last sample on expiry. An env override does not replace the
   measurement; a bare "timed out" is not evidence.
+- Bound what you **scan**, not just how long you wait. A gate that regex-scans
+  the operator's last paste (or `stat()`s every path in it) goes red when the
+  input is huge, not when the code is wrong: clamp scanned text (head+tail) and
+  cap per-item work. And split **transport** failure (retry, then WARN) from a
+  real **answer** (non-200 = FAIL) so an egress flap cannot paint a content gate
+  red. See RULES #102.
 - Read errors at the layer they name: `command not found` = absent binary;
   `error connecting to <socket>` / `No such file or directory` on a socket =
   absent server. Verify with `command -v` and `systemctl is-active`/`ss`

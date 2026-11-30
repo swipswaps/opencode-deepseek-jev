@@ -102,6 +102,27 @@ PATH_RE = re.compile(r"[A-Za-z0-9_./-]+\.(?:sh|py|mjs|md|txt|json|yml|yaml|js|sq
 ACCEPTANCE = {"test", "tests", "verify", "assert", "gate", "gates", "expect", "should",
               "acceptance", "reproduce", "criteria", "pass", "fails"}
 
+# Bound the text that regexes and path-stat loops touch. A prior turn pasted a
+# ~1 MB block; unscanned, PATH_RE/SECRET_RE plus per-match (repo/p).exists()
+# stat calls pushed the 60 s gate to rc=124. Scan head+tail so a token at
+# either end is still caught, and cap the number of paths probed.
+MAX_SCAN = 16384
+MAX_PATHS = 200
+
+# Bound the database history the joins walk. `part` is ~107k rows in a ~1.4 GB
+# live DB: an unbounded json_extract join measured >180 s (a bare count(*) is
+# ~26 s), the same rc=124 class as the prompt blowup. The message-part join is
+# the costly one (measured ~8 s at the 20 most recent sessions, ~66 s at 40),
+# so keep this window small; `part_session_idx` bounds the scan and each prompt
+# is clamped before tokens() so one giant paste cannot dominate it either.
+MAX_SESSIONS = 20
+
+
+def bounded_scan(text: str) -> tuple[str, bool]:
+    if len(text) <= MAX_SCAN * 2:
+        return text, False
+    return text[:MAX_SCAN] + "\n" + text[-MAX_SCAN:], True
+
 
 def resolve_repo(start: Path) -> Path | None:
     c = start.resolve()
@@ -131,12 +152,25 @@ def classify(tok: set[str]) -> str:
     return best
 
 
-def load_past_prompts(con: sqlite3.Connection) -> list[dict]:
+def recent_sessions(con: sqlite3.Connection, limit: int) -> list[str]:
+    rows = con.execute(
+        "SELECT id FROM session ORDER BY time_created DESC LIMIT ?", (limit,)
+    ).fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def load_past_prompts(con: sqlite3.Connection, limit: int = MAX_SESSIONS) -> list[dict]:
+    keep = recent_sessions(con, limit)
+    if not keep:
+        return []
+    marks = ",".join("?" * len(keep))
     rows = con.execute(
         "SELECT m.session_id, m.time_created, p.data "
         "FROM message m JOIN part p ON p.message_id=m.id "
         "WHERE json_extract(m.data,'$.role')='user' "
-        "AND json_extract(p.data,'$.type')='text'"
+        "AND json_extract(p.data,'$.type')='text' "
+        f"AND p.session_id IN ({marks})",
+        tuple(keep),
     ).fetchall()
     by_msg: dict[tuple, str] = {}
     for sid, ts, pdata in rows:
@@ -148,22 +182,30 @@ def load_past_prompts(con: sqlite3.Connection) -> list[dict]:
     out = []
     for (sid, ts), text in by_msg.items():
         if text.strip():
-            out.append({"session": sid, "ts": ts, "text": text, "tok": tokens(text)})
+            btxt, _ = bounded_scan(text)
+            out.append({"session": sid, "ts": ts, "text": btxt, "tok": tokens(btxt)})
     return out
 
 
-def load_errors(con: sqlite3.Connection) -> list[dict]:
+def load_errors(con: sqlite3.Connection, limit: int = MAX_SESSIONS) -> list[dict]:
+    keep = recent_sessions(con, limit)
+    if not keep:
+        return []
+    marks = ",".join("?" * len(keep))
     rows = con.execute(
         "SELECT json_extract(data,'$.tool') tool, COUNT(*) n "
         "FROM part WHERE json_extract(data,'$.type')='tool' "
         "AND json_extract(data,'$.state.status')='error' "
-        "GROUP BY tool ORDER BY n DESC LIMIT 10"
+        f"AND session_id IN ({marks}) "
+        "GROUP BY tool ORDER BY n DESC LIMIT 10",
+        tuple(keep),
     ).fetchall()
     return [{"tool": r[0] or "(unknown)", "n": r[1]} for r in rows]
 
 
 def lint(prompt: str, past: list[dict], errors: list[dict], repo: Path, top: int) -> dict:
     tok = tokens(prompt)
+    scan, truncated = bounded_scan(prompt)
     flags: list[dict] = []
 
     # Collect blacklist mentions. If the prompt names several of them AND
@@ -172,11 +214,11 @@ def lint(prompt: str, past: list[dict], errors: list[dict], repo: Path, top: int
     # request to use them.
     mentions: list[tuple[str, str, bool]] = []
     for name, regex, fix in BLACKLIST:
-        for m in regex.finditer(prompt):
-            near = bool(PROHIBIT_RE.search(prompt[max(0, m.start() - 64):m.start()]))
+        for m in regex.finditer(scan):
+            near = bool(PROHIBIT_RE.search(scan[max(0, m.start() - 64):m.start()]))
             mentions.append((name, fix, near))
             break
-    meta = len(mentions) >= 2 and bool(STRONG_PROHIBIT_RE.search(prompt))
+    meta = len(mentions) >= 2 and bool(STRONG_PROHIBIT_RE.search(scan))
     if not meta:
         for name, fix, near in mentions:
             if near:
@@ -189,7 +231,7 @@ def lint(prompt: str, past: list[dict], errors: list[dict], repo: Path, top: int
                              + ", ".join(n for n, _f, _near in mentions) + ")",
                       "fix": "no action; treated as a rule discussion, not a request"})
 
-    m = SECRET_RE.search(prompt)
+    m = SECRET_RE.search(scan)
     if m:
         shown = m.group(0)[:6] + "..."
         flags.append({"sev": "high", "kind": "secret",
@@ -209,7 +251,7 @@ def lint(prompt: str, past: list[dict], errors: list[dict], repo: Path, top: int
                       "fix": "add a verifiable check (a test, a gate, or an expected output)"})
 
     missing = []
-    for p in set(PATH_RE.findall(prompt)):
+    for p in sorted(set(PATH_RE.findall(scan)))[:MAX_PATHS]:
         if ((repo / p).exists() or (repo / "scripts" / p).exists()
                 or (repo / "docker" / p).exists() or Path(p).exists()):
             continue
@@ -234,6 +276,7 @@ def lint(prompt: str, past: list[dict], errors: list[dict], repo: Path, top: int
                       "fix": "reuse the prior answer instead of spending another session (dedup / semantic cache)"})
     return {"prompt": prompt, "category": cat, "flags": flags,
             "similar": similar, "recurring_errors": errors,
+            "truncated": truncated,
             "high": sum(1 for f in flags if f["sev"] == "high")}
 
 
@@ -241,12 +284,17 @@ def self_test(repo: Path) -> int:
     print("=== prompt-lint.py --self-test ===")
     bad = "please use " + BLACKLIST[0][0] + " and " + BLACKLIST[1][0]
     good = "add a patterns endpoint to explore and test it"
+    big = " ".join(["scripts/foo.sh"] * 4000)
     r_bad = lint(bad, [], [], repo, 1)
     r_good = lint(good, [], [], repo, 1)
+    r_big = lint(big, [], [], repo, 1)
     checks = [
         ("flags generated blacklist prompt", r_bad["high"] >= 1),
         ("clean prompt has no high flag", r_good["high"] == 0),
         ("classifies patterns/endpoint as viz/ux", r_good["category"] == "viz/ux"),
+        ("large prompt is bounded",
+         r_big["truncated"] is True and len(r_big["prompt"]) == len(big)),
+        ("small prompt is not truncated", r_good["truncated"] is False),
     ]
     fails = 0
     for name, okv in checks:
@@ -261,6 +309,8 @@ def report_text(r: dict) -> None:
     print("=== prompt-lint.py ===")
     print(f"category: {r['category']}")
     print(f"prompt:   {r['prompt'][:200]}")
+    if r.get("truncated"):
+        print("note:     large prompt; regex/path checks scanned head+tail only")
     print(f"\nflags: {len(r['flags'])}")
     for f in r["flags"]:
         print(f"  [{f['sev'].upper():6}] {f['kind']}: {f['msg']}")

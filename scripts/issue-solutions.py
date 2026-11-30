@@ -38,6 +38,7 @@ from pathlib import Path
 
 NUMBER_RE = re.compile(r"\d+")
 PATH_RE = re.compile(r"/[^\s'\"]+")
+MAX_SESSIONS = 40  # bound the part scan to the recent window (#102)
 
 
 def resolve_repo(start: Path) -> Path | None:
@@ -106,19 +107,26 @@ def mine(parts: list[dict]) -> dict:
 def load_parts(db_path: Path, recent: int | None) -> list[dict]:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
+        # Bound the scan in SQL: filtering after fetching every part row is an
+        # unbounded json_extract scan (part is ~107k rows in ~1.4 GB; the join
+        # measured >180 s). Recent session ids + `part_session_idx` keep it
+        # proportional to the window, not the DB size (#102).
+        limit = recent or MAX_SESSIONS
+        keep = [str(r[0]) for r in con.execute(
+            "SELECT id FROM session ORDER BY time_created DESC LIMIT ?", (limit,)).fetchall()]
+        if not keep:
+            return []
+        marks = ",".join("?" * len(keep))
         sql = (
             "SELECT session_id, time_created, "
             "json_extract(data,'$.tool'), json_extract(data,'$.state.status'), "
             "json_extract(data,'$.state.input.command'), json_extract(data,'$.state.input.filePath'), "
             "json_extract(data,'$.state.error') "
             "FROM part WHERE json_extract(data,'$.type')='tool' "
+            f"AND session_id IN ({marks}) "
             "ORDER BY session_id, time_created"
         )
-        rows = con.execute(sql).fetchall()
-        if recent:
-            keep = {r[0] for r in con.execute(
-                "SELECT id FROM session ORDER BY time_created DESC LIMIT ?", (recent,)).fetchall()}
-            rows = [r for r in rows if r[0] in keep]
+        rows = con.execute(sql, tuple(keep)).fetchall()
         return [{"session": r[0], "ts": int(r[1]), "tool": r[2], "status": r[3],
                  "command": r[4], "path": r[5], "error": r[6]} for r in rows]
     finally:

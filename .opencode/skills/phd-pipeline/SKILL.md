@@ -24,7 +24,10 @@ output pasted back, no summary-only claims.
    incorporated. This step is mandatory even when v1 looks clean.
 5. **Implement (execute v2).** Build it, then prove it: self-tests,
    gate runs, second-sweep/cursor checks. The verification loop catches
-   what review misses — report what it caught.
+   what review misses — report what it caught. Bound any input the tool
+   reads (a giant last paste must not move latency) and separate transport
+   from content failures, so the proof is about the change, not the host
+   (RULES #102).
 6. **Explain.** Deduction recap, v1 → audit → v2 trail, what was built,
    the evidence, and what remains explicitly out of scope.
 

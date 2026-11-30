@@ -40,6 +40,7 @@ JSON=0
 DRY=0
 FAILS=0
 PASSES=0
+WARNS=0
 
 say() {
     printf '%s\n' "$*"
@@ -53,6 +54,11 @@ pass() {
 fail() {
     FAILS=$((FAILS + 1))
     say "FAIL  $*"
+}
+
+warn() {
+    WARNS=$((WARNS + 1))
+    say "WARN  $*"
 }
 
 have() {
@@ -74,14 +80,42 @@ http_ok() {
     [ "$1" = "200" ]
 }
 
+# curl exit codes that describe transport, not the resource: DNS (6), connect
+# (7), timeout (28), TLS handshake (35/60), send/recv (52/55/56). These are
+# egress health, so a persisting one is a WARN (one sample is not a verdict,
+# #94); an HTTP answer that is not 200 stays a hard FAIL (content/infra of the
+# target). COMPLIANCE_STRICT_INFRA=1 turns the WARN back into a FAIL.
+is_infra_curl_rc() {
+    case "$1" in
+        6|7|28|35|52|55|56|60) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 http_check() {
-    local label="$1" url="$2" code
-    code="$(curl -sS -L -m 20 -o /dev/null -w '%{http_code}' "$url")"
-    if http_ok "$code"; then
-        pass "http $label $code"
+    local label="$1" url="$2" code rc attempt max_attempts
+    max_attempts="${COMPLIANCE_HTTP_RETRIES:-3}"
+    attempt=1
+    while [ "$attempt" -le "$max_attempts" ]; do
+        code="$(curl -sS -L -m 20 -o /dev/null -w '%{http_code}' "$url")"
+        rc=$?
+        if [ "$rc" -eq 0 ] && http_ok "$code"; then
+            pass "http $label $code"
+            return 0
+        fi
+        if [ "$rc" -eq 0 ]; then
+            fail "http $label $code $url"
+            return 0
+        fi
+        attempt=$((attempt + 1))
+        [ "$attempt" -le "$max_attempts" ] && sleep "$((attempt - 1))"
+    done
+    if is_infra_curl_rc "$rc" && [ "${COMPLIANCE_STRICT_INFRA:-0}" != "1" ]; then
+        warn "http $label infra rc=$rc after $max_attempts tries $url"
     else
-        fail "http $label $code $url"
+        fail "http $label rc=$rc $url"
     fi
+    return 0
 }
 
 isbn_check() {
@@ -170,10 +204,10 @@ full_gates() {
 summary() {
     local status="PASS"
     [ "$FAILS" -eq 0 ] || status="FAIL"
-    say "=== compliance summary: $status pass=$PASSES fail=$FAILS mode=$MODE ==="
+    say "=== compliance summary: $status pass=$PASSES fail=$FAILS warn=$WARNS mode=$MODE ==="
     if [ "$JSON" -eq 1 ]; then
-        printf '{"status":"%s","pass":%s,"fail":%s,"mode":"%s","out":"%s"}\n' \
-            "$status" "$PASSES" "$FAILS" "$MODE" "$OUT"
+        printf '{"status":"%s","pass":%s,"fail":%s,"warn":%s,"mode":"%s","out":"%s"}\n' \
+            "$status" "$PASSES" "$FAILS" "$WARNS" "$MODE" "$OUT"
     fi
     [ "$FAILS" -eq 0 ] || return 3
     return 0
@@ -183,11 +217,17 @@ self_test() {
     local bad=0
     http_ok 200 || bad=$((bad + 1))
     http_ok 404 && bad=$((bad + 1))
+    # Pure-function checks: transport codes classify as infra, success does not.
+    for rc in 6 7 28 35 52 55 56 60; do
+        is_infra_curl_rc "$rc" || bad=$((bad + 1))
+    done
+    is_infra_curl_rc 0 && bad=$((bad + 1))
+    is_infra_curl_rc 22 && bad=$((bad + 1))
     if [ "$bad" -eq 0 ]; then
         say "compliance-cycle: self-test PASS"
         return 0
     fi
-    say "compliance-cycle: self-test FAIL"
+    say "compliance-cycle: self-test FAIL ($bad)"
     return 2
 }
 
@@ -198,6 +238,10 @@ usage: compliance-cycle.sh [--self-test] [--dry-run] [--fast|--full] [--json] [-
 Read-only compliance audit. --fast is the default and runs preflight, evidence,
 citation, guard, and diff gates. --full also runs lint.sh and test-hygiene.sh.
 No root, no repository mutation, no edits to the four audited repos.
+
+Citation probes retry transport failures (COMPLIANCE_HTTP_RETRIES, default 3)
+and report a persisting one as WARN, not FAIL (#94). An HTTP answer that is not
+200 stays a FAIL. Set COMPLIANCE_STRICT_INFRA=1 to fail on transport too.
 TXT
 }
 

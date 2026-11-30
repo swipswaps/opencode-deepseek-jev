@@ -15,6 +15,7 @@ import os
 DB = os.environ.get(
     "OPENCODE_DB", "/home/owner/.local/share/opencode/opencode.db"
 )
+MAX_SESSIONS = 40  # bound the message scan; lower(data) LIKE is unbounded (#102)
 
 
 def main(argv):
@@ -39,11 +40,25 @@ def main(argv):
     print("title-hits:", len(rows))
     for sid, d, t, u in rows:
         print("-", sid, "|", d, "|", (t or "")[:80])
-    mrows = cur.execute(
-        "SELECT session_id, COUNT(*) FROM message "
-        "WHERE lower(data) LIKE ? GROUP BY session_id LIMIT ?",
-        ("%" + kw + "%", limit),
-    ).fetchall()
+    # Do not scan every message: lower(data) LIKE over the whole (growing) table
+    # pushed this 60 s gate to rc=124. Check only the most recently updated
+    # sessions, one index lookup each, so the scan is proportional to the window
+    # not the DB size (#102).
+    pat = "%" + kw + "%"
+    keep = [r[0] for r in cur.execute(
+        "SELECT id FROM session ORDER BY time_updated DESC LIMIT ?",
+        (MAX_SESSIONS,),
+    ).fetchall()]
+    mrows = []
+    for sid in keep:
+        n = cur.execute(
+            "SELECT COUNT(*) FROM message WHERE session_id=? AND lower(data) LIKE ?",
+            (sid, pat),
+        ).fetchone()[0]
+        if n:
+            mrows.append((sid, n))
+    mrows.sort(key=lambda x: -x[1])
+    mrows = mrows[:limit]
     print("message-hits:", len(mrows))
     for sid, n in mrows:
         meta = cur.execute(

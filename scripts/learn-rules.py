@@ -41,6 +41,7 @@ from pathlib import Path
 
 NUMBER_RE = re.compile(r"\d+")
 PATH_RE = re.compile(r"/[^\s'\"]+")
+MAX_SESSIONS = 40  # bound the part scan to the recent window (#102)
 
 
 def resolve_repo(start: Path) -> Path | None:
@@ -79,17 +80,31 @@ def shape(tool: str, cmd: str) -> str:
 def load_parts(db: Path, since_days: int | None) -> list[dict]:
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
+        # Push the window into SQL. Fetching every part row first and filtering
+        # in Python is an unbounded json_extract scan (part is ~107k rows in
+        # ~1.4 GB; count(*) alone is ~26 s, the join >180 s). Selecting recent
+        # session ids first lets `part_session_idx` bound the scan (#102).
+        params: list = []
+        sess_sql = "SELECT id FROM session"
+        if since_days:
+            cutoff = int(datetime.now(timezone.utc).timestamp() * 1000) - since_days * 86400000
+            sess_sql += " WHERE time_created >= ?"
+            params.append(cutoff)
+        sess_sql += " ORDER BY time_created DESC LIMIT ?"
+        params.append(MAX_SESSIONS)
+        keep = [str(r[0]) for r in con.execute(sess_sql, tuple(params)).fetchall()]
+        if not keep:
+            return []
+        marks = ",".join("?" * len(keep))
         sql = (
             "SELECT session_id, time_created, "
             "json_extract(data,'$.tool'), json_extract(data,'$.state.status'), "
             "json_extract(data,'$.state.input.command'), json_extract(data,'$.state.error') "
             "FROM part WHERE json_extract(data,'$.type')='tool' "
+            f"AND session_id IN ({marks}) "
             "ORDER BY session_id, time_created"
         )
-        rows = con.execute(sql).fetchall()
-        if since_days:
-            cutoff = int(datetime.now(timezone.utc).timestamp() * 1000) - since_days * 86400000
-            rows = [r for r in rows if int(r[1]) >= cutoff]
+        rows = con.execute(sql, tuple(keep)).fetchall()
         return [{"session": r[0], "ts": int(r[1]), "tool": r[2], "status": r[3],
                  "command": r[4], "error": r[5]} for r in rows]
     finally:
