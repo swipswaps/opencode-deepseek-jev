@@ -246,25 +246,29 @@ export default function ActivityTimeline({ activity, shed }) {
     setRemoteBusy(true);
     setRemoteError("");
     const timer = setTimeout(async () => {
+      const LIMIT = 50; // the pane shows 30; 50 keeps payload and scan small
       let rows = [];
       let error = "";
       try {
-        // The legacy LIKE search can run for several seconds on a cold worker;
-        // the 12 s default was aborting and showing a false "No matches".
-        const d = await fetchJSON("/api/search?q=" + encodeURIComponent(q) + "&limit=200&full=1", 45000);
-        rows = ((d && d.hits) || []).map(activityFromHit);
+        // Indexed FTS path first: full history, ~0.3 s warm. The cold overlay
+        // build is bounded; 40 s covers it under IO pressure.
+        const s = await fetchJSON("/api/semantic?q=" + encodeURIComponent(q) + "&limit=" + LIMIT, 40000);
+        rows = ((s && s.results) || []).map(activityFromHit);
       } catch {
-        // Fast fallback: the on-disk FTS5 index answers in ~200 ms warm; a cold
-        // overlay rebuild can take ~20-30 s under IO pressure, so allow 40 s
-        // (bounded work, unlike the old full-table LIKE scan).
+        rows = [];
+      }
+      if (!rows.length) {
+        // Fallback only when the index yields nothing (e.g. a tokenizer miss):
+        // the bounded legacy LIKE scan.
         try {
-          const s = await fetchJSON("/api/semantic?q=" + encodeURIComponent(q) + "&limit=200", 40000);
-          rows = ((s && s.results) || []).map(activityFromHit);
+          const d = await fetchJSON("/api/search?q=" + encodeURIComponent(q) + "&limit=" + LIMIT + "&full=1", 45000);
+          rows = ((d && d.hits) || []).map(activityFromHit);
         } catch {
-          rows = [];
           error = "Search timed out. Retry, or use the Search card below.";
         }
       }
+      // The timeline is chronological; bm25 returns relevance order, so sort.
+      rows.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
       if (cancelled) return;
       setRemote({ q, rows, error });
       setRemoteError(error);

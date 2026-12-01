@@ -500,7 +500,7 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
         .filter((o) => String(o.text || "").toLowerCase().includes(rawLower))
         .slice(0, limit)
         .map((o) => ({ part_id: "ocr" + o.id, session_id: "OCR", type: "ocr",
-                       snip: String(o.text || "").slice(0, 200), score: 0 }));
+                       snip: String(o.text || "").slice(0, 200), score: 0, ts: Number(o.ts) || 0 }));
       if (ocrHits.length) rows = rows.concat(ocrHits).sort((a, b) => a.score - b.score).slice(0, limit);
     } catch {
       base = null;
@@ -527,6 +527,16 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
   }
   const ocrTitles = {};
   for (const o of ocrRows(2000)) ocrTitles[o.id] = o.image;
+  // The FTS table stores no timestamp; look up the matched part ids (primary
+  // key, bounded by limit) so the Activity timeline can show and sort by time.
+  const partIds = [...new Set(rows.filter((r) => r.session_id !== "OCR").map((r) => r.part_id))];
+  const tsMap = {};
+  if (partIds.length) {
+    const ph = partIds.map(() => "?").join(",");
+    for (const p of queryDb(dbPath, "SELECT id, time_created FROM part WHERE id IN (" + ph + ")", ...partIds)) {
+      tsMap[p.id] = Number(p.time_created) || 0;
+    }
+  }
   return {
     q: needle, mode: "fts", indexed: base ? null : FTS.count,
     index_mode: base ? "disk+overlay" : FTS.mode, index_source: source, sessions,
@@ -536,6 +546,7 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
         session: isOcr ? "" : r.session_id,
         title: isOcr ? (ocrTitles[Number(String(r.part_id).slice(3))] || "(screenshot)") : (titles[r.session_id] || ""),
         type: r.type, snippet: r.snip, score: r.score, part: r.part_id, ocr: isOcr,
+        ts: isOcr ? (Number(r.ts) || 0) : (tsMap[r.part_id] || 0),
       };
     })
   };
