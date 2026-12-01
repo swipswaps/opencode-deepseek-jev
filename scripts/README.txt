@@ -172,6 +172,14 @@ cost-bottlenecks.sh
     cost and by input tokens, worst effective $/1k-input, tiny-session
     overhead, and a per-model breakdown. Read-only. --top N.
 
+compliance-cycle.sh
+    One pass over the compliance gates (preflight, prompt-lint, learn-rules,
+    issue-solutions, recall-sessions, guard checks, and the citation probes)
+    with a pass/fail/warn summary; exits non-zero on any FAIL. --fast skips the
+    slow gates, --self-test runs offline fixtures. Logs under
+    data/observability/, code-appropriate timeouts per gate (rc=124). Reads the
+    canonical DB via db-path.sh; bound the input, never the deadline (#102).
+
 semantic-search.sh
     Ranked full-text search (SQLite FTS5/bm25) over text, reasoning, tool
     commands; index at data/search/opencode-index.db (gitignored). --rebuild,
