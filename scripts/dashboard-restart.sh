@@ -137,32 +137,45 @@ status() {
 apply() {
   have docker || die "docker missing (host-only)"
   load_pw
-  local pids
-  pids=$(dashboard_pids)
-  if [ -z "$pids" ]; then
+  local old_pids new_pids oldleft pid i=0 code=""
+  old_pids=$(dashboard_pids)
+  if [ -z "$old_pids" ]; then
     log "no running dashboard; starting a new one"
   else
-    log "stopping dashboard pid(s): $(printf '%s ' $pids)"
-    for pid in $pids; do docker exec "$C" sh -c "kill $pid" || fail "kill $pid"; done
-    local i=0
+    log "stopping dashboard pid(s): $(printf '%s ' $old_pids)"
+    for pid in $old_pids; do docker exec "$C" sh -c "kill $pid" || fail "kill $pid"; done
     while [ "$i" -lt 10 ]; do
-      [ -z "$(dashboard_pids)" ] && break
+      new_pids=$(dashboard_pids)
+      oldleft=""
+      for pid in $old_pids; do
+        case " $(printf '%s ' $new_pids) " in *" $pid "*) oldleft="$oldleft $pid" ;; esac
+      done
+      [ -z "$oldleft" ] && break
       i=$((i + 1)); sleep 1
     done
-    [ -z "$(dashboard_pids)" ] || { fail "dashboard did not stop"; return 1; }
+    [ -z "$oldleft" ] || { fail "dashboard pid(s) still alive:$oldleft"; return 1; }
     pass "dashboard stopped"
+    # A container supervisor may relaunch the dashboard immediately with the
+    # new code already loaded. Treat that as success and do NOT start a second
+    # copy (it would hit EADDRINUSE).
+    new_pids=$(dashboard_pids)
+    if [ -n "$new_pids" ]; then
+      pass "supervisor relaunched dashboard ($(printf '%s ' $new_pids)); new code loaded"
+    fi
   fi
-  local i=0 code=""
-  while [ "$i" -lt "$PORT_BOUND" ]; do
-    code=$(container_resources)
-    printf '  port sample=%s elapsed=%ss container=%s bound=%ss\n' "$((i + 1))" "$i" "${code:-unknown}" "$PORT_BOUND"
-    [ "$code" = "000" ] && break
-    i=$((i + 1)); sleep 1
-  done
-  [ "$code" = "000" ] || { fail "container port $PORT still in use after ${PORT_BOUND}s (last=$code)"; return 1; }
-  pass "container port $PORT free at ${i}s"
-  docker exec -d "$C" sh -c "DASH_SEGMENTS=cost,activity,todos DASH_SSE_MS=30000 DASH_AUTO_SHED=1 exec node --no-warnings --experimental-sqlite $MJS $DB $PORT 0.0.0.0 $AUDIT >>$LOG 2>&1" \
-    || die "could not start the dashboard"
+  if [ -z "$(dashboard_pids)" ]; then
+    i=0
+    while [ "$i" -lt "$PORT_BOUND" ]; do
+      code=$(container_resources)
+      printf '  port sample=%s elapsed=%ss container=%s bound=%ss\n' "$((i + 1))" "$i" "${code:-unknown}" "$PORT_BOUND"
+      [ "$code" = "000" ] && break
+      i=$((i + 1)); sleep 1
+    done
+    [ "$code" = "000" ] || { fail "container port $PORT still in use after ${PORT_BOUND}s (last=$code)"; return 1; }
+    pass "container port $PORT free at ${i}s"
+    docker exec -d "$C" sh -c "DASH_SEGMENTS=cost,activity,todos DASH_SSE_MS=30000 DASH_AUTO_SHED=1 exec node --no-warnings --experimental-sqlite $MJS $DB $PORT 0.0.0.0 $AUDIT >>$LOG 2>&1" \
+      || die "could not start the dashboard"
+  fi
   i=0
   while [ "$i" -lt "$START_BOUND" ]; do
     code=$(container_resources)

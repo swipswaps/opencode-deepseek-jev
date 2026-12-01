@@ -1187,7 +1187,7 @@ const HEAVY_FNS = new Set(["healthSync", "board", "signals"]);
 // keeps running after the client aborts. Give it its own worker so a slow
 // search can never starve the live /api/activity + /api/cost path, and it does
 // not wait behind the 10-30 s health/board builds.
-const SEARCH_FNS = new Set(["search", "semantic"]);
+const SEARCH_FNS = new Set(["search", "semantic", "semanticWarm"]);
 function makePool(name) { return { name, worker: null, seq: 0, pend: {} }; }
 const FAST_POOL = makePool("fast");
 const HEAVY_POOL = makePool("heavy");
@@ -4691,9 +4691,13 @@ setInterval(async () => {
 }, SSE_MS);
 server.listen(port, host, () => {
   console.log("opencode observability: http://" + host + ":" + port + "  (db: " + dbPath + ")");
-  // No eager pre-warm. The worker is single-threaded: pre-computing
-  // /api/board (~19 s) and /api/health (~10-30 s) at startup starved every
-  // other worker-backed API (semantic, trends, cost) for ~30 s. Instead the
-  // heavy panels are on-demand and /api/health + /api/signals are seeded from
-  // their durable snapshots, so a restart serves them instantly.
+  // No eager pre-warm of the heavy panels. The worker is single-threaded:
+  // pre-computing /api/board (~19 s) and /api/health (~10-30 s) at startup
+  // starved every other worker-backed API (semantic, trends, cost) for ~30 s.
+  // The one cheap exception is the FTS overlay: build it idly in the SEARCH
+  // worker so the first interactive search is warm, and never on the main loop.
+  const warm = setTimeout(() => {
+    workerCall("semanticWarm").catch(() => {});
+  }, Number(process.env.SEMANTIC_WARM_MS || 8000));
+  if (warm && typeof warm.unref === "function") warm.unref();
 });

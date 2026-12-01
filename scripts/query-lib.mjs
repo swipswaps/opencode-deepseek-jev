@@ -551,3 +551,17 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
     })
   };
 }
+
+// Warm the FTS base + overlay off the event loop so the first interactive
+// search is not cold (the overlay build is the measured cold-start cost).
+// Safe to call repeatedly; it is bounded by the disk watermark.
+export function apiSemanticWarm(dbPath) {
+  try {
+    const base = diskBase(dbPath);
+    if (base) overlayFts(dbPath, base.sourceMax);
+    else ensureFts(dbPath, 0);
+    return { ok: true, mode: base ? "disk+overlay" : "memory" };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}

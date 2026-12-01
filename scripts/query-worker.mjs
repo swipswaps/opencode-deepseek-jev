@@ -18,7 +18,7 @@ import { parentPort } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks } from "./session-health.mjs";
 import { annotateReport, modelLedger } from "./quirks.mjs";
 import { buildLineage } from "./lineage.mjs";
-import { apiSignalsFresh, apiPatternsFresh, apiWordsFresh, apiSemanticFresh, apiTrendsFresh,
+import { apiSignalsFresh, apiPatternsFresh, apiWordsFresh, apiSemanticFresh, apiSemanticWarm, apiTrendsFresh,
          apiSearchFresh, apiIntegrationsFresh, apiCostFresh, apiActivityFresh, apiBoardFresh } from "./query-lib.mjs";
 
 const FNS = {
@@ -72,6 +72,10 @@ const FNS = {
   // (FTS_MIN_REBUILD_MS) is query-lib's default / env knob.
   semantic(dbPath, q, limit) {
     return apiSemanticFresh(dbPath, q, limit);
+  },
+  // Pre-warm the disk FTS base + overlay so the first search is not cold.
+  semanticWarm(dbPath) {
+    return apiSemanticWarm(dbPath);
   },
   models(dbPath) {
     return modelLedger(dbPath);

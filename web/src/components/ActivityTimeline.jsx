@@ -281,11 +281,40 @@ export default function ActivityTimeline({ activity, shed }) {
   }, [query]);
 
   const q = query.trim();
-  const all = q
-    ? (remote && remote.q === q ? remote.rows : [])
-    : (activity || []);
+  const needle = q.toLowerCase();
+  const remoteReady = !!(remote && remote.q === q);
+  const remoteRows = remoteReady ? remote.rows : null;
+  // Instant, no round-trip: match the parts already in the loaded activity
+  // buffer first, then reconcile with the server's indexed results.
+  const localRows = useMemo(() => {
+    if (!q) return [];
+    return (activity || []).filter((x) => {
+      if (!showSteps && String(x.type || "").startsWith("step")) return false;
+      return (
+        activityDetail(x).toLowerCase().includes(needle) ||
+        activityType(x).toLowerCase().includes(needle) ||
+        String(x.sessionTitle || "").toLowerCase().includes(needle) ||
+        String(x.status || "").toLowerCase().includes(needle)
+      );
+    });
+  }, [activity, q, needle, showSteps]);
+  const all = useMemo(() => {
+    if (!q) return activity || [];
+    const seen = new Set();
+    const out = [];
+    const add = (x) => {
+      const k = `${x.session || ""}|${Number(x.ts) || 0}|${x.type || ""}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(x);
+    };
+    (remoteRows || []).forEach(add);
+    localRows.forEach(add);
+    out.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, remoteReady, localRows, activity]);
   const filtered = useMemo(() => {
-    const needle = q.toLowerCase();
     return all.filter((x) => {
       if (!matchesFilter(x, filter)) return false;
       if (!showSteps && String(x.type || "").startsWith("step")) return false;
@@ -296,10 +325,11 @@ export default function ActivityTimeline({ activity, shed }) {
       return (
         activityDetail(x).toLowerCase().includes(needle) ||
         activityType(x).toLowerCase().includes(needle) ||
+        String(x.sessionTitle || "").toLowerCase().includes(needle) ||
         String(x.status || "").toLowerCase().includes(needle)
       );
     });
-  }, [all, filter, q, showSteps]);
+  }, [all, filter, showSteps, needle]);
   const rows = showAll ? filtered : filtered.slice(0, 30);
   const timings = useMemo(() => rows.map((x) => activityTiming(x, now)), [rows, now]);
   const maxMs = Math.max(150, ...timings.map((t) => t.ms));
@@ -327,12 +357,12 @@ export default function ActivityTimeline({ activity, shed }) {
           <Box>
             <Typography component="h1" variant="h5">Activity timeline</Typography>
             <Typography variant="caption" color="text.secondary">
-              {remoteBusy
-                ? "searching all sessions…"
-                : q
+              {q
+                ? remoteError && !filtered.length
                   ? remoteError
-                    ? remoteError
-                    : `${rows.length} of ${filtered.length} matches across all sessions · newest first`
+                  : `${rows.length} of ${filtered.length} ${remoteReady ? "matches across all sessions" : "recent matches"}${remoteBusy ? " · searching all…" : " · newest first"}`
+                : remoteBusy
+                  ? "searching all sessions…"
                   : `${rows.length} of ${filtered.length} parts${filtered.length !== all.length ? ` · ${all.length} recent` : ""} · newest first`}
             </Typography>
           </Box>

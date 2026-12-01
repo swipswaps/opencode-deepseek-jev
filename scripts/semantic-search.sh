@@ -43,8 +43,24 @@ have() { command -v "$1" >/dev/null 2>&1; }
 use() { printf 'usage: %s [--rebuild] [--fuzzy] [--limit N] <query...>\n' "$0"; }
 
 build() {
-    local tmp="$IDX.tmp.$$"
-    printf 'building %s\n' "$IDX"
+    local tmp="$IDX.tmp.$$" incremental=0 rc=0
+    # Incremental refresh: clone the existing index (btrfs reflink is O(1)) and
+    # append only parts newer than its watermark. Rescanning the whole ~1.4 GB
+    # store every 15 min saturated I/O and stalled searches on this host; the
+    # part table is append-only, so appending is correct. Fall back to a full
+    # build when the index is missing or its meta is unreadable.
+    if [ -f "$IDX" ]; then
+        if cp --reflink=auto -f "$IDX" "$tmp" && sqlite3 "$tmp" "SELECT m FROM meta;" > /dev/null 2>&1; then
+            incremental=1
+        else
+            rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal"
+        fi
+    fi
+    if [ "$incremental" -eq 1 ]; then
+        printf 'updating %s (incremental)\n' "$IDX"
+    else
+        printf 'building %s (full)\n' "$IDX"
+    fi
     sqlite3 "$DB" <<SQL
 ATTACH '$tmp' AS idx;
 PRAGMA synchronous = OFF;
@@ -52,6 +68,42 @@ PRAGMA temp_store = MEMORY;
 .once /dev/null
 PRAGMA idx.journal_mode = MEMORY;
 CREATE VIRTUAL TABLE IF NOT EXISTS idx.parts_fts USING fts5(part_id UNINDEXED, session_id UNINDEXED, type UNINDEXED, text);
+CREATE TABLE IF NOT EXISTS idx.meta(n, m);
+SQL
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal"
+        printf 'FAIL: index open returned %d\n' "$rc"
+        return 1
+    fi
+    if [ "$incremental" -eq 1 ]; then
+        sqlite3 "$DB" <<SQL
+ATTACH '$tmp' AS idx;
+PRAGMA synchronous = OFF;
+PRAGMA temp_store = MEMORY;
+.once /dev/null
+PRAGMA idx.journal_mode = MEMORY;
+CREATE TEMP TABLE wm AS SELECT COALESCE(MAX(m),0) m FROM idx.meta;
+CREATE TEMP TABLE mm AS
+    SELECT COUNT(*) n, COALESCE(MAX(time_created),0) m
+    FROM main.part
+    WHERE time_created > (SELECT m FROM wm)
+      AND (json_extract(data,'\$.text') IS NOT NULL OR json_extract(data,'\$.state.input.command') IS NOT NULL);
+INSERT INTO idx.parts_fts(part_id, session_id, type, text)
+    SELECT id, session_id, json_extract(data,'\$.type'),
+           COALESCE(json_extract(data,'\$.text'), json_extract(data,'\$.state.input.command'), '')
+    FROM main.part
+    WHERE time_created > (SELECT m FROM wm)
+      AND (json_extract(data,'\$.text') IS NOT NULL OR json_extract(data,'\$.state.input.command') IS NOT NULL);
+UPDATE idx.meta SET n = n + (SELECT n FROM mm), m = max(m, (SELECT m FROM mm));
+SQL
+    else
+        sqlite3 "$DB" <<SQL
+ATTACH '$tmp' AS idx;
+PRAGMA synchronous = OFF;
+PRAGMA temp_store = MEMORY;
+.once /dev/null
+PRAGMA idx.journal_mode = MEMORY;
 DELETE FROM idx.parts_fts;
 INSERT INTO idx.parts_fts(part_id, session_id, type, text)
     SELECT id, session_id, json_extract(data,'\$.type'),
@@ -65,9 +117,10 @@ INSERT INTO idx.meta(n, m)
     SELECT COUNT(*), COALESCE(MAX(p.time_created),0)
     FROM idx.parts_fts f JOIN main.part p ON p.id = f.part_id;
 SQL
-    local rc=$?
+    fi
+    rc=$?
     if [ "$rc" -ne 0 ]; then
-        rm -f "$tmp" "$tmp-wal" "$tmp-shm"
+        rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal"
         printf 'FAIL: index build returned %d\n' "$rc"
         return 1
     fi
@@ -189,6 +242,13 @@ selftest() {
     local n
     n=$(sqlite3 "$IDX" "SELECT n FROM meta;")
     if [ "$n" = "3" ]; then printf 'ok build count\n'; else printf 'NOT OK build count (%s)\n' "$n"; fails=1; fi
+    # Incremental refresh appends only parts newer than the watermark.
+    sqlite3 "$DB" "INSERT INTO part VALUES('p4','ses_bb',4,4,'{\"type\":\"text\",\"text\":\"fresh incremental token zzzfresh\"}');" \
+        || { printf 'FAIL: incremental fixture\n'; return 1; }
+    build > /dev/null || { printf 'FAIL: incremental build\n'; return 1; }
+    local n2
+    n2=$(sqlite3 "$IDX" "SELECT n FROM meta;")
+    if [ "$n2" = "4" ]; then printf 'ok incremental append\n'; else printf 'NOT OK incremental append (%s)\n' "$n2"; fails=1; fi
     QUERY="quokka"
     local r1 r2
     r1=$(search | head -3)
