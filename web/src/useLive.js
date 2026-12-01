@@ -19,24 +19,50 @@ export function useLive() {
   useEffect(() => {
     let closed = false;
     let es = null;
+    let poll = null;
+    let watchdog = null;
+    let lastEventAt = Date.now();
+    const POLL_MS = 15000;
+    // If the SSE opens but then stalls (e.g. an oversized snapshot aborts
+    // mid-stream), onerror may not fire promptly. Treat a long gap between
+    // events as a drop and fall back to polling so the Activity pane can never
+    // stay stuck at "loading". DASH_SSE_MS is 30 s in the deployed restart
+    // script, so the threshold must be comfortably above that cadence.
+    const STALE_MS = 65000;
+
+    const stopPoll = () => {
+      if (!poll) return;
+      clearInterval(poll);
+      poll = null;
+    };
 
     const apply = (payload) => {
       if (closed || !payload) return;
-      setState((s) => ({
-        ...s,
-        cost: payload.cost ?? s.cost,
-        activity: Array.isArray(payload.activity) ? payload.activity : s.activity,
-        todos: Array.isArray(payload.todos) ? payload.todos : s.todos,
-        shed: Boolean(payload.shed),
-        lineageRev: payload.lineageRev ?? s.lineageRev,
-        connected: true,
-        polling: false,
-        last: Date.now(),
-        error: null,
-      }));
+      lastEventAt = Date.now();
+      stopPoll();
+      setState((s) => {
+        // Under CPU pressure the server sheds activity and sends []. Keep the
+        // last good list (from the poll fallback) so the pane shows data plus a
+        // "paused" chip instead of going empty.
+        const nextActivity = Array.isArray(payload.activity) ? payload.activity : null;
+        const keepActivity = nextActivity && (nextActivity.length || !payload.shed)
+          ? nextActivity
+          : s.activity;
+        return {
+          ...s,
+          cost: payload.cost ?? s.cost,
+          activity: keepActivity,
+          todos: Array.isArray(payload.todos) ? payload.todos : s.todos,
+          shed: Boolean(payload.shed),
+          lineageRev: payload.lineageRev ?? s.lineageRev,
+          connected: true,
+          polling: false,
+          last: Date.now(),
+          error: null,
+        };
+      });
     };
 
-    let poll = null;
     const fallback = async () => {
       try {
         const [cost, activity, todos] = await Promise.all([
@@ -58,13 +84,8 @@ export function useLive() {
     };
     const startPoll = () => {
       if (poll) return;
-      poll = setInterval(fallback, 15000);
+      poll = setInterval(fallback, POLL_MS);
       fallback();
-    };
-    const stopPoll = () => {
-      if (!poll) return;
-      clearInterval(poll);
-      poll = null;
     };
 
     if (typeof EventSource !== "undefined") {
@@ -93,11 +114,15 @@ export function useLive() {
 
     fallback();
     if (!es) startPoll();
+    watchdog = setInterval(() => {
+      if (!closed && Date.now() - lastEventAt > STALE_MS) startPoll();
+    }, 10000);
 
     return () => {
       closed = true;
       if (es) es.close();
       stopPoll();
+      if (watchdog) clearInterval(watchdog);
     };
   }, []);
 

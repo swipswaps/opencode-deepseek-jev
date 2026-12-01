@@ -10,6 +10,16 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, writeFileSync, renameSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+// /api/activity and the /api/stream snapshot carry part text/commands verbatim.
+// One giant paste in the newest 80 parts once made the SSE snapshot ~3.4 MB and
+// the initial stream aborted. Cap each field so payload size tracks item count,
+// not the largest message (#102 bound-the-input rule).
+const ACTIVITY_FIELD_MAX = Math.max(200, Number(process.env.ACTIVITY_FIELD_MAX) || 4000);
+function clipField(value) {
+  const s = String(value == null ? "" : value);
+  return s.length > ACTIVITY_FIELD_MAX ? s.slice(0, ACTIVITY_FIELD_MAX) + "..." : s;
+}
+
 export function queryDb(dbPath, sql, ...args) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -127,11 +137,11 @@ export function apiActivityFresh(dbPath) {
       it.tool = d.tool;
       it.status = (d.state && d.state.status) || "?";
       const inp = d.state && d.state.input;
-      it.cmd = (inp && (inp.command || inp.description)) || "";
+      it.cmd = clipField((inp && (inp.command || inp.description)) || "");
     } else if (d.type === "reasoning" || d.type === "text") {
-      it.text = d.text || "";
+      it.text = clipField(d.text);
     } else if (d.type === "patch") {
-      it.files = (d.files || []).join(",");
+      it.files = clipField((d.files || []).join(","));
     }
     items.push(it);
   }

@@ -17,6 +17,7 @@
 import { parentPort } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks } from "./session-health.mjs";
 import { annotateReport, modelLedger } from "./quirks.mjs";
+import { buildLineage } from "./lineage.mjs";
 import { apiSignalsFresh, apiPatternsFresh, apiWordsFresh, apiSemanticFresh, apiTrendsFresh,
          apiSearchFresh, apiIntegrationsFresh, apiCostFresh, apiActivityFresh, apiBoardFresh } from "./query-lib.mjs";
 
@@ -78,6 +79,12 @@ const FNS = {
   // /api/board payload: the cold read (~19s) that used to block the event loop.
   board(dbPath, todoPath, obsDbPath) {
     return apiBoardFresh(dbPath, todoPath, obsDbPath);
+  },
+  // /api/lineage graph: reads the chat DB (last 400 parts + guard/ledger/rules).
+  // A cold store could block the event loop long enough to stall every request,
+  // so the build runs here and the dashboard only awaits the result.
+  lineage(dbPath) {
+    return buildLineage({ chatDb: dbPath });
   },
 };
 

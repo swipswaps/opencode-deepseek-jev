@@ -4252,21 +4252,32 @@ function apiResources() {
 // cost/activity are async (worker-backed); awaiting them is what makes the
 // snapshot real. Returning the promises stringified to `{}`, which made the
 // client render nothing and left "Live activity"/"Todos" at "loading...".
-let LINEAGE_CACHE = { rev: "", at: 0, data: null };
-function lineagePayload(dbArg) {
+// buildLineage reads the chat DB; a cold store can block the event loop long
+// enough to stall navigation and the SSE snapshot. Run it in query-worker with a
+// longer TTL so the 5 s client poll does not rebuild on every DB write (the WAL
+// mtime changes constantly), and keep the last good graph so the route never
+// throws. rev stays cheap (statSync) and is still surfaced to the client.
+const LINEAGE_TTL_MS = Number(process.env.LINEAGE_TTL_MS || 30000);
+let LINEAGE_LAST = null;
+async function lineagePayload(dbArg) {
   const rev = lineageRev(dbArg);
-  const now = Date.now();
-  if (!LINEAGE_CACHE.data || rev !== LINEAGE_CACHE.rev || now - LINEAGE_CACHE.at > 5000) {
-    try {
-      LINEAGE_CACHE = { rev, at: now, data: buildLineage({ chatDb: dbArg }) };
-    } catch {
-      /* keep the last good graph */
+  try {
+    const data = await asyncCached("lineage", LINEAGE_TTL_MS, "lineage", [dbArg],
+      () => buildLineage({ chatDb: dbArg }));
+    if (data && Array.isArray(data.nodes) && data.nodes.length) {
+      LINEAGE_LAST = data;
+      return data;
     }
+    // A transient empty build (DB momentarily busy) must not be cached and
+    // shown as "0 failures / 0 wins"; drop it so the next poll rebuilds.
+    delete ACACHE["lineage"];
+    return LINEAGE_LAST || data;
+  } catch {
+    return LINEAGE_LAST || {
+      generated: null, rev, counts: { failure: 0, win: 0, open: 0, fixed: 0 },
+      sources: {}, nodes: [], edges: [],
+    };
   }
-  return LINEAGE_CACHE.data || {
-    generated: null, rev, counts: { failure: 0, win: 0, open: 0, fixed: 0 },
-    sources: {}, nodes: [], edges: [],
-  };
 }
 
 async function ssePayload(segments = SEGMENTS) {
@@ -4560,7 +4571,7 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/guard") {
     send(res, 200, JSON.stringify(apiGuard(Number(params.limit) || 30)), "application/json");
   } else if (url === "/api/lineage") {
-    const graph = lineagePayload(dbPath);
+    const graph = await lineagePayload(dbPath);
     if (params.id) {
       const node = graph.nodes.find((n) => n.id === params.id) || null;
       const neighbors = node ? graph.edges
