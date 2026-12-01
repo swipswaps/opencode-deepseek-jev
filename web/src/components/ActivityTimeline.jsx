@@ -212,7 +212,28 @@ export default function ActivityTimeline({ activity, shed }) {
   const [remote, setRemote] = useState(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [remoteError, setRemoteError] = useState("");
+  const [fts, setFts] = useState(null);
   const searchRef = useRef(null);
+
+  // Last FTS index build (telemetry only): keeps the incremental rebuild
+  // observable so a slow/stale index is visible without reading logs.
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        const r = await fetchJSON("/api/resources", 8000);
+        if (!stop) setFts(r && r.fts);
+      } catch {
+        /* telemetry only */
+      }
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -364,6 +385,11 @@ export default function ActivityTimeline({ activity, shed }) {
                 : remoteBusy
                   ? "searching all sessions…"
                   : `${rows.length} of ${filtered.length} parts${filtered.length !== all.length ? ` · ${all.length} recent` : ""} · newest first`}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 11 }}>
+              {fts && fts.secs != null
+                ? `last index build: ${fts.secs}s (${fts.mode}, +${fts.added} parts${fts.age_s != null ? ` · ${fts.age_s}s ago` : ""})`
+                : "last index build: n/a"}
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} alignItems="center">

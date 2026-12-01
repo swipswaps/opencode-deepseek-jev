@@ -171,7 +171,7 @@ function nav(active) {
   h += "<span id=\"res\" class=\"muted\" style=\"font-size:11px;margin-right:8px\" title=\"container resources\"></span>";
   h += "<button id=\"theme\" class=\"tab\" title=\"toggle light/dark\" aria-label=\"toggle light or dark theme\" style=\"margin-left:auto\">&#9680; theme</button><span id=\"rev\" class=\"muted\" style=\"font-size:11px\"></span>";
   h += "</nav><script>fetch('/api/rev').then(function(r){return r.json();}).then(function(d){var e=document.getElementById('rev');if(!e)return;e.textContent=d.stale?('STALE served '+(d.served||'?')+' vs HEAD '+(d.head||'?')):('rev '+(d.served||'?'));if(d.stale)e.style.color='#ff7b72';}).catch(function(){});</script>";
-  h += "<script>setInterval(function(){fetch('/api/resources').then(function(r){return r.json();}).then(function(d){var e=document.getElementById('res');if(!e)return;var c=(d.psi&&d.psi.cpu&&d.psi.cpu.some)?d.psi.cpu.some[0]:0;e.textContent='cpu '+c+'% rss '+d.node_rss_mb+'MB live '+d.sse_clients;}).catch(function(){});},10000);</script>";
+  h += "<script>setInterval(function(){fetch('/api/resources').then(function(r){return r.json();}).then(function(d){var e=document.getElementById('res');if(!e)return;var c=(d.psi&&d.psi.cpu&&d.psi.cpu.some)?d.psi.cpu.some[0]:0;e.textContent='cpu '+c+'% rss '+d.node_rss_mb+'MB live '+d.sse_clients+((d.fts&&d.fts.secs!=null)?(' \u00b7 fts '+d.fts.secs+'s '+d.fts.mode+' +'+d.fts.added):'');}).catch(function(){});},10000);</script>";
   h += "<script>(function(){try{var de=document.documentElement;if(!de||!de.classList)return;var t=null;try{t=localStorage.getItem('theme');}catch(e){}var q=(location.search.match(/[?&]theme=(light|dark)/)||[])[1];if(q)t=q;if(t==='light')de.classList.add('light');var b=document.getElementById('theme');if(b){b.textContent=(de.classList.contains('light')?'\\u25D1 light':'\\u25D0 dark');b.addEventListener('click',function(){var on=de.classList.toggle('light');try{localStorage.setItem('theme',on?'light':'dark');}catch(e){}b.textContent=on?'\\u25D1 light':'\\u25D0 dark';});}}catch(e){}})();</script>";
   h += "<div id=\"cmdk\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Command palette\"><div id=\"cmdk-box\"><input id=\"cmdk-input\" placeholder=\"jump to a page or tab... (Esc closes)\" aria-label=\"Command palette\" autocomplete=\"off\"><div id=\"cmdk-list\" role=\"listbox\"></div></div></div>";
   h += "<script>(function(){if(typeof document==='undefined')return;";
@@ -4221,6 +4221,21 @@ function psiCpu10() {
   return match ? Number(match[1]) : 0;
 }
 
+// Last FTS index build, written atomically by semantic-search.sh. Small file,
+// read per /api/resources request so a stale/absent build is visible.
+const FTS_BUILD_PATH = process.env.SEMANTIC_IDX
+  ? process.env.SEMANTIC_IDX + ".build.json"
+  : fileURLToPath(new URL("../data/search/opencode-index.db.build.json", import.meta.url));
+function ftsBuildStatus() {
+  try {
+    const j = JSON.parse(readFileSync(FTS_BUILD_PATH, "utf8"));
+    const age = j.ts ? Math.max(0, Math.round((Date.now() - Date.parse(j.ts)) / 1000)) : null;
+    return { ...j, age_s: age };
+  } catch {
+    return { available: false };
+  }
+}
+
 function apiResources() {
   const psi = {};
   for (const key of ["cpu", "memory", "io"]) {
@@ -4242,6 +4257,7 @@ function apiResources() {
     node_rss_mb: Math.round(mem.rss / 1048576),
     node_cpu_s: Math.round(((cpu.user + cpu.system) / 1e6) * 10) / 10,
     sse_clients: SSE_CLIENTS.size,
+    fts: ftsBuildStatus(),
     segments: SEGMENTS,
     sse_ms: SSE_MS,
     auto_shed: AUTO_SHED,

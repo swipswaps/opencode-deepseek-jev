@@ -42,16 +42,48 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 use() { printf 'usage: %s [--rebuild] [--fuzzy] [--limit N] <query...>\n' "$0"; }
 
+write_build_status() {
+    local inc="$1" added="$2" total="$3" secs="$4" mode ts bytes=0
+    if [ "$inc" -eq 1 ]; then mode=incremental; else mode=full; fi
+    ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    [ -f "$IDX" ] && bytes=$(stat -c %s "$IDX")
+    printf '{"ts":"%s","mode":"%s","secs":%s,"added":%s,"total":%s,"bytes":%s}\n' \
+        "$ts" "$mode" "$secs" "$added" "$total" "${bytes:-0}" > "$IDX.build.json.tmp.$$" \
+        && mv -f "$IDX.build.json.tmp.$$" "$IDX.build.json"
+}
+
+# Re-exec a MANUAL --rebuild under idle I/O + low CPU priority. systemd already
+# does this for the timer; this covers a person typing it. The idle class takes
+# no priority argument (ionice(1), systemd.exec(5)); ionice -t means an
+# unsupported scheduler or insufficient privilege does not stop the build. BFQ
+# honours the class, `none` ignores it, which is why the incremental volume
+# reduction is the real fix.
+lowprio_reexec() {
+    [ "$REBUILD" -eq 1 ] || return 0
+    [ "${FTS_LOWPRIO:-}" = "1" ] && return 0
+    local ic="${FTS_IONICE_CLASS:-3}" ip="${FTS_IONICE_PRIO:-}"
+    local -a pre=()
+    if have ionice; then
+        if [ -n "$ip" ]; then pre=(ionice -t -c "$ic" -n "$ip"); else pre=(ionice -t -c "$ic"); fi
+    fi
+    if have nice; then pre+=("nice" "-n" "${FTS_NICE:-19}"); fi
+    [ "${#pre[@]}" -gt 0 ] || return 0
+    export FTS_LOWPRIO=1
+    exec "${pre[@]}" "$0" "$@"
+}
+
 build() {
-    local tmp="$IDX.tmp.$$" incremental=0 rc=0
+    local tmp="$IDX.tmp.$$" incremental=0 rc=0 old_n=0 new_n=0 added=0 secs=0 start_ms=0 end_ms=0
+    start_ms=$(date +%s%3N)
     # Incremental refresh: clone the existing index (btrfs reflink is O(1)) and
     # append only parts newer than its watermark. Rescanning the whole ~1.4 GB
     # store every 15 min saturated I/O and stalled searches on this host; the
     # part table is append-only, so appending is correct. Fall back to a full
     # build when the index is missing or its meta is unreadable.
     if [ -f "$IDX" ]; then
-        if cp --reflink=auto -f "$IDX" "$tmp" && sqlite3 "$tmp" "SELECT m FROM meta;" > /dev/null 2>&1; then
+        if cp --reflink=auto -f "$IDX" "$tmp" && sqlite3 "$tmp" "SELECT m FROM meta;" > /dev/null; then
             incremental=1
+            old_n=$(sqlite3 "$tmp" "SELECT COALESCE(MAX(n),0) FROM meta;")
         else
             rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal"
         fi
@@ -127,6 +159,13 @@ SQL
     # Atomic swap: a concurrent dashboard reader keeps the old inode until it
     # reopens, and never sees a half-built index.
     mv -f "$tmp" "$IDX"
+    new_n=$(sqlite3 "$IDX" "SELECT COALESCE(MAX(n),0) FROM meta;")
+    added=$(( ${new_n:-0} - ${old_n:-0} ))
+    [ "$added" -lt 0 ] && added=${new_n:-0}
+    end_ms=$(date +%s%3N)
+    secs=$(( (end_ms - start_ms) / 1000 ))
+    [ "$secs" -lt 0 ] && secs=0
+    write_build_status "$incremental" "$added" "$new_n" "$secs"
     sqlite3 "$IDX" "SELECT printf('indexed %d parts', n) FROM meta;"
 }
 
@@ -169,6 +208,11 @@ main() {
     [ -n "$IDX" ] || IDX="$REPO/data/search/opencode-index.db"
     case " $* " in
         *" --self-test "*) selftest; return $? ;;
+    esac
+    # Manual --rebuild runs at idle I/O + low CPU priority (before arg parsing
+    # so "$@" is still intact; FTS_LOWPRIO guards against a re-exec loop).
+    case " $* " in
+        *" --rebuild "*) REBUILD=1; lowprio_reexec "$@" ;;
     esac
 
     while [ $# -gt 0 ]; do
@@ -263,7 +307,7 @@ selftest() {
     if printf '%s' "$out" | grep -q 'empty query'; then printf 'ok empty query\n'; else printf 'NOT OK empty query\n'; fails=1; fi
     QUERY="zzzqqqx"
     if [ -z "$(search)" ]; then printf 'ok no-match empty\n'; else printf 'NOT OK no-match empty\n'; fails=1; fi
-    rm -f "$tmp/src.db" "$tmp/idx.db"
+    rm -f "$tmp/src.db" "$tmp/idx.db" "$tmp/idx.db.build.json"
     rmdir "$tmp"
     if [ "$fails" -eq 0 ]; then printf 'self-test: PASS\n'; else printf 'self-test: FAIL (%s)\n' "$fails"; fi
     return "$fails"
