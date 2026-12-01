@@ -254,10 +254,11 @@ export default function ActivityTimeline({ activity, shed }) {
         const d = await fetchJSON("/api/search?q=" + encodeURIComponent(q) + "&limit=200&full=1", 45000);
         rows = ((d && d.hits) || []).map(activityFromHit);
       } catch {
-        // Fast fallback: the FTS5 index answers in ~200 ms. Its snippets are
-        // shorter, but a hit is better than a false negative.
+        // Fast fallback: the on-disk FTS5 index answers in ~200 ms warm; a cold
+        // overlay rebuild can take ~20-30 s under IO pressure, so allow 40 s
+        // (bounded work, unlike the old full-table LIKE scan).
         try {
-          const s = await fetchJSON("/api/semantic?q=" + encodeURIComponent(q) + "&limit=200", 20000);
+          const s = await fetchJSON("/api/semantic?q=" + encodeURIComponent(q) + "&limit=200", 40000);
           rows = ((s && s.results) || []).map(activityFromHit);
         } catch {
           rows = [];

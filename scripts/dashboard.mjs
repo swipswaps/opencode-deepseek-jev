@@ -1183,9 +1183,15 @@ function workerWarn(msg) {
   if (!QWARNED) { QWARNED = true; console.log("worker: " + msg); }
 }
 const HEAVY_FNS = new Set(["healthSync", "board", "signals"]);
+// Interactive search is bounded now but can still take seconds and (importantly)
+// keeps running after the client aborts. Give it its own worker so a slow
+// search can never starve the live /api/activity + /api/cost path, and it does
+// not wait behind the 10-30 s health/board builds.
+const SEARCH_FNS = new Set(["search", "semantic"]);
 function makePool(name) { return { name, worker: null, seq: 0, pend: {} }; }
 const FAST_POOL = makePool("fast");
 const HEAVY_POOL = makePool("heavy");
+const SEARCH_POOL = makePool("search");
 function callPool(pool, fn, args, resolve, reject) {
   try {
     if (!pool.worker) {
@@ -1222,8 +1228,10 @@ function callPool(pool, fn, args, resolve, reject) {
   } catch (e) { reject(e); }
 }
 function workerCall(fn, ...args) {
+  const pool = SEARCH_FNS.has(fn) ? SEARCH_POOL
+    : HEAVY_FNS.has(fn) ? HEAVY_POOL : FAST_POOL;
   return new Promise((resolve, reject) =>
-    callPool(HEAVY_FNS.has(fn) ? HEAVY_POOL : FAST_POOL, fn, args, resolve, reject));
+    callPool(pool, fn, args, resolve, reject));
 }
 // Async SWR shell mirroring ttlCached semantics (fresh/cached/stale +
 // singleflight), but compute happens off-thread. Cold path falls back to

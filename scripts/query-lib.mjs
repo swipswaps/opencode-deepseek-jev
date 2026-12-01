@@ -20,6 +20,14 @@ function clipField(value) {
   return s.length > ACTIVITY_FIELD_MAX ? s.slice(0, ACTIVITY_FIELD_MAX) + "..." : s;
 }
 
+// /api/search (legacy LIKE) must not scan the whole ~1.4 GB part table: an
+// unbounded full scan measured >45 s (client abort), while the recent-session
+// window via part_session_idx measured ~1.4 s at 40 sessions and ~3.4 s at 120.
+// A pathological giant paste is skipped by the length cap. Full-history text
+// search stays available through /api/semantic (on-disk FTS + overlay).
+const SEARCH_MAX_SESSIONS = Math.max(10, Number(process.env.SEARCH_MAX_SESSIONS) || 120);
+const SEARCH_MAX_BYTES = Math.max(4096, Number(process.env.SEARCH_MAX_BYTES) || 262144);
+
 export function queryDb(dbPath, sql, ...args) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -75,16 +83,23 @@ export function apiSearchFresh(dbPath, q, limit, full = false) {
     "SELECT id, title, cost, tokens_input, time_created FROM session WHERE title LIKE ? ORDER BY time_created DESC LIMIT ?",
     like, limit
   );
-  const rows = queryDb(
+  const keep = queryDb(
+    dbPath,
+    "SELECT id FROM session ORDER BY time_updated DESC LIMIT ?",
+    SEARCH_MAX_SESSIONS
+  ).map((r) => r.id);
+  const ph = keep.map(() => "?").join(",");
+  const rows = keep.length ? queryDb(
     dbPath,
     "SELECT p.session_id sid, s.title title, p.time_created ts, json_extract(p.data,'$.type') type, " +
       "json_extract(p.data,'$.tool') tool, json_extract(p.data,'$.state.status') status, " +
       "COALESCE(json_extract(p.data,'$.text'), json_extract(p.data,'$.state.input.command'), json_extract(p.data,'$.tool'), '') snippet " +
       "FROM part p JOIN session s ON s.id = p.session_id " +
-      "WHERE json_extract(p.data,'$.text') LIKE ? OR json_extract(p.data,'$.state.input.command') LIKE ? " +
+      "WHERE p.session_id IN (" + ph + ") AND length(p.data) <= ? " +
+      "AND (json_extract(p.data,'$.text') LIKE ? OR json_extract(p.data,'$.state.input.command') LIKE ?) " +
       "ORDER BY p.time_created DESC LIMIT ?",
-    like, like, limit
-  );
+    ...keep, SEARCH_MAX_BYTES, like, like, limit
+  ) : [];
   const hits = rows.map((h) => ({ session: h.sid, title: h.title, ts: h.ts, type: h.type, tool: h.tool || "", status: h.status || "", snippet: String(h.snippet || "").slice(0, cap) }));
   return { q: needle, sessions, hits, full: !!full };
 }
