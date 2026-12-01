@@ -6,6 +6,46 @@ corpus is read at every session start, so its size is context cost — see
 `./scripts/doc-budget.sh`). Newest-first. `TODO.md` keeps the queue plus recent
 Done; durable state lives in `HANDOFF.md`. Git history is unchanged.
 
+## Archived 2026-12-01 (moved from TODO.md Done)
+
+- [x] **COST-2 — 2026-11-26.** Wrote `docs/HANDOFF-2026-11-26-cost-and-context.md`.
+      Consolidated tier-1 by moving the old Done, Segmented-plan, and resolved
+      outstanding entries to `docs/todo-archive-2026.md`; doc budget is under
+      35,000 again. Cost truth: 176 sessions, ~$40.29, 70 over-200k sessions =
+      96.8% of cost, non-flash 10.2% / $4.10, cache hit 96.9%.
+- [x] **FOIL-2 — 2026-11-26.** Root-caused the foil.cfd `subprocess.run` miss:
+      the guard was not loaded in the 2026-11-22 session, the file-content hit
+      was warn-only, and every scanner defaulted to this repo. Added
+      `scripts/audit-source.sh` (external-checkout scan, self-test in
+      `test-hygiene.sh`) and replaced both `subprocess.run` calls in foil
+      `backend/main.py` with `subprocess.Popen(...).communicate()`; py_compile
+      and 4 retention tests pass, scanner PASS. Committed `4f618fc` and pushed;
+      CI run 45895439240 build/e2e/deploy PASS.
+- [x] **SOURCE-GUARD-1 — 2026-11-26.** Closed the content-write evasion: the
+      guard now blocks process constructs in source writes (docs warn), added
+      `scripts/source-guard.py` + `scripts/install-source-guard.sh` (lint and
+      test-hygiene gated), fixed `choice-gate.py` shell=True and
+      `readme-audit.sh` check_output, and made the `credential-fix` self-test
+      hermetic. Foil: vendored scanner + pre-push hook + Source guard workflow
+      committed `ff56c6d` (push pending host credential).
+- [x] **GUARD-EDIT-1 — 2026-11-27.** The guard now blocks an edit whose
+      oldString is absent from the target or identical to newString, before the
+      tool call, replacing the silent advisory. Self-test covers absent,
+      identical, and valid edits; global copy synced (`ecc8c2d0bfbe...`). The
+      historical edit signature ages out after 7 days without a new advisory;
+      the next session loads the new guard.
+- [x] **TAILNET-1 — 2026-11-27.** `tag:server` and the member-to-member
+      `tcp:22` grant are live; the full-file policy tool prints the path,
+      editor URL, and xclip command. Client `tailnet-ssh-check.sh`:
+      `tcp22=PASS`, `ssh_exit=0`, `result=PASS`; the host certificate warning
+      is non-fatal. The allow-all grant remains until a deliberate tag
+      migration of the destination devices.
+- [x] **FOIL-UX-2 — 2026-11-26.** Lab probe clarity: added a Probe station
+      button, an accurate no-sample caption/hint, and a dashed station marker
+      on the Cp chart; the station flows from CfdLab to CpDistributionChart and
+      the e2e covers the button plus the trace. typecheck/lint/build/bundle-budget
+      PASS; Playwright is host-only. Foil changes are uncommitted.
+
 ## Archived 2026-11-24 (moved from TODO.md Done)
 
 - [x] **PLACEHOLDERS-1 — 2026-11-20.** Rule #99 + `check-placeholders.sh`

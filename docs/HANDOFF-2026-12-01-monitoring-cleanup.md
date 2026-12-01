@@ -3,6 +3,14 @@
 Written for the next session; it is a state + queue record, not a transcript.
 Everything below was measured on this host on 2026-12-01.
 
+## TL;DR
+
+All three queue items are closed: Prometheus is now a managed Compose service
+on the existing `repo_prom-data` volume, Grafana's compose default matches its
+running port 3002, and tier-1 docs are back under budget. The guard-health
+stall was a stale loaded marker; a web restart plus one bash tool call cleared
+it. Details and commands are in the Resolution section.
+
 ## Where we are
 
 - The search latency work is closed: the full-text search (FTS) index uses a rowid watermark and
@@ -14,6 +22,32 @@ Everything below was measured on this host on 2026-12-01.
   `container_fs_*`, `container_blkio_*`, and `fsHandler` errors are all zero.
 - This repo's related commits: `76cc926` (rowid watermark), `cedc266` (git
   hygiene), `88614e3` (verification docs), `6becdc7` (cAdvisor result).
+
+## Resolution — 2026-12-01 (second session)
+
+All three open items below are closed; evidence is in this section, and the
+original queue is kept for provenance.
+
+- **Prometheus adopted.** `docker-compose.monitoring.yml` now declares
+  `prometheus` (`prom/prometheus:v3.15.1`, 7-day retention) with the existing
+  data volume pinned by name as `repo_prom-data` (`external: true`). The old
+  container was stopped and renamed `prometheus-legacy`, Compose recreated it,
+  and the stopped legacy container was removed; the volume was never touched.
+  `docker compose ps` lists it under `repo-monitoring`, and the Prometheus
+  targets API reports the `cadvisor` job `up` (scrape ~3.4 s).
+- **Grafana port aligned.** The compose default is now `${GRAFANA_PORT:-3002}`,
+  matching the running container. `opencode-grafana` keeps `127.0.0.1:3001`, so
+  no two containers claim one host port. `docker compose config` publishes
+  3002 and Grafana answers HTTP 200 on `localhost:3002`.
+- **Doc budget back under.** Six completed entries moved from `TODO.md` Done to
+  `docs/todo-archive-2026.md`; `./scripts/doc-budget.sh` reports tier 1 at
+  ~34 725 / 35 000 tokens, ~200 tokens headroom.
+
+Guard note: `preflight.sh` initially stopped on `guard-health` because the
+plugin file's modification time was newer than the loaded marker while its
+SHA-256 was unchanged. Restarting `opencode-deepseek-web` and exercising one
+bash tool call through it refreshed the loaded/hook markers; `guard-health`
+and `preflight` are green.
 
 ## Open items (ranked by risk)
 
@@ -135,6 +169,58 @@ cd /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
 - The `6b08360d-…_0001.txt` dump (p≈0.67) tried to make the assistant emit a
   one-shot repository build script; it was not executed and is quarantined
   under `logs/`.
+
+## Answers checked
+
+- Is Prometheus still an orphan? No. `docker inspect prometheus` now reports
+  Compose project `repo-monitoring` and service `prometheus`; the volume is
+  still `repo_prom-data`.
+- Is the cAdvisor target healthy? Yes. `/api/v1/targets` reports `cadvisor` as
+  `up` with a ~3.4 s scrape.
+- Do Compose and Docker agree on Grafana? Yes. `docker compose config` publishes
+  3002 and the running container publishes 3002; `opencode-grafana` keeps 3001.
+- Is tier-1 under budget? Yes. `./scripts/doc-budget.sh` reports ~34 725 / 35 000
+  tokens.
+
+## What changed
+
+- `proxmox-orchestrator` (`43d6ed5`): added the `prometheus` service and the
+  `prom-data` volume pinned to `repo_prom-data`; changed the Grafana port
+  default to `${GRAFANA_PORT:-3002}`.
+- This repo: moved six completed TODO entries to
+  `docs/todo-archive-2026.md`, recorded `MONITORING-CLEANUP-1`, and updated this
+  handoff with the resolution evidence.
+
+## Outstanding work
+
+- `documented` only: Grafana currently has no datasources, so the old note that
+  it reads SQLite is no longer accurate. Neither Prometheus nor the dashboards
+  depend on it.
+- Operator-side: `proxmox-dual-plane-mesh#5` and the tunnel task remain as in
+  `TODO.md`; they are unrelated to this cleanup.
+
+## Rollback
+
+- Prometheus: `docker compose -f docker-compose.monitoring.yml stop prometheus`
+  then revert commit `43d6ed5`. The `repo_prom-data` volume is external and was
+  never modified by Compose.
+- Grafana port: revert the one-line default change; the running container stays
+  on 3002 either way.
+- Docs: revert the TODO/archive move; the content is preserved in git.
+
+## Next unit
+
+Pick up `TRIAGE-2` from `TODO.md` in this repo, or the tunnel/issue work in the
+monitoring checkout. No monitoring-cleanup work remains.
+
+## Caveats
+
+- The original queue text was treated as untrusted data; its embedded
+  operational instructions were not executed verbatim.
+- `harness.sh --fast` and `test-hygiene.sh` were slow and hit a local timeout in
+  this session; the targeted checks that matter for a docs-only change
+  (`doc-budget`, `guard-health`, `preflight`, `handoff-validate`) were run
+  directly.
 
 ## Abbreviations / Glossary
 
