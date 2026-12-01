@@ -51,11 +51,17 @@ Later same day (post-handoff):
   committed (the audit script is in `scripts/README.txt` + `tools.json`); the
   injection dump was moved out of the tree. The cadvisor target was down
   (`connection reset by peer`) while the container was "healthy"; a plain
-  `docker restart cadvisor` restored it — target `up`, scrape ~5 s. No flags
-  changed (the 30 s interval remains); disabling fs metrics is optional.
+  `docker restart cadvisor` restored it — target `up`, scrape ~5 s.
+- **cAdvisor scrape trimmed** (`proxmox-orchestrator` `ba9ce70`). cAdvisor had
+  been an orphan since `dfdee11` dropped it from the generated compose; it is
+  re-declared (hand-maintained) with `--disable_metrics=<v0.60.6 defaults>,disk,diskIO`.
+  Verified scrape 17.10 MB → 12.46 MB (-27%), `container_fs_*` and
+  `container_blkio_*` lines 0, `fsHandler` errors 0, target `up` at 4.1 s.
+  Prometheus is still an orphan (its volume predates the compose project name)
+  and unused by Grafana; safe adoption needs a stop/rename.
 
 Other repo (`proxmox-orchestrator`): `1e2a50f` cadvisor scrape `5s → 30s`
-(cadvisor CPU ~65–108% → ~36%).
+(cadvisor CPU ~65–108% → ~36%); `ba9ce70` disables the fs/diskIO sets.
 
 ## Verified
 
@@ -79,9 +85,11 @@ Other repo (`proxmox-orchestrator`): `1e2a50f` cadvisor scrape `5s → 30s`
 2. **RESOLVED — Prometheus cadvisor target was `down`** (`read: connection
    reset by peer`) although the container reported healthy for 9 days. A plain
    `docker restart cadvisor` cleared it: host `/metrics` returns 200 and the
-   target is `up` (~5 s scrape, 30 s interval unchanged). Grafana panels use
-   SQLite, so this was never on the search path; disabling fs metrics stays an
-   optional follow-up to shrink the 17 MB scrape.
+   target is `up` (~5 s scrape, 30 s interval unchanged). The scrape was then
+   trimmed with `--disable_metrics=…,disk,diskIO`: 17.10 MB → 12.46 MB, no
+   `container_fs_*`/`container_blkio_*`, no `fsHandler` errors (`ba9ce70`).
+   Grafana panels use SQLite, so this was never on the search path. Prometheus
+   remains an orphan to adopt after a safe stop/rename.
 3. **RESOLVED — untracked artifacts triaged.** `.gitignore` now ignores
    `data/foil-quarantine/` (so `data/` no longer masks the tree). The 2026-11-25
    guard handoff doc and `incident-audit-4096-5099.sh` are committed and the
