@@ -12,6 +12,7 @@ data/opencode
 data/opencode.bak-*/
 data/search/
 data/observability/
+data/foil-quarantine/
 logs/artifacts-*/dump-*/
 logs/artifacts-*/stall-*/
 .env.local.bak.*

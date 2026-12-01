@@ -2029,6 +2029,13 @@ incident-resolve.sh
     edits) from a file, stdin, or --db; --auto resolves the safe ones.
     Self-test: ./scripts/incident-resolve.sh --self-test
 
+incident-audit-4096-5099.sh
+    Read-only audit of the :4096/:5099 5xx/502 outage class: container
+    start/restart, Caddy 502 lines, listener/process ownership, proxy e2e,
+    docker bridge/routes, and guard semantic-path resolution. There is no
+    apply mode; --apply is refused on purpose.
+    Self-test: ./scripts/incident-audit-4096-5099.sh --self-test
+
 triage-dirty.sh
     Classify working-tree changes: syntax, secret-scan, reference count,
     bucket, and recommendation (COMMIT/ARCHIVE/REVIEW/FIX). Exit 1 on a

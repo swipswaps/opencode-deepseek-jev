@@ -128,6 +128,18 @@
     ]
   },
   {
+    "id": "incident-audit",
+    "title": "Read-only :4096/:5099 outage audit",
+    "where": "both",
+    "purpose": "Evidence-only audit of the :4096/:5099 5xx/502 class: container start/restart and health, Caddy 502 lines (tail or --deep 48h), listeners and dashboard process ownership, proxy e2e, docker bridge/routes, guard semantic-path resolution, and recent session count. Never writes, restarts, or kills; --apply/--fix/--restart are refused. --json summary and --self-test.",
+    "commands": [
+      "bash scripts/incident-audit-4096-5099.sh",
+      "bash scripts/incident-audit-4096-5099.sh --json",
+      "bash scripts/incident-audit-4096-5099.sh --deep",
+      "bash scripts/incident-audit-4096-5099.sh --self-test"
+    ]
+  },
+  {
     "id": "session-guard",
     "title": "Over-budget / denied-model guidance with ledger logging",
     "where": "host",
