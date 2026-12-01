@@ -3,6 +3,9 @@
 HEAD `f4ed5f9`; `origin/main` synced (`0 0`). All work below is pushed. This
 handoff is written for the operator; it is not a transcript.
 
+Open monitoring/cleanup follow-ups (Prometheus orphan, Grafana port drift,
+doc budget): `docs/HANDOFF-2026-12-01-monitoring-cleanup.md`.
+
 ## Where we are
 
 - `/app` Activity search is fast in the warm case: it tries the indexed FTS path
