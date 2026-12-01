@@ -16,4 +16,9 @@ ExecStart=__REPO__/scripts/semantic-search.sh --rebuild
 Nice=19
 IOSchedulingClass=idle
 CPUQuota=50%
+# Hard writeback ceiling (cgroup v2 io.max) so a rare full rebuild cannot
+# saturate the disk the dashboard reads; the incremental path usually writes
+# far less. Raise/adjust per device if the DB moves off /dev/sda.
+IOAccounting=true
+IOWriteBandwidthMax=/dev/sda 20M
 NoNewPrivileges=true

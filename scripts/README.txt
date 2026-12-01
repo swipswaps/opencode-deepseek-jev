@@ -160,12 +160,17 @@ dashboard.sh
     /explore (alias /viz): cost treemap, brushable burn-down, latency×cost
     scatter, part timeline, bigram pivot (d3 + Observable Plot vendored under
     scripts/vendor/). /runbooks renders the runbooks (/api/runbooks is data).
+    /api/search is bounded to recent sessions; the /app Activity search tries
+    the indexed /api/semantic first (client prefilters the loaded buffer), and
+    /api/resources carries FTS build telemetry (last index build: secs/mode/+added).
 
 dashboard-restart.sh
     Host-only: restart the :5099 dashboard with DASH_SEGMENTS=cost,activity,todos.
-    Finds the node process via /proc (no pgrep), stops it with the shell builtin,
-    waits for the container port, starts the new code, and verifies the HTTPS
-    caddy snapshot carries activity and todos. --status, --dry-run.
+    Finds the node process via /proc (no pgrep) and stops it. If a container
+    supervisor immediately relaunches it with the new code already loaded, that
+    is success (no duplicate start / EADDRINUSE); otherwise it waits for the
+    port and starts. Verifies the HTTPS caddy snapshot carries activity and
+    todos. --status, --dry-run.
 
 cost-bottlenecks.sh
     Ranks where API cost goes: totals + effective $/1k-input, top sessions by
@@ -182,11 +187,16 @@ compliance-cycle.sh
 
 semantic-search.sh
     Ranked full-text search (SQLite FTS5/bm25) over text, reasoning, tool
-    commands; index at data/search/opencode-index.db (gitignored). --rebuild,
-    --limit N, --fuzzy (delegates to fuzzy-search.py), --idx FILE (alternate
-    index, used by tests). Builds to FILE.tmp.$$ then atomically renames it;
-    meta(n,m) stores the row count + max time_created (the dashboard's
-    incremental overlay watermark).
+    commands; index at data/search/opencode-index.db (gitignored). --rebuild is
+    INCREMENTAL: it CoW-clones the index (btrfs reflink) and appends only parts
+    newer than meta.m (the watermark), then atomically renames; a full build is
+    the fallback when the index is absent/unreadable. A manual --rebuild re-execs
+    once under `ionice -t -c3 nice -n 19` (FTS_LOWPRIO guards recursion;
+    FTS_IONICE_CLASS/FTS_IONICE_PRIO/FTS_NICE tune it). Each build writes
+    data/search/opencode-index.db.build.json {ts,mode,secs,added,total,bytes},
+    served as /api/resources.fts and shown in the UI. --limit N, --fuzzy
+    (delegates to fuzzy-search.py), --idx FILE (tests). meta(n,m) stores the row
+    count + max time_created (the dashboard overlay watermark).
 
 rerank.mjs
     Rerank FTS5/bm25 candidates by embedding cosine -- the missing semantic

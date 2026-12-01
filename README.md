@@ -364,14 +364,14 @@ New/updated:
   with an in-kernel driver** or **USB/Thunderbolt Ethernet**; b43 remains the
   automatic fallback. Live check on `.1`: `driver=b43 rpmfusion=yes
   wl_available=yes known_bad=yes actionable=no`.
-- **Activity search** — typing a query now searches `/api/search` across **all
-  sessions**, not the 12-session live window; “Show all” expands the real hit
-  set. `full=1` returns the whole part (20k-char cap), so **Expand shows the
-  full message**, not the 200-char search-card teaser. The request has a 45 s
-  budget (the 12 s default could abort a cold worker and show a false “No
-  matches”), falls back to the fast FTS `/api/semantic` index, and distinguishes
-  “timed out” from “no matches”. The UI must be hard-reloaded once to drop the
-  cached shell.
+- **Activity search** — tries the indexed FTS path (`/api/semantic`, full
+  history, limit 50) first and falls back to a bounded legacy LIKE scan (recent
+  120 sessions, ≤256 KB parts) only if the index yields nothing; the client
+  prefilters the loaded buffer for instant paint. Results are newest-first with
+  timestamps, “Show all” expands the real hit set, warm ~0.2–0.9 s. The FTS index
+  now rebuilds incrementally; last build (mode/secs/+parts) shows at
+  `/api/resources.fts` and in the UI. Details: `scripts/README.txt`. Hard-reload
+  once to drop the cached shell.
 - **`scripts/install-global-guard.sh`** — the global blacklist-guard link was
   dangling (`/workspace/...` on the host), so the guard silently did not load.
   It now resolves to the checkout and `test-hygiene.sh` gates it.
