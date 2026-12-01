@@ -37,6 +37,16 @@ This repo (oldest → newest):
   JSON + `/api/resources.fts` + UI line.
 - `f4ed5f9` README + `scripts/README.txt` refresh; systemd write ceiling.
 
+Later same day (post-handoff):
+- **Rowid watermark — incremental is now O(new rows).** `semantic-search.sh`
+  stores `r = MAX(rowid)` in `meta(n,m,r)` and selects `WHERE rowid > r`; the
+  dashboard overlay (`query-lib.mjs`) uses the same `r`. An existing index
+  migrates once (add column + backfill `r` from `m`), then never rescans.
+  Measured on the live store: `secs` **217 → 3** (migration+31 new) and **1**
+  (steady state) versus the old 201–217 s scan; `/api/resources.fts` shows
+  `{"mode":"incremental","secs":1,...}`. Self-test now asserts the rowid range
+  plan, watermark advance, and `added` counting only new rows.
+
 Other repo (`proxmox-orchestrator`): `1e2a50f` cadvisor scrape `5s → 30s`
 (cadvisor CPU ~65–108% → ~36%).
 
@@ -52,19 +62,13 @@ Other repo (`proxmox-orchestrator`): `1e2a50f` cadvisor scrape `5s → 30s`
 
 ## Open findings (ranked)
 
-1. **HIGH — the incremental rebuild is still O(N).** `EXPLAIN QUERY PLAN` for
-   `SELECT … FROM part WHERE time_created > ? AND (json_extract…)` is
-   **`SCAN part`**: there is no index on `time_created`. So each “incremental”
-   still parses every row’s JSON. A timer run logged
-   `{"mode":"incremental","secs":201,"added":12}` under the idle class — it does
-   not block foreground (idle I/O), but it is not truly bounded and will
-   occasionally hold the SEARCH worker long.
-   **Fix:** the store is append-only, so watermark on **rowid** (implicit PK,
-   indexed) instead of `time_created`: add `r = max(rowid)` to the index
-   `meta`, select `WHERE rowid > r`, and store the same watermark for the
-   dashboard overlay (`query-lib.mjs` `overlayFts`). Add a self-test that
-   appends a part and asserts `EXPLAIN QUERY PLAN` uses a SEARCH/rowid range and
-   that `added`/`secs` reflect only new rows.
+1. **RESOLVED — incremental was O(N).** `EXPLAIN QUERY PLAN` for the old
+   `time_created` predicate was `SCAN part` (no index on that column), so a
+   timer run logged `{"mode":"incremental","secs":201,"added":12}`. Fixed by
+   watermarking the implicit indexed primary key: `meta.r = MAX(rowid)`, scan
+   `WHERE rowid > r`, same `r` for the dashboard overlay. New plan is
+   `SEARCH part USING INTEGER PRIMARY KEY (rowid>?)`; measured 217 s → 1–3 s.
+   Self-test covers the plan, watermark advance, and `added`.
 2. **MED — Prometheus cadvisor target is `down`** (`read: connection reset by
    peer`, last scrape ~3 s). Grafana’s provisioned panels use the SQLite
    datasource (not Prometheus), so this is not on the search path. Decide:

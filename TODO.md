@@ -10,6 +10,12 @@ Last updated: 2026-11-26
 
 Completed through 2026-11-26: `docs/todo-archive-2026.md`. Active queue below.
 
+- [x] **FTS-WATERMARK — 2026-12-01.** Incremental FTS was still O(N): the
+      `time_created` predicate ran `SCAN part` (no index). Switched the builder
+      and dashboard overlay to a `rowid` watermark (`meta.r`, `WHERE rowid > r`),
+      with a one-time migration for existing indexes. Live `secs` 217 → 1–3;
+      self-test proves the rowid range plan, watermark advance, and `added`.
+
 - [x] **COST-2 — 2026-11-26.** Wrote `docs/HANDOFF-2026-11-26-cost-and-context.md`.
       Consolidated tier-1 by moving the old Done, Segmented-plan, and resolved
       outstanding entries to `docs/todo-archive-2026.md`; doc budget is under

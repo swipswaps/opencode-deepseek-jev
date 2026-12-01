@@ -341,8 +341,8 @@ let FTS = { db: null, at: 0, count: -1, sourceMax: -1, ocrMax: 0, mode: "" };
 // The disk index is refreshed out-of-band (host/timer), never on this path.
 const SEMANTIC_IDX = process.env.SEMANTIC_IDX || fileURLToPath(new URL("../data/search/opencode-index.db", import.meta.url));
 const FTS_OVERLAY_REBUILD_MS = Number(process.env.FTS_OVERLAY_REBUILD_MS || 30000);
-let DISK = { db: null, mtime: 0, sourceMax: 0 };
-let OVL = { db: null, baseMax: -1, max: -1, at: 0 };
+let DISK = { db: null, mtime: 0, sourceMax: 0, sourceRow: null };
+let OVL = { db: null, baseKey: "", maxRow: 0, maxTime: -1, at: 0 };
 
 function diskBase(dbPath) {
   try {
@@ -350,45 +350,61 @@ function diskBase(dbPath) {
     if (DISK.db && DISK.mtime === st.mtimeMs) return DISK;
     if (DISK.db) { try { DISK.db.close(); } catch { /* reopen */ } }
     const db = new DatabaseSync(SEMANTIC_IDX, { readOnly: true });
-    let m = 0;
-    try { m = Number(db.prepare("SELECT m FROM meta").get().m) || 0; } catch { /* old meta(n) */ }
+    let m = 0, r = null;
+    try {
+      const me = db.prepare("SELECT m, r FROM meta").get();
+      m = Number(me.m) || 0;
+      r = me.r == null ? null : Number(me.r);
+    } catch {
+      try { m = Number(db.prepare("SELECT m FROM meta").get().m) || 0; } catch { /* old meta(n) */ }
+    }
     if (!m) m = Number(queryDb(dbPath, "SELECT COALESCE(MAX(time_created),0) m FROM part")[0].m) || 0;
-    DISK = { db, mtime: st.mtimeMs, sourceMax: m };
+    DISK = { db, mtime: st.mtimeMs, sourceMax: m, sourceRow: r };
     return DISK;
   } catch {
     if (DISK.db) { try { DISK.db.close(); } catch { /* ignore */ } }
-    DISK = { db: null, mtime: 0, sourceMax: 0 };
+    DISK = { db: null, mtime: 0, sourceMax: 0, sourceRow: null };
     return null;
   }
 }
 
-function overlayFts(dbPath, baseMax) {
-  const pick = (since) => queryDb(dbPath,
-    "SELECT id, session_id, time_created, json_extract(data,'$.type') type, " +
-    "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
-    "FROM part WHERE time_created > ? AND (json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL)",
-    since
-  );
-  if (!OVL.db || OVL.baseMax !== baseMax) {
+function overlayFts(dbPath, baseMax, baseRow) {
+  const byRow = baseRow !== null && baseRow !== undefined;
+  const since = byRow ? baseRow : baseMax;
+  const pick = (after) => byRow
+    ? queryDb(dbPath,
+        "SELECT id, session_id, time_created, rowid rid, json_extract(data,'$.type') type, " +
+        "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
+        "FROM part WHERE rowid > ? AND (json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL)",
+        after)
+    : queryDb(dbPath,
+        "SELECT id, session_id, time_created, json_extract(data,'$.type') type, " +
+        "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
+        "FROM part WHERE time_created > ? AND (json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL)",
+        after);
+  const key = byRow ? "r:" + baseRow : "t:" + baseMax;
+  if (!OVL.db || OVL.baseKey !== key) {
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE VIRTUAL TABLE parts_fts USING fts5(part_id UNINDEXED, session_id UNINDEXED, type UNINDEXED, text)");
-    const rows = pick(baseMax);
+    const rows = pick(since);
     const ins = db.prepare("INSERT INTO parts_fts(part_id, session_id, type, text) VALUES (?,?,?,?)");
     db.exec("BEGIN");
     for (const r of rows) ins.run(r.id, r.session_id, r.type || "", String(r.text || ""));
     db.exec("COMMIT");
-    const max = rows.reduce((a, r) => Math.max(a, Number(r.time_created) || 0), baseMax);
-    OVL = { db, baseMax, max, at: Date.now() };
+    const maxRow = rows.reduce((a, r) => Math.max(a, Number(r.rid) || 0), byRow ? baseRow : 0);
+    const maxTime = rows.reduce((a, r) => Math.max(a, Number(r.time_created) || 0), baseMax);
+    OVL = { db, baseKey: key, maxRow, maxTime, at: Date.now() };
     return db;
   }
   if (Date.now() - OVL.at < FTS_OVERLAY_REBUILD_MS) return OVL.db;
-  const rows = pick(OVL.max);
+  const rows = pick(byRow ? OVL.maxRow : OVL.maxTime);
   if (rows.length) {
     const ins = OVL.db.prepare("INSERT INTO parts_fts(part_id, session_id, type, text) VALUES (?,?,?,?)");
     OVL.db.exec("BEGIN");
     for (const r of rows) ins.run(r.id, r.session_id, r.type || "", String(r.text || ""));
     OVL.db.exec("COMMIT");
-    OVL.max = rows.reduce((a, r) => Math.max(a, Number(r.time_created) || 0), OVL.max);
+    OVL.maxRow = rows.reduce((a, r) => Math.max(a, Number(r.rid) || 0), OVL.maxRow);
+    OVL.maxTime = rows.reduce((a, r) => Math.max(a, Number(r.time_created) || 0), OVL.maxTime);
   }
   OVL.at = Date.now();
   return OVL.db;
@@ -399,10 +415,11 @@ function sanitizeFts(q) {
   return words.map((w) => '"' + w + '"').join(" ");
 }
 
-// Append-only store: count + max(time_created) is a cheap change watermark
-// (no json_extract scan). A changed watermark means new parts, not a rebuild.
+// Append-only store: count + max(rowid) is a cheap change watermark (no
+// json_extract scan and no dependence on time_created, which is unindexed).
+// A changed watermark means new parts, not a rebuild.
 function ftsSource(dbPath) {
-  return queryDb(dbPath, "SELECT COUNT(*) n, COALESCE(MAX(time_created),0) m FROM part")[0];
+  return queryDb(dbPath, "SELECT COUNT(*) n, COALESCE(MAX(rowid),0) m FROM part")[0];
 }
 
 function ocrRows(limit) {
@@ -450,14 +467,14 @@ function ensureFts(dbPath, minRebuildMs) {
     FTS = { db, at: Date.now(), count: n, sourceMax: m, ocrMax, mode: "full", source: "memory" };
     return db;
   }
-  // New parts only: append by time-created watermark (the store is append-only;
+  // New parts only: append past the rowid watermark (the store is append-only;
   // an in-place update of an already-indexed part keeps its old text, which is
   // bounded staleness, not a full 28 s rebuild every 2 min).
   const db = FTS.db;
   const rows = queryDb(dbPath,
     "SELECT id, session_id, json_extract(data,'$.type') type, " +
     "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
-    "FROM part WHERE time_created > ? AND (json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL)",
+    "FROM part WHERE rowid > ? AND (json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL)",
     FTS.sourceMax
   );
   const ins = db.prepare("INSERT INTO parts_fts(part_id, session_id, type, text) VALUES (?,?,?,?)");
@@ -490,7 +507,7 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
   if (base) {
     try {
       rows = ftsQuery(base.db);
-      rows = rows.concat(ftsQuery(overlayFts(dbPath, base.sourceMax)));
+      rows = rows.concat(ftsQuery(overlayFts(dbPath, base.sourceMax, base.sourceRow)));
       rows.sort((a, b) => a.score - b.score);
       rows = rows.slice(0, limit);
       source = "disk";
@@ -558,7 +575,7 @@ export function apiSemanticFresh(dbPath, q, limit, minRebuildMs = FTS_MIN_REBUIL
 export function apiSemanticWarm(dbPath) {
   try {
     const base = diskBase(dbPath);
-    if (base) overlayFts(dbPath, base.sourceMax);
+    if (base) overlayFts(dbPath, base.sourceMax, base.sourceRow);
     else ensureFts(dbPath, 0);
     return { ok: true, mode: base ? "disk+overlay" : "memory" };
   } catch (e) {

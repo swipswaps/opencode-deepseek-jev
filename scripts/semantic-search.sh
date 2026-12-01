@@ -76,10 +76,12 @@ build() {
     local tmp="$IDX.tmp.$$" incremental=0 rc=0 old_n=0 new_n=0 added=0 secs=0 start_ms=0 end_ms=0
     start_ms=$(date +%s%3N)
     # Incremental refresh: clone the existing index (btrfs reflink is O(1)) and
-    # append only parts newer than its watermark. Rescanning the whole ~1.4 GB
+    # append only rows past its rowid watermark. Rescanning the whole ~1.4 GB
     # store every 15 min saturated I/O and stalled searches on this host; the
-    # part table is append-only, so appending is correct. Fall back to a full
-    # build when the index is missing or its meta is unreadable.
+    # part table is append-only, so a rowid watermark (the implicit indexed
+    # primary key) is exact and makes the refresh O(new rows). A time_created
+    # watermark was still a full SCAN (no index on that column). Fall back to a
+    # full build when the index is missing or its meta is unreadable.
     if [ -f "$IDX" ]; then
         if cp --reflink=auto -f "$IDX" "$tmp" && sqlite3 "$tmp" "SELECT m FROM meta;" > /dev/null; then
             incremental=1
@@ -100,7 +102,7 @@ PRAGMA temp_store = MEMORY;
 .once /dev/null
 PRAGMA idx.journal_mode = MEMORY;
 CREATE VIRTUAL TABLE IF NOT EXISTS idx.parts_fts USING fts5(part_id UNINDEXED, session_id UNINDEXED, type UNINDEXED, text);
-CREATE TABLE IF NOT EXISTS idx.meta(n, m);
+CREATE TABLE IF NOT EXISTS idx.meta(n, m, r);
 SQL
     rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -109,25 +111,43 @@ SQL
         return 1
     fi
     if [ "$incremental" -eq 1 ]; then
+        # Migrate an index built on the old time_created watermark: add the
+        # rowid column and backfill it once from m, so this and every later
+        # refresh is O(new rows) instead of rescanning (and re-inserting) N.
+        if [ "$(sqlite3 "$tmp" "SELECT COUNT(*) FROM pragma_table_info('meta') WHERE name='r';")" != "1" ]; then
+            sqlite3 "$tmp" "ALTER TABLE meta ADD COLUMN r INTEGER DEFAULT 0;" || rc=1
+        fi
+        if [ "$rc" -eq 0 ]; then
+            sqlite3 "$DB" "ATTACH '$tmp' AS idx;
+                UPDATE idx.meta SET r = COALESCE((SELECT MAX(rowid) FROM main.part WHERE time_created <= idx.meta.m),0)
+                WHERE r IS NULL OR r = 0;" || rc=1
+        fi
+        if [ "$rc" -ne 0 ]; then
+            rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal"
+            printf 'FAIL: rowid watermark migration returned %d\n' "$rc"
+            return 1
+        fi
         sqlite3 "$DB" <<SQL
 ATTACH '$tmp' AS idx;
 PRAGMA synchronous = OFF;
 PRAGMA temp_store = MEMORY;
 .once /dev/null
 PRAGMA idx.journal_mode = MEMORY;
-CREATE TEMP TABLE wm AS SELECT COALESCE(MAX(m),0) m FROM idx.meta;
+CREATE TEMP TABLE wm AS SELECT COALESCE(MAX(r),0) r FROM idx.meta;
 CREATE TEMP TABLE mm AS
     SELECT COUNT(*) n, COALESCE(MAX(time_created),0) m
     FROM main.part
-    WHERE time_created > (SELECT m FROM wm)
+    WHERE rowid > (SELECT r FROM wm)
       AND (json_extract(data,'\$.text') IS NOT NULL OR json_extract(data,'\$.state.input.command') IS NOT NULL);
+CREATE TEMP TABLE nr AS
+    SELECT COALESCE(MAX(rowid),0) r FROM main.part WHERE rowid > (SELECT r FROM wm);
 INSERT INTO idx.parts_fts(part_id, session_id, type, text)
     SELECT id, session_id, json_extract(data,'\$.type'),
            COALESCE(json_extract(data,'\$.text'), json_extract(data,'\$.state.input.command'), '')
     FROM main.part
-    WHERE time_created > (SELECT m FROM wm)
+    WHERE rowid > (SELECT r FROM wm)
       AND (json_extract(data,'\$.text') IS NOT NULL OR json_extract(data,'\$.state.input.command') IS NOT NULL);
-UPDATE idx.meta SET n = n + (SELECT n FROM mm), m = max(m, (SELECT m FROM mm));
+UPDATE idx.meta SET n = n + (SELECT n FROM mm), m = max(m, (SELECT m FROM mm)), r = max(r, (SELECT r FROM nr));
 SQL
     else
         sqlite3 "$DB" <<SQL
@@ -144,9 +164,10 @@ INSERT INTO idx.parts_fts(part_id, session_id, type, text)
     WHERE json_extract(data,'\$.text') IS NOT NULL
        OR json_extract(data,'\$.state.input.command') IS NOT NULL;
 DROP TABLE IF EXISTS idx.meta;
-CREATE TABLE idx.meta(n, m);
-INSERT INTO idx.meta(n, m)
-    SELECT COUNT(*), COALESCE(MAX(p.time_created),0)
+CREATE TABLE idx.meta(n, m, r);
+INSERT INTO idx.meta(n, m, r)
+    SELECT COUNT(*), COALESCE(MAX(p.time_created),0),
+           COALESCE((SELECT MAX(rowid) FROM main.part),0)
     FROM idx.parts_fts f JOIN main.part p ON p.id = f.part_id;
 SQL
     fi
@@ -286,13 +307,26 @@ selftest() {
     local n
     n=$(sqlite3 "$IDX" "SELECT n FROM meta;")
     if [ "$n" = "3" ]; then printf 'ok build count\n'; else printf 'NOT OK build count (%s)\n' "$n"; fails=1; fi
-    # Incremental refresh appends only parts newer than the watermark.
+    # Incremental refresh appends only rows past the rowid watermark (the
+    # time_created predicate used to SCAN every row and parse its JSON).
+    local wr0 wplan
+    wr0=$(sqlite3 "$IDX" "SELECT r FROM meta;")
+    if [ -n "$wr0" ] && [ "$wr0" -ge 3 ]; then printf 'ok rowid watermark\n'; else printf 'NOT OK rowid watermark (%s)\n' "$wr0"; fails=1; fi
+    wplan=$(sqlite3 "$DB" "EXPLAIN QUERY PLAN SELECT id FROM part WHERE rowid > 0 AND (json_extract(data,'\$.text') IS NOT NULL OR json_extract(data,'\$.state.input.command') IS NOT NULL);")
+    if printf '%s' "$wplan" | grep -q 'SEARCH part USING INTEGER PRIMARY KEY'; then printf 'ok rowid range scan\n'; else printf 'NOT OK rowid range scan\n%s\n' "$wplan"; fails=1; fi
     sqlite3 "$DB" "INSERT INTO part VALUES('p4','ses_bb',4,4,'{\"type\":\"text\",\"text\":\"fresh incremental token zzzfresh\"}');" \
         || { printf 'FAIL: incremental fixture\n'; return 1; }
     build > /dev/null || { printf 'FAIL: incremental build\n'; return 1; }
-    local n2
+    local n2 wr1
     n2=$(sqlite3 "$IDX" "SELECT n FROM meta;")
+    wr1=$(sqlite3 "$IDX" "SELECT r FROM meta;")
     if [ "$n2" = "4" ]; then printf 'ok incremental append\n'; else printf 'NOT OK incremental append (%s)\n' "$n2"; fails=1; fi
+    if [ "$wr1" -gt "$wr0" ]; then printf 'ok watermark advanced\n'; else printf 'NOT OK watermark advanced (%s -> %s)\n' "$wr0" "$wr1"; fails=1; fi
+    if grep -q '"mode":"incremental"' "$IDX.build.json" && grep -q '"added":1' "$IDX.build.json"; then
+        printf 'ok incremental added only new\n'
+    else
+        printf 'NOT OK incremental added only new\n'; cat "$IDX.build.json"; fails=1
+    fi
     QUERY="quokka"
     local r1 r2
     r1=$(search | head -3)
