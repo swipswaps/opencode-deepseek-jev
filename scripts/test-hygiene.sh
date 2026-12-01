@@ -901,10 +901,18 @@ PY
     fi
 
     if [ -f "$REPO/scripts/credential-fix.sh" ]; then
-        if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/credential-fix.sh" --self-test > "$work/cf_st.txt" 2>&1; then
+        local cf_budget="${CHECK_TIMEOUT:-120}" cf_rc=0
+        timeout "$cf_budget" bash "$REPO/scripts/credential-fix.sh" --self-test > "$work/cf_st.txt" 2>&1
+        cf_rc=$?
+        if [ "$cf_rc" -eq 0 ]; then
             ok 'credential-fix: self-test (parse + menu + model switch)'
+        elif [ "$cf_rc" -eq 124 ]; then
+            bad "credential-fix: self-test TIMEOUT after ${cf_budget}s (rc=124)"
+            printf '  verbatim captured output follows (empty = hung before output):\n'
+            cat "$work/cf_st.txt"
         else
-            bad 'credential-fix: self-test (parse + menu + model switch)'
+            bad "credential-fix: self-test failed (rc=$cf_rc)"
+            printf '  verbatim captured output follows:\n'
             cat "$work/cf_st.txt"
         fi
     else

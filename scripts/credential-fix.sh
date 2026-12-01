@@ -24,7 +24,7 @@
 #
 set -uo pipefail
 
-LOG="${OPENCODE_LOG:-$HOME/.local/share/opencode/log/opencode.log}"
+LOG="${OPENCODE_LOG:-${CRED_LOG:-$HOME/.local/share/opencode/log/opencode.log}}"
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 CONF="${CRED_CONF:-$SELF_DIR/../opencode.json}"
 BACKUP_TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -33,7 +33,9 @@ have() { command -v "$1" >/dev/null; }
 
 last_error_line() {
     [ -f "$LOG" ] || return 1
-    grep 'error.error="AI_APICallError: Invalid credential"' "$LOG" 2>&1 | tail -1
+    # Bound the read: the live log grows to tens of MB and a full grep under IO
+    # pressure took >48 s here. The newest matching line is near the end.
+    tail -n 5000 "$LOG" 2>&1 | grep 'error.error="AI_APICallError: Invalid credential"' | tail -1
 }
 
 field() {
@@ -135,10 +137,10 @@ self_test() {
     c="$(mktemp)"
     printf '%s\n' 'timestamp=2026-11-09T19:43:53.657Z level=ERROR message="stream error" providerID=opencode-go modelID=deepseek-v4.1-flash session.id=x error.error="AI_APICallError: Invalid credential"' > "$w"
     printf '{\n  "model": "opencode-go/deepseek-v4.1-flash"\n}\n' > "$c"
-    out="$(CREDENTIAL_FIX_TEST=1 CRED_LOG="$w" CRED_CONF="$c" bash "$0" --diagnose 2>&1)"
+    out="$(CREDENTIAL_FIX_TEST=1 OPENCODE_LOG="$w" CRED_CONF="$c" bash "$0" --diagnose 2>&1)"
     printf '%s' "$out" | grep -q 'failing provider : opencode-go' || { printf 'FAIL provider parse\n'; fail=1; }
     printf '%s' "$out" | grep -q 'switch the project model' || { printf 'FAIL menu\n'; fail=1; }
-    CRED_LOG="$w" CRED_CONF="$c" bash "$0" --apply 2 > /dev/null 2>&1
+    OPENCODE_LOG="$w" CRED_CONF="$c" bash "$0" --apply 2 > /dev/null 2>&1
     grep -q '"model": "deepseek/deepseek-flash"' "$c" || { printf 'FAIL model switch\n'; fail=1; }
     grep -q 'opencode-go/deepseek' "$c.bak."* 2>&1 || { printf 'FAIL backup\n'; fail=1; }
     rm -f "$w" "$c" "$c.bak."*
