@@ -4,7 +4,10 @@
 The checkers existed but nothing ran them on what the operator actually reads.
 This extracts the last assistant text from the opencode DB (or reads --text),
 runs check-actionable.py and check-command-paths.py --target host, and exits
-non-zero on findings. Run it before a handoff or at closeout.
+non-zero on findings. It also runs answer-audit.py advisory on every final, so
+the evidence contract (measured claim, source, what will fail, plain language,
+verification) is checked automatically. Run it before a handoff or at closeout.
+For a blocking answer-contract check use `answer-audit.py --text DRAFT --strict`.
 
   python3 scripts/response-gate.py                 # latest session
   python3 scripts/response-gate.py --session ses_...
@@ -165,6 +168,24 @@ def path_findings(root, text_path):
         return [{"line": 0, "path": (out or err).strip()[:200], "reason": "unreadable"}], 1
 
 
+def answer_findings(root, text_path):
+    """Advisory evidence-contract check (scripts/answer-audit.py).
+
+    It never changes this gate's exit code: the answer contract is checked and
+    printed on every final, but a missing source is a review note, not a
+    command-safety failure. Run answer-audit.py --strict to make it blocking.
+    """
+    script = os.path.join(root, "scripts", "answer-audit.py")
+    if not os.path.isfile(script):
+        return [], 0
+    _rc, out, err = run_checker([script, "--json", "--text"], text_path)
+    try:
+        data = json.loads(out)
+        return data.get("findings", []), 0
+    except ValueError:
+        return [{"line": 0, "kind": "unreadable", "reason": (out or err).strip()[:160]}], 0
+
+
 def gate(text, root):
     tmp = None
     try:
@@ -173,6 +194,7 @@ def gate(text, root):
             fh.write(text)
         a, a_rc = actionable_findings(root, tmp)
         p, p_rc = path_findings(root, tmp)
+        q, _q_rc = answer_findings(root, tmp)
     finally:
         if tmp:
             try:
@@ -184,9 +206,12 @@ def gate(text, root):
         print("# actionable line %s" % f.get("line"))
     for f in p:
         print("# path line %s: %s: %s" % (f.get("line"), f.get("reason"), f.get("path")))
+    for f in q:
+        print("# answer-audit line %s: %s: %s" % (f.get("line"), f.get("kind"), f.get("reason")))
     for f in ps:
         print("# paste line %s: %s" % (f.get("line"), f.get("reason")))
-    print("# response-gate: %d finding(s)" % (len(a) + len(p) + len(ps)))
+    print("# response-gate: %d finding(s), %d advisory (answer-audit)" %
+          (len(a) + len(p) + len(ps), len(q)))
     return 1 if (a_rc or p_rc or ps) else 0
 
 

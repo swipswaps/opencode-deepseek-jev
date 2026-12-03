@@ -45,6 +45,15 @@ resolve_repo() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Resolve the store via the one helper (RULES #102); fall back to the repo
+# path only when the helper is absent (vendored copy).
+resolve_db() {
+    local db=""
+    [ -x "$REPO/scripts/db-path.sh" ] && db=$("$REPO/scripts/db-path.sh")
+    [ -n "$db" ] || db="$REPO/data/opencode/opencode.db"
+    printf '%s' "$db"
+}
+
 usage() {
     printf 'usage: %s [--source guard|error|event|app|system|packet|ledger|all|signal] [--since MIN] [--tail N] [--grep RE]\n' "$0"
 }
@@ -76,7 +85,7 @@ show_ledger() {
 }
 
 show_error() {
-    local db="$REPO/data/opencode/opencode.db"
+    local db; db=$(resolve_db)
     section "tool errors (opencode.db part.status=error)"
     if [ ! -f "$db" ]; then
         printf 'FAIL: no database at %s\n' "$db"
@@ -100,7 +109,7 @@ show_error() {
 }
 
 show_event() {
-    local db="$REPO/data/opencode/opencode.db"
+    local db; db=$(resolve_db)
     section "recent events (opencode.db event)"
     if [ ! -f "$db" ] || ! have sqlite3; then
         printf 'FAIL: need sqlite3 + database\n'

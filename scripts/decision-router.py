@@ -69,6 +69,13 @@ def open_db(path: pathlib.Path) -> sqlite3.Connection:
     return con
 
 
+def connect_db(path: pathlib.Path) -> sqlite3.Connection:
+    # SQLite connections are not shareable across threads. The server is
+    # threaded, so each request opens its own short-lived connection; the
+    # schema is ensured once at startup by open_db().
+    return sqlite3.connect(str(path), timeout=5.0)
+
+
 class Circuits:
     def __init__(self, failures: int, seconds: float):
         self.failures = failures
@@ -175,7 +182,11 @@ def forward(p: dict, body: bytes, timeout_s: float) -> tuple[bool, int, bytes, s
         with urllib.request.urlopen(req, timeout=timeout_s) as r:
             return True, int(r.status), r.read(), ""
     except urllib.error.HTTPError as e:
-        return False, int(e.code), e.read(), "http %s" % e.code
+        # The server answered: a validation error (400/422) is reachable and
+        # must not fail over or open the circuit. Auth/path/rate-limit failures
+        # (401/403/404/408/429) are real provider failures and fail over.
+        code = int(e.code)
+        return code in (400, 422), code, e.read(), "http %s" % code
     except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as e:
         return False, 0, b"", type(e).__name__ + ": " + str(e)[:200]
 
@@ -209,6 +220,12 @@ def route(cfg: dict, con: sqlite3.Connection, circuits: Circuits, body: bytes) -
         # empty questions list). 5xx/network failures fail over.
         reachable = ok and 200 <= status < 500
         record(con, p["id"], p.get("model", ""), reachable, status, elapsed, cost, tokens, err)
+        # Verbatim per-attempt line in the application journal: the summary in
+        # the handler is not enough evidence for a failure.
+        sys.stderr.write("[router] %s provider=%s status=%s ms=%.0f reachable=%s body=%r err=%r\n" % (
+            time.strftime("%H:%M:%S"), p["id"], status, elapsed, reachable,
+            (data or b"").decode("utf-8", "replace")[:4000], err))
+        sys.stderr.flush()
         if reachable:
             circuits.ok(p["id"])
             return status, data, p["id"]
@@ -228,7 +245,7 @@ def explain(cfg: dict, con: sqlite3.Connection, circuits: Circuits) -> int:
     return 0
 
 
-def make_handler(cfg: dict, con: sqlite3.Connection, circuits: Circuits):
+def make_handler(cfg: dict, db_path: pathlib.Path, circuits: Circuits):
     class H(BaseHTTPRequestHandler):
         server_version = "decision-router/1"
 
@@ -241,7 +258,11 @@ def make_handler(cfg: dict, con: sqlite3.Connection, circuits: Circuits):
 
         def do_GET(self) -> None:
             if self.path.split("?")[0] in ("/healthz", "/stats", "/"):
-                order = choose(cfg, con, circuits)
+                con = connect_db(db_path)
+                try:
+                    order = choose(cfg, con, circuits)
+                finally:
+                    con.close()
                 doc = {"ts": now(), "order": [p["id"] for p in order], "providers": [
                     {k: p.get(k) for k in ("id", "eligible", "n", "reliability", "p95_ms",
                                            "cost_per_m_input", "circuit_s", "local")}
@@ -256,7 +277,11 @@ def make_handler(cfg: dict, con: sqlite3.Connection, circuits: Circuits):
                 return
             n = int(self.headers.get("content-length", "0") or 0)
             body = self.rfile.read(n)
-            code, data, provider = route(cfg, con, circuits, body)
+            con = connect_db(db_path)
+            try:
+                code, data, provider = route(cfg, con, circuits, body)
+            finally:
+                con.close()
             self._send(code, data)
             sys.stderr.write("[router] %s %s %s %d\n" % (
                 time.strftime("%H:%M:%S"), provider, self.path, code))
@@ -315,6 +340,19 @@ def self_test() -> int:
         route(cfg, con, circuits, body)
     if circuits.open_for("bad") <= 0:
         print("FAIL circuit did not open"); fail = 1
+    # A validation 400 from a provider is reachable: return it, do not fail
+    # over to the next provider, and do not open the circuit.
+    Fake.code = 400
+    cfg400 = {"policy": {"window": 10, "cold_samples": 1, "min_reliability": 0.0,
+                         "circuit_failures": 2, "circuit_seconds": 30},
+              "providers": [
+                  {"id": "p400", "url": "http://127.0.0.1:%d/v1/systemone" % port, "model": "m",
+                   "cost_per_m_input": 0.0, "local": True, "enabled": True, "timeout_ms": 500},
+                  {"id": "good", "url": "http://127.0.0.1:%d/v1/systemone" % port, "model": "m",
+                   "cost_per_m_input": 0.05, "local": False, "enabled": True, "timeout_ms": 500}]}
+    code, _data, provider = route(cfg400, con, circuits, body)
+    if code != 400 or provider != "p400":
+        print("FAIL 400 reachable: %s %s" % (code, provider)); fail = 1
     srv.shutdown()
     print("decision-router: self-test PASS" if fail == 0 else "decision-router: self-test FAIL")
     return fail
@@ -341,7 +379,7 @@ def main() -> int:
     if not a.serve:
         ap.print_help()
         return 0
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(cfg, con, circuits))
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(cfg, pathlib.Path(a.db), circuits))
     print("[router] listening on %s:%d (order: %s)" % (
         a.host, a.port, ", ".join(p["id"] for p in choose(cfg, con, circuits))))
     srv.serve_forever()

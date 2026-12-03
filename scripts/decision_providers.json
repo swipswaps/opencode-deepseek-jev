@@ -11,7 +11,7 @@
   "providers": [
     {
       "id": "laya",
-      "url": "http://127.0.0.1:8000/v1/systemone",
+      "url": "http://172.28.0.1:8000/v1/systemone",
       "url_env": "LAYA_URL",
       "model": "english",
       "key_env": "LAYA_API_KEY",

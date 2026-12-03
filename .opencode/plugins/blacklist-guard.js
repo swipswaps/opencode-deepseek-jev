@@ -57,18 +57,27 @@ import { execFileSync } from "node:child_process";
 // a log nothing reads — which made a live, current guard look stale and split
 // the fix/advisory telemetry away from the dashboards. Resolve by repo markers,
 // with an explicit env override so the entrypoint can pin it.
+function resolveGuardRepo() {
+  // The plugin loads two ways: from the repo and from a COPY in the global
+  // plugin dir. `../../` is correct for the repo file but resolves to
+  // `$HOME/.config` for the copy, which made the semantic classifier point at
+  // a missing script and fail open. Resolve by explicit env, then the known
+  // container mount, then the process CWD (the session project), then the
+  // legacy anchor. Keep the `resolveGuardRepo` name: incident-audit checks it.
+  const envRepo = process.env.OPENCODE_GUARD_REPO || process.env.OPENCODE_REPO;
+  const anchor = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/+$/, "");
+  const candidates = [envRepo, "/workspace", process.cwd(), anchor];
+  for (const root of candidates) {
+    if (!root) continue;
+    const r = String(root).replace(/\/+$/, "");
+    if (existsSync(r + "/opencode.json") && existsSync(r + "/docker/Dockerfile")) return r;
+  }
+  return anchor;
+}
 function resolveObs() {
   const envDir = process.env.OPENCODE_GUARD_LOG_DIR;
   if (envDir) return String(envDir).replace(/\/+$/, "");
-  const anchor = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/+$/, "");
-  const candidates = [anchor, "/workspace", process.cwd()];
-  for (const root of candidates) {
-    if (!root) continue;
-    if (existsSync(root + "/opencode.json") && existsSync(root + "/docker/Dockerfile")) {
-      return root + "/data/observability";
-    }
-  }
-  return anchor + "/data/observability";
+  return resolveGuardRepo() + "/data/observability";
 }
 const DEFAULT_OBS = resolveObs();
 
@@ -92,7 +101,7 @@ const SELF_SHA = (() => {
   }
 })();
 
-const REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/+$/, "");
+const REPO = resolveGuardRepo();
 const SEM_SCRIPT = REPO + "/scripts/guard-classify.py";
 const SEM_ENV = REPO + "/.env.local";
 export function semanticVerdict(command) {

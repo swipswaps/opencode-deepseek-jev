@@ -8,6 +8,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# A hung sweep must fail, not sit in `activating` forever. systemd disables
+# TimeoutStartSec for Type=oneshot by default (systemd.service(5)); set one.
+TimeoutStartSec=300
 # REPO is baked in by scripts/proactive-install.sh (no sudo needed).
 # Read-only against the stores; writes only the ledger, task rows and
 # data/observability/proactive.json. A preflight STOP runs auto-handoff.

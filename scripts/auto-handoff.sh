@@ -128,7 +128,10 @@ main() {
     REPO=$(resolve_repo "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)")
     [ -z "$REPO" ] && REPO=$(resolve_repo "$PWD")
     [ -z "$REPO" ] && { printf 'GATE FAIL: cannot resolve repo root\n'; return 2; }
-    [ -n "$DB" ] || DB="$REPO/data/opencode/opencode.db"
+    if [ -z "$DB" ]; then
+        [ -x "$REPO/scripts/db-path.sh" ] && DB=$("$REPO/scripts/db-path.sh")
+        [ -n "$DB" ] || DB="$REPO/data/opencode/opencode.db"
+    fi
 
     local sid="$SESSION" row tok=""
     if [ -z "$sid" ]; then

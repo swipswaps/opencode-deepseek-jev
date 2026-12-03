@@ -110,12 +110,16 @@ main() {
     printf 'bind:   %s:%s\n' "$GW" "$PORT"
 
     section "venv + pip install laya[serve]"
+    local PIPLOG="$REPO/logs/laya-pip.log"
     if [ ! -x "$VENV/bin/laya-serve" ]; then
         "$PY" -m venv "$VENV" || { printf 'FAIL: venv; install python3-venv (sudo apt install python3-venv)\n'; return 2; }
-        "$VENV/bin/pip" install --upgrade pip > "$REPO/logs/laya-pip.log" 2>&1 || true
-        if ! "$VENV/bin/pip" install "laya[serve]" >> "$REPO/logs/laya-pip.log" 2>&1; then
+        "$VENV/bin/pip" install --upgrade pip > "$PIPLOG" 2>&1 || true
+        # Stream the install (a 5 GB torch/CUDA download must not look like a
+        # stall) while keeping the durable log for after-the-fact evidence.
+        printf 'log:    %s (streamed below; first install is ~5 GB)\n' "$PIPLOG"
+        if ! "$VENV/bin/pip" install "laya[serve]" 2>&1 | tee -a "$PIPLOG"; then
             printf 'FAIL: pip install laya[serve]; tail:\n'
-            tail -n 20 "$REPO/logs/laya-pip.log"
+            tail -n 20 "$PIPLOG"
             return 2
         fi
     else
@@ -148,8 +152,23 @@ UNIT
         )
         chmod 600 "$UNIT"
         systemctl --user daemon-reload
-        if systemctl --user enable --now laya-serve.service; then
-            printf 'systemd user unit: laya-serve.service\n'
+        systemctl --user enable laya-serve.service
+        # `enable --now` does NOT restart an already-active unit, so a stale
+        # process can keep running while the venv it points at is recreated.
+        # Restart explicitly and prove the running command line is this venv.
+        if systemctl --user restart laya-serve.service; then
+            local MYPID MYCMD
+            MYPID=$(systemctl --user show -p MainPID --value laya-serve.service 2>&1)
+            printf 'systemd user unit: laya-serve.service pid=%s\n' "$MYPID"
+            if [ -n "$MYPID" ] && [ "$MYPID" != "0" ] && [ -f "/proc/$MYPID/cmdline" ]; then
+                MYCMD=$(tr '\0' ' ' < "/proc/$MYPID/cmdline" 2>&1)
+                case "$MYCMD" in
+                    *"$VENV"*) printf 'service: running the current venv (%s)\n' "$VENV" ;;
+                    *) printf 'WARN: service did not load %s; run: systemctl --user restart laya-serve.service\n' "$VENV" ;;
+                esac
+            else
+                printf 'WARN: cannot read the service PID; run: systemctl --user status laya-serve --no-pager\n'
+            fi
         else
             printf 'WARN: systemd --user failed; falling back to a background process\n'
             SYSTEMD=0
@@ -165,16 +184,25 @@ UNIT
     fi
 
     section "probe (first start may download the English checkpoint)"
+    # The 2026-12-02 journal showed start 16:23:26 -> ready 16:28:18 = 292s,
+    # while the old fixed loop gave up at 240s. Disclose the bound and print
+    # elapsed time, not a bare code (RULES #91).
+    local PROBE_S PROBE_T0
+    PROBE_S="${LAYA_PROBE_S:-600}"
+    PROBE_T0=$(date -u +%s)
+    printf 'probe bound: %ss (basis: measured cold-load ~292s on 2026-12-02; override LAYA_PROBE_S)\n' "$PROBE_S"
     CODE=000
-    for i in $(seq 1 120); do
+    for i in $(seq 1 "$((PROBE_S / 2))"); do
         CODE=$(curl -s -m 3 -o /dev/null -w '%{http_code}' -X POST "http://$GW:$PORT/v1/systemone" \
             -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
             -d '{"state":"ping","model":"english","questions":[]}')
         case "$CODE" in 200|400|422) break ;; esac
-        if [ $((i % 10)) -eq 0 ]; then printf '  %ss: http=%s\n' "$((i * 2))" "$CODE"; fi
+        if [ $((i % 10)) -eq 0 ]; then
+            printf '  probe elapsed=%ss http=%s (bound=%ss)\n' "$(( $(date -u +%s) - PROBE_T0 ))" "$CODE" "$PROBE_S"
+        fi
         sleep 2
     done
-    printf 'probe: %s\n' "$CODE"
+    printf 'probe: %s after %ss (bound=%ss)\n' "$CODE" "$(( $(date -u +%s) - PROBE_T0 ))" "$PROBE_S"
     case "$CODE" in
         200|400|422) ;;
         *)

@@ -12,11 +12,19 @@
 #   ./scripts/install-global-guard.sh            # --check (default)
 #   ./scripts/install-global-guard.sh --check    # PASS / FAIL dangling / WARN absent
 #   ./scripts/install-global-guard.sh --install  # link the resolved checkout plugin
+#   ./scripts/install-global-guard.sh --copy     # portable copy (works in web too)
 #   ./scripts/install-global-guard.sh --uninstall
 #   ./scripts/install-global-guard.sh --require  # a missing link is FAIL, not WARN
 #   ./scripts/install-global-guard.sh --self-test # offline, temp HOME
 #
 # Exit: 0 PASS/ok; 2 FAIL (dangling or required-but-missing); 3 usage.
+#
+# Why --copy: the host and the web container share this plugin directory, but
+# it is mounted at different paths. A host symlink dangles in the container and
+# a container symlink dangles on the host; web-entrypoint.sh therefore installs
+# a copy. The copy is portable only because the plugin now resolves the repo by
+# OPENCODE_GUARD_REPO/OPENCODE_REPO, /workspace, cwd, then the ../../ anchor
+# (resolveGuardRepo). --check asserts that resolver, not just content equality.
 #
 # Constraints: no sed, no 2>/dev/null, no set -e, no top-level exit,
 #   no rm -rf, no subprocess.run, printf only, main() wrapper.
@@ -30,11 +38,17 @@ CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 LINK="$CONFIG_HOME/opencode/plugins/blacklist-guard.js"
 
 usage() {
-    printf 'usage: %s [--check|--install|--uninstall|--require|--self-test]\n' "$0"
+    printf 'usage: %s [--check|--install|--copy|--uninstall|--require|--self-test]\n' "$0"
     printf 'default: --check (PASS resolves, FAIL dangling, WARN absent)\n'
 }
 
 have() { command -v "$1" > /dev/null; }
+
+has_resolver() {
+    # The installed artifact must carry the portable resolver, or a starved
+    # session still points the semantic layer at $HOME/.config/scripts.
+    grep -q 'resolveGuardRepo' "$1" && grep -q 'process.cwd()' "$1"
+}
 
 resolve_link() {
     if have readlink; then
@@ -56,8 +70,13 @@ check_link() {
     if [ -L "$LINK" ]; then
         resolved="$(resolve_link)"
         if [ -n "$resolved" ] && [ -f "$resolved" ] && [ "$resolved" = "$expected" ]; then
-            printf 'PASS: %s -> %s\n' "$LINK" "$resolved"
-            return 0
+            if has_resolver "$LINK"; then
+                printf 'PASS: %s -> %s (resolveGuardRepo present)\n' "$LINK" "$resolved"
+                return 0
+            fi
+            printf 'FAIL: %s resolves but lacks resolveGuardRepo; semantic layer can still miss the repo\n' "$LINK"
+            printf '  fix: %s --copy\n' "$0"
+            return 2
         fi
         printf 'FAIL: global guard symlink points to %s, expected %s\n' "${resolved:-?}" "$expected"
         printf '  fix: %s --install\n' "$0"
@@ -65,11 +84,16 @@ check_link() {
     fi
     if [ -f "$LINK" ]; then
         if cmp -s "$LINK" "$PLUGIN"; then
-            printf 'PASS: %s is a content-equal copy of %s\n' "$LINK" "$PLUGIN"
-            return 0
+            if has_resolver "$LINK"; then
+                printf 'PASS: %s is a content-equal copy with resolveGuardRepo\n' "$LINK"
+                return 0
+            fi
+            printf 'FAIL: %s is content-equal but lacks resolveGuardRepo; install a resolver build\n' "$LINK"
+            printf '  fix: %s --copy\n' "$0"
+            return 2
         fi
         printf 'FAIL: %s is a copy that differs from %s\n' "$LINK" "$PLUGIN"
-        printf '  fix: %s --install\n' "$0"
+        printf '  fix: %s --copy\n' "$0"
         return 2
     fi
     printf 'FAIL: %s exists but is not a regular file or symlink\n' "$LINK"
@@ -91,6 +115,22 @@ install_link() {
     mkdir -p "$(dirname "$LINK")" || return 2
     ln -sfn "$resolved" "$LINK" || return 2
     printf 'installed: %s -> %s\n' "$LINK" "$resolved"
+    check_link
+}
+
+install_copy() {
+    if [ ! -f "$PLUGIN" ]; then
+        printf 'FAIL: plugin missing: %s\n' "$PLUGIN"
+        return 2
+    fi
+    mkdir -p "$(dirname "$LINK")" || return 2
+    if [ -L "$LINK" ]; then rm -f "$LINK" || return 2; fi
+    cp -f "$PLUGIN" "$LINK" || return 2
+    if ! cmp -s "$PLUGIN" "$LINK"; then
+        printf 'FAIL: copy did not verify: %s\n' "$LINK"
+        return 2
+    fi
+    printf 'installed copy: %s\n' "$LINK"
     check_link
 }
 
@@ -122,6 +162,11 @@ self_test() {
     [ "$rc" -eq 0 ] || { printf 'FAIL self-test: install rc=%s\n' "$rc"; fail=1; }
     check_link > /dev/null 2>&1; rc=$?
     [ "$rc" -eq 0 ] || { printf 'FAIL self-test: installed link should PASS, got %s\n' "$rc"; fail=1; }
+
+    install_copy > /dev/null 2>&1; rc=$?
+    [ "$rc" -eq 0 ] || { printf 'FAIL self-test: copy install rc=%s\n' "$rc"; fail=1; }
+    check_link > /dev/null 2>&1; rc=$?
+    [ "$rc" -eq 0 ] || { printf 'FAIL self-test: installed copy should PASS, got %s\n' "$rc"; fail=1; }
 
     ln -sfn "$tmp/does-not-exist" "$LINK"
     check_link > /dev/null 2>&1; rc=$?
@@ -160,6 +205,7 @@ main() {
         case "$1" in
             --check) action="check"; shift ;;
             --install) action="install"; shift ;;
+            --copy) action="copy"; shift ;;
             --uninstall) action="uninstall"; shift ;;
             --require) REQUIRE=1; shift ;;
             --self-test) self_test; return "$?" ;;
@@ -170,6 +216,7 @@ main() {
     case "$action" in
         check) check_link; return "$?" ;;
         install) install_link; return "$?" ;;
+        copy) install_copy; return "$?" ;;
         uninstall) uninstall_link; return "$?" ;;
     esac
     usage >&2

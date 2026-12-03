@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "reviewed": "2026-11-26",
-  "reason": "Historical assistant messages from sessions before the URL/angle-token detector was hardened. Each accepted part id is listed explicitly; anything not listed still fails the gate. The placeholder cursor is intentionally NOT advanced, so new messages keep being scanned. One 2026-11-26 entry is a descriptive URL example (the two angle tokens), not a paste-ready command; sessionHref() is the code path.",
+  "reviewed": "2026-12-02",
+  "reason": "Historical assistant messages from sessions before the URL/angle-token detector was hardened. Each accepted part id is listed explicitly; anything not listed still fails the gate. The placeholder cursor is intentionally NOT advanced, so new messages keep being scanned. Review 2026-11-26: descriptive URL examples, not paste-ready commands. Review 2026-12-02: two post-cursor historical turns accepted (a UX commit recipe and an OpenLibrary URL example); neither is product code and history cannot be rewritten under RULES #99.",
   "parts": [
     {
       "id": "prt_2085ca86a001iOqJQT2e2vVHo3",
@@ -39,6 +39,21 @@
       ],
       "note": "status echo of the placeholder scan itself, repeating the flagged tokens"
     },
-    "prt_2183ba3bd001fE2IawW7IsDt63"
+    "prt_2183ba3bd001fE2IawW7IsDt63",
+    {
+      "id": "prt_21bc773b5001iTcd1FLtUdITR9",
+      "tokens": [
+        "<changed-files>",
+        "<summary>"
+      ],
+      "note": "2026-11-27 UX commit recipe from the predecessor session; historical, not a product command"
+    },
+    {
+      "id": "prt_22de9874a001p9Hoew0jRdXh7A",
+      "tokens": [
+        "<isbn>"
+      ],
+      "note": "2026-11-30 descriptive OpenLibrary API URL example; not a paste-ready command"
+    }
   ]
 }

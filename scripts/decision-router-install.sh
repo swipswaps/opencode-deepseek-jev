@@ -147,7 +147,8 @@ UNIT
         journalctl --user -u decision-router -n 30 --no-pager 2>&1
         return 2
     }
-    curl -s "http://$GW:$PORT/healthz" | python3 -m json.tool 2>&1 | head -n 40
+    HEALTH_JSON="$(curl -s "http://$GW:$PORT/healthz")"
+    printf '%s' "$HEALTH_JSON" | python3 -m json.tool 2>&1 | head -n 40
 
     if [ "$WIRE" -eq 1 ]; then
         section "wire jev-guard at the router"
@@ -155,7 +156,13 @@ UNIT
     fi
     section "summary"
     printf 'router: http://%s:%s/v1/systemone\n' "$GW" "$PORT"
-    printf 'order:  Laya (free) -> SubQ (paid fallback); Jev disabled\n'
+    ORDER="$(printf '%s' "$HEALTH_JSON" | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+    print(" -> ".join(d.get("order") or []))
+except Exception:
+    print("unknown")' 2>&1)"
+    printf 'order:  %s (live; Laya free when reliable, SubQ paid fallback; Jev disabled)\n' "${ORDER:-unknown}"
     printf 'stats:  curl -s http://%s:%s/stats\n' "$GW" "$PORT"
     printf 'db:     %s\n' "$REPO/data/observability/observability.db"
     return 0

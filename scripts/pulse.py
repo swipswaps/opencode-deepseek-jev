@@ -23,6 +23,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import webbrowser
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -53,22 +54,108 @@ def atomic_write(path: pathlib.Path, text: str) -> None:
             pass
 
 
-def run_json(cmd: list[str], timeout: int, env=None):
+def _last_line(path: pathlib.Path, limit: int = 200) -> str:
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, env=env, cwd=str(REPO))
-        try:
-            out, err = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate()
-            return None, "timeout after %ds" % timeout
-        try:
-            return json.loads(out), ""
-        except Exception:
-            return None, (err or out or "invalid json")[-300:]
+        text = path.read_bytes()[-8192:].decode("utf-8", "replace")
+        lines = [x for x in text.splitlines() if x.strip()]
+        return lines[-1][:limit] if lines else ""
+    except Exception:
+        return ""
+
+
+def run_json(cmd: list[str], timeout: int, env=None, *, label: str = "", basis: str = ""):
+    """Run a command with bounded, verbatim telemetry (RULES #91).
+
+    A timeout is a measurement, not a bare sentence. Heartbeats and stall
+    verdicts go to stderr so stdout stays machine-readable. On expiry the
+    message carries the bound and its basis, elapsed time, progress samples,
+    stall status, the last line of each stream, and the durable log paths.
+    Durable logs live in logs/ (not /tmp; RULES #94).
+    """
+    if not label:
+        label = pathlib.Path(cmd[1]).name if len(cmd) > 1 else pathlib.Path(cmd[0]).name
+    safe = "".join(c if (c.isalnum() or c in "._-") else "-" for c in label)[:48]
+    logs = REPO / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    outp = logs / ("pulse-%s.out" % safe)
+    errp = logs / ("pulse-%s.err" % safe)
+    poll_s = 2.0
+    heartbeat_s = float(os.environ.get("PULSE_HEARTBEAT_S", "15"))
+    stall_s = float(os.environ.get("PULSE_STALL_S", "240"))
+    t0 = time.monotonic()
+    last_sig = (-1, -1)
+    last_progress = t0
+    last_beat = t0
+    samples = 0
+    stalled_at = None
+    timed_out = False
+    rc = None
+    try:
+        with open(outp, "w", encoding="utf-8") as fo, open(errp, "w", encoding="utf-8") as fe:
+            p = subprocess.Popen(cmd, stdout=fo, stderr=fe, text=True, env=env, cwd=str(REPO))
+            while True:
+                rc = p.poll()
+                if rc is not None:
+                    break
+                now = time.monotonic()
+                if now - t0 >= timeout:
+                    timed_out = True
+                    p.terminate()
+                    try:
+                        p.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait()
+                    break
+                time.sleep(min(poll_s, max(0.1, timeout - (now - t0))))
+                try:
+                    sig = (outp.stat().st_size, errp.stat().st_size)
+                except OSError:
+                    sig = last_sig
+                if sig != last_sig:
+                    last_sig = sig
+                    last_progress = time.monotonic()
+                    samples += 1
+                now = time.monotonic()
+                if now - last_beat >= heartbeat_s:
+                    last_beat = now
+                    sys.stderr.write(
+                        "[pulse] %s: elapsed=%.0fs bound=%ss out=%dB err=%dB last=%s\n" % (
+                            label, now - t0, timeout, sig[0], sig[1],
+                            _last_line(errp) or _last_line(outp)))
+                    sys.stderr.flush()
+                if stalled_at is None and (now - last_progress) >= stall_s:
+                    stalled_at = now - t0
+                    sys.stderr.write(
+                        "[pulse] STALL %s: no output for %.0fs at elapsed=%.0fs; bound=%ss basis=%s; "
+                        "last=%s; logs=%s,%s; next: inspect the log; do not raise the bound blindly\n" % (
+                            label, now - last_progress, now - t0, timeout, basis or "floor",
+                            _last_line(errp) or _last_line(outp), outp, errp))
+                    sys.stderr.flush()
+            elapsed = time.monotonic() - t0
     except Exception as e:
-        return None, type(e).__name__ + ": " + str(e)
+        return None, "%s: %s" % (type(e).__name__, e)
+
+    out = outp.read_text(encoding="utf-8", errors="replace")
+    err = errp.read_text(encoding="utf-8", errors="replace")
+    if timed_out:
+        stalled = "yes (no growth for %.0fs)" % stall_s if stalled_at is not None else "no (progressing at the bound)"
+        return None, (
+            "timeout after %ss (basis=%s); elapsed=%.0fs; samples=%d; stalled=%s; "
+            "last stderr=%r; last stdout=%r; logs=%s,%s" % (
+                timeout, basis or "floor", elapsed, samples, stalled,
+                _last_line(errp), _last_line(outp), outp, errp))
+    # A non-zero exit can still carry valid JSON (issue-benchmark returns 1 when
+    # a metric FAILs). Separate content from transport (RULES #102): parse the
+    # payload first; only treat rc as an error when there is no payload.
+    try:
+        data = json.loads(out)
+        return data, ("" if rc == 0 else "rc=%s after %.1fs; content parsed" % (rc, elapsed))
+    except Exception:
+        if rc != 0:
+            return None, "rc=%s after %.1fs; invalid json; last stderr=%r; logs=%s" % (
+                rc, elapsed, _last_line(errp), errp)
+        return None, "invalid json after %.1fs; last stderr=%r; logs=%s" % (elapsed, _last_line(errp), errp)
 
 
 def build(root: pathlib.Path, refresh: bool) -> dict:
@@ -77,14 +164,31 @@ def build(root: pathlib.Path, refresh: bool) -> dict:
     if na is None:
         notes.append("next-action: " + err)
 
+    # Measured bound, not an arbitrary one (RULES #91). Basis, in order:
+    # env override, 3x the last measured run, else the sum of the inner
+    # probes (security 180s + session-health 90s + tunnel) plus margin.
+    prior = read_json(root / "data" / "observability" / "benchmark.json", {}) or {}
+    prior_ms = prior.get("duration_ms")
+    env_to = os.environ.get("PULSE_BENCH_TIMEOUT", "")
     if refresh:
-        b, berr = run_json([sys.executable, str(root / "scripts" / "issue-benchmark.py"), "--run", "--json"], 300)
+        if env_to.isdigit():
+            bench_to = int(env_to)
+            bench_basis = "env PULSE_BENCH_TIMEOUT=%ss" % bench_to
+        elif prior_ms:
+            bench_to = max(300, int(float(prior_ms) / 1000.0 * 3))
+            bench_basis = "measured prior run %.0fs x3" % (float(prior_ms) / 1000.0)
+        else:
+            bench_to = 600
+            bench_basis = "floor 600s, no prior sample (inner bounds 180+90+tunnel)"
+        b, berr = run_json([sys.executable, str(root / "scripts" / "issue-benchmark.py"), "--run", "--json"],
+                           bench_to, label="issue-benchmark", basis=bench_basis)
         if b is None:
             notes.append("benchmark: " + berr)
     else:
         b = read_json(root / "data" / "observability" / "benchmark.json", None)
         if b is None:
-            b, berr = run_json([sys.executable, str(root / "scripts" / "issue-benchmark.py"), "--json"], 120)
+            b, berr = run_json([sys.executable, str(root / "scripts" / "issue-benchmark.py"), "--json"],
+                               120, label="issue-benchmark-read", basis="floor 120s (cached JSON read)")
             if b is None:
                 notes.append("benchmark: " + berr)
 
@@ -298,6 +402,29 @@ def self_test() -> int:
         atomic_write(path, json.dumps(p, indent=1) + "\n")
         if not path.is_file():
             print("FAIL pulse not written"); fail = 1
+    # RULES #91/#102: valid JSON on a non-zero exit is content, not transport
+    # failure; a stalled command must name its bound, basis, and last sample.
+    d, e = run_json([sys.executable, "-c",
+                     "import json,sys; print(json.dumps({'ok':1})); sys.exit(1)"],
+                    10, label="selftest-rc1", basis="self-test")
+    if not d or d.get("ok") != 1 or "rc=1" not in e:
+        print("FAIL rc=1 json", d, e); fail = 1
+    os.environ["PULSE_STALL_S"] = "1"
+    os.environ["PULSE_HEARTBEAT_S"] = "1"
+    try:
+        d2, e2 = run_json(["bash", "-c", "printf 'phase=1\\n'; sleep 3"], 2,
+                          label="selftest-stall", basis="self-test floor 2s")
+    finally:
+        os.environ.pop("PULSE_STALL_S", None)
+        os.environ.pop("PULSE_HEARTBEAT_S", None)
+    if d2 is not None or "basis=self-test floor 2s" not in e2 or "stalled=" not in e2 or "samples=" not in e2:
+        print("FAIL stall telemetry", d2, e2); fail = 1
+    for nm in ("selftest-rc1", "selftest-stall"):
+        for ext in (".out", ".err"):
+            try:
+                (REPO / "logs" / ("pulse-%s%s" % (nm, ext))).unlink()
+            except OSError:
+                pass
     print("pulse: self-test " + ("PASS" if fail == 0 else "FAIL"))
     return fail
 

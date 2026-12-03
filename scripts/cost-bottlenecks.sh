@@ -46,7 +46,10 @@ main() {
         printf 'GATE FAIL: cannot resolve repo root\n'
         return 2
     fi
-    DB="$REPO/data/opencode/opencode.db"
+    # Resolve the store via the one helper (RULES #102); --db still overrides.
+    DB=""
+    [ -x "$REPO/scripts/db-path.sh" ] && DB=$("$REPO/scripts/db-path.sh")
+    [ -n "$DB" ] || DB="$REPO/data/opencode/opencode.db"
     while [ $# -gt 0 ]; do
         case "$1" in
             --db) DB="${2:-}"; shift 2 ;;

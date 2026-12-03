@@ -9,8 +9,9 @@
 #
 # This is a data-layer proof, not the visualisation. It fails (non-zero)
 # unless the tool-use method is real: >=1 tool part, >=1 distinct tool,
-# and >=1 bigram across the whole corpus. It also reports the error-tool
-# share, which feeds the "error-prone chains" view.
+# and >=1 bigram across a recent-session window (bounded, RULES #102) so
+# the gate stays O(window) as the part table grows. It also reports the
+# error-tool share, which feeds the "error-prone chains" view.
 #
 # Runs in the container and on the host (scripts/db-path.sh resolves the store
 # on either side). Requires node.
@@ -95,16 +96,35 @@ main() {
     printf '=== test-patterns.sh ===\n'
     printf 'db: %s\n' "$db"
 
-    node --no-warnings --experimental-sqlite - "$db" > "$work/out.txt" 2>&1 <<'NODE_EOF'
+    # stdout carries only k=v fields; progress goes to stderr so the harness
+    # heartbeat/tail shows where a slow run is, instead of a silent stall.
+    node --no-warnings --experimental-sqlite - "$db" > "$work/out.txt" <<'NODE_EOF'
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
-const toolParts = db.prepare("SELECT COUNT(*) n FROM part WHERE json_extract(data, '$.type') = 'tool'").get();
-const distinct = db.prepare("SELECT COUNT(DISTINCT json_extract(data, '$.tool')) n FROM part WHERE json_extract(data, '$.type') = 'tool'").get();
-const errs = db.prepare("SELECT COUNT(*) n FROM part WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'error'").get();
-const seqs = db.prepare("SELECT COUNT(*) n FROM (SELECT session_id FROM part WHERE json_extract(data,'$.type')='tool' GROUP BY session_id HAVING COUNT(*) >= 2)").get();
+// RULES #102: bound the read to recent sessions. The part table is >1.5 GB and
+// an unbounded json_extract scan is O(N); this gate is a data-layer proof, so
+// recent sessions are sufficient and use part_session_idx.
+const MAX_SESSIONS = Number(process.env.PATTERN_MAX_SESSIONS || "25");
+const t0 = Date.now();
+const sessions = db.prepare("SELECT id FROM session ORDER BY time_updated DESC LIMIT ?")
+  .all(MAX_SESSIONS).map((r) => r.id);
+const bounded = sessions.length ? "session_id IN (" + sessions.map(() => "?").join(",") + ")" : "0";
+console.error("[test-patterns] window=" + sessions.length + " recent sessions (PATTERN_MAX_SESSIONS=" + MAX_SESSIONS + ") elapsed=" + (Date.now() - t0) + "ms");
+const phase = (name, t) => console.error("[test-patterns] phase=" + name + " elapsed=" + (Date.now() - t) + "ms");
+let t = Date.now();
+const toolParts = db.prepare("SELECT COUNT(*) n FROM part WHERE " + bounded + " AND json_extract(data, '$.type') = 'tool'").get(...sessions);
+phase("count_tool_parts", t); t = Date.now();
+const distinct = db.prepare("SELECT COUNT(DISTINCT json_extract(data, '$.tool')) n FROM part WHERE " + bounded + " AND json_extract(data, '$.type') = 'tool'").get(...sessions);
+phase("distinct_tools", t); t = Date.now();
+const errs = db.prepare("SELECT COUNT(*) n FROM part WHERE " + bounded + " AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'error'").get(...sessions);
+phase("error_tool_parts", t); t = Date.now();
+const seqs = db.prepare("SELECT COUNT(*) n FROM (SELECT session_id FROM part WHERE " + bounded + " AND json_extract(data,'$.type')='tool' GROUP BY session_id HAVING COUNT(*) >= 2)").get(...sessions);
+phase("sessions_with_seq", t); t = Date.now();
 const bigrams = db.prepare(
-  "SELECT tool || '->' || next_tool AS bigram, COUNT(*) n FROM (SELECT session_id, json_extract(data,'$.tool') tool, lead(json_extract(data,'$.tool')) OVER (PARTITION BY session_id ORDER BY time_created) next_tool FROM part WHERE json_extract(data,'$.type')='tool') WHERE next_tool IS NOT NULL GROUP BY bigram ORDER BY n DESC LIMIT 10"
-).all();
+  "SELECT tool || '->' || next_tool AS bigram, COUNT(*) n FROM (SELECT session_id, json_extract(data,'$.tool') tool, lead(json_extract(data,'$.tool')) OVER (PARTITION BY session_id ORDER BY time_created) next_tool FROM part WHERE " + bounded + " AND json_extract(data,'$.type')='tool') WHERE next_tool IS NOT NULL GROUP BY bigram ORDER BY n DESC LIMIT 10"
+).all(...sessions);
+phase("bigrams", t);
+console.log("scan_sessions=" + sessions.length);
 console.log("tool_parts=" + toolParts.n);
 console.log("distinct_tools=" + distinct.n);
 console.log("error_tool_parts=" + errs.n);
@@ -121,7 +141,8 @@ NODE_EOF
         bad 'node read the database (tool-use method reachable)'
     fi
 
-    local tool_parts distinct_tools error_tool_parts sessions_with_seq bigram_count top_bigram top_bigram_n
+    local tool_parts distinct_tools error_tool_parts sessions_with_seq bigram_count top_bigram top_bigram_n scan_sessions
+    scan_sessions=$(get scan_sessions "$work/out.txt")
     tool_parts=$(get tool_parts "$work/out.txt")
     distinct_tools=$(get distinct_tools "$work/out.txt")
     error_tool_parts=$(get error_tool_parts "$work/out.txt")
@@ -130,6 +151,7 @@ NODE_EOF
     top_bigram=$(get top_bigram "$work/out.txt")
     top_bigram_n=$(get top_bigram_n "$work/out.txt")
 
+    printf 'scan window: %s recent sessions (PATTERN_MAX_SESSIONS)\n' "$scan_sessions"
     printf 'tool parts: %s (distinct tools %s, error %s)\n' "$tool_parts" "$distinct_tools" "$error_tool_parts"
     printf 'sessions with a tool sequence (>=2 tools): %s\n' "$sessions_with_seq"
     printf 'bigrams: %s  (top: %s x%s)\n' "$bigram_count" "$top_bigram" "$top_bigram_n"

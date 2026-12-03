@@ -390,10 +390,18 @@ def history(root: pathlib.Path, limit: int) -> list[dict]:
 
 def build(root: pathlib.Path, run: bool) -> dict:
     metrics, skips = [], []
+    t_all = time.time()
     for fn, args in ((bench_security, (root, run)), (bench_stalls, (root, run)), (bench_tunnel, (root,))):
+        # Per-phase progress to stderr: a long silent probe is indistinguishable
+        # from a stall to any outer watcher (RULES #91). Flushed so a caller
+        # capturing the pipe sees it immediately.
+        print("[benchmark] %s: start (run=%s)" % (fn.__name__, run), file=sys.stderr, flush=True)
+        t0 = time.time()
         m, s = fn(*args)
         metrics += m
         skips += s
+        print("[benchmark] %s: done ms=%d metrics=%d skips=%d" % (
+            fn.__name__, int((time.time() - t0) * 1000), len(m), len(s)), file=sys.stderr, flush=True)
     rev = ""
     try:
         p = subprocess.Popen(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
@@ -406,6 +414,7 @@ def build(root: pathlib.Path, run: bool) -> dict:
         "ts": now_iso(),
         "rev": rev,
         "run": bool(run),
+        "duration_ms": int((time.time() - t_all) * 1000),
         "metrics": metrics,
         "skips": skips,
         "score": score(metrics),

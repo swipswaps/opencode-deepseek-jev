@@ -76,7 +76,10 @@ main() {
 
   REPO=$(resolve_repo "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)")
   [ -n "$REPO" ] || die "cannot resolve repo root"
-  [ -n "$DB" ] || DB="$REPO/data/opencode/opencode.db"
+  if [ -z "$DB" ]; then
+    [ -x "$REPO/scripts/db-path.sh" ] && DB=$("$REPO/scripts/db-path.sh")
+    [ -n "$DB" ] || DB="$REPO/data/opencode/opencode.db"
+  fi
   [ -f "$DB" ] || die "missing $DB"
   command -v sqlite3 >/dev/null || die "sqlite3 missing"
   command -v python3 >/dev/null || die "python3 missing"

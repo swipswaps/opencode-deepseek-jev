@@ -42,7 +42,11 @@ main() {
         return 2
     fi
 
-    local db="$REPO/data/opencode/opencode.db"
+    # Resolve the store via the one helper (RULES #102); fall back to the repo
+    # path only when the helper is absent (vendored copy).
+    local db=""
+    [ -x "$REPO/scripts/db-path.sh" ] && db=$("$REPO/scripts/db-path.sh")
+    [ -n "$db" ] || db="$REPO/data/opencode/opencode.db"
     if [ ! -f "$db" ]; then
         printf 'FAIL: no database at %s\n' "$db"
         return 1

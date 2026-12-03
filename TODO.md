@@ -21,16 +21,14 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       with a one-time migration for existing indexes. Live `secs` 217 → 1–3;
       self-test proves the rowid range plan, watermark advance, and `added`.
 
-- [~] **TRIAGE-2 — 2026-11-27.** Close the remaining 2 unresolved signatures:
-      (1) guard prose-actionable — run `python3 scripts/response-gate.py` on every
-      final; (2) guard edit oldString 83 — re-read before edit. The rules kill
-      signature closed on 2026-11-27: `learn-rules.py` now separates safe
-      `kill-signal` shapes from the enforced bare `kill` and filters the
-      deterministic one, so the learned avoid list is empty (lineage 3 -> 2).
-      The ledger `GATE:` group is fixed by the 5/0 harness pass. Full contract
-      and first commands in `docs/HANDOFF-2026-11-26-cost-closeout.md`;
-      host/policy items (ACL, branch, G4/G5/G6/G7, TUNNEL, AUDIT) remain
-      operator-side; the environment-aware `host-access-probe.sh` prints them.
+- [x] **TRIAGE-2 — 2026-11-27 / closed 2026-12-02.** `edit oldString` closed as
+      *caught* (guard pre-check blocks + RULES #81; live lineage no longer lists
+      it). `actionable prose` is gated by `response-gate.py` on every final and
+      archives 2026-12-09 absent a new event. Rules `kill` and the `GATE:` group
+      were already fixed. Details + cost/context plan:
+      `docs/HANDOFF-2026-12-02-autonomy-cost.md`. Host/policy items (ACL,
+      branch, G4/G5/G6/G7, TUNNEL, AUDIT) remain operator-side;
+      `host-access-probe.sh` prints them.
 
 
 ## Outstanding issues (audited — resolve or explicitly accept)

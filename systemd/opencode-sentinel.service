@@ -8,6 +8,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# A hung sweep must fail, not sit in `activating` forever. systemd disables
+# TimeoutStartSec for Type=oneshot by default (systemd.service(5)); set one.
+TimeoutStartSec=300
 # REPO is baked in by scripts/sentinel-install.sh (no sudo needed).
 # Load NOTIFY_WEBHOOK (alerting) + SUBQ_API_KEY etc. from .env.local; the '-'
 # makes it optional. The sentinel calls notify.sh on a trip when NOTIFY_WEBHOOK

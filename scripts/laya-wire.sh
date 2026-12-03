@@ -54,6 +54,15 @@ valid_gw() {
     return 0
 }
 
+# The installer generates the bearer key into the 0600 systemd unit. Read it
+# locally when --key is absent so a 401 is actionable instead of a dead end.
+# The value is never printed; only the fact that it was resolved.
+key_from_unit() {
+    local unit="$HOME/.config/systemd/user/laya-serve.service"
+    [ -f "$unit" ] || return 1
+    awk -F= '/^Environment=LAYA_API_KEY=/{sub(/^Environment=LAYA_API_KEY=/,""); print; exit}' "$unit"
+}
+
 gws() {
     # A container can be on several networks; the template MUST separate names
     # (the missing space produced "docker_defaultlitellm_default"). Print every
@@ -69,7 +78,9 @@ gws() {
 probe() {
     # probe URL [KEY] -> http code (000 on failure)
     local u="$1" key="$2" args
-    args=(-s -m 3 -o /dev/null -w '%{http_code}' -X POST "${u%/}/v1/systemone"
+    # 8s, not 3s: a decision-router may spend ~2s on Laya then ~1.5s on the
+    # SubQ fallback. A 3s probe reported 000 before failover completed.
+    args=(-s -m 8 -o /dev/null -w '%{http_code}' -X POST "${u%/}/v1/systemone"
           -H 'content-type: application/json' -d "$PAYLOAD")
     [ -n "$key" ] && args+=(-H "Authorization: Bearer $key")
     curl "${args[@]}" 2>&1
@@ -172,6 +183,14 @@ main() {
         return 0
     fi
 
+    if [ -z "$KEY" ]; then
+        KEY="${LAYA_KEY:-}"
+        if [ -z "$KEY" ]; then KEY=$(key_from_unit); fi
+        if [ -n "$KEY" ] && [ "$JSON" -eq 0 ]; then
+            printf 'key: resolved from env/unit (value not printed)\n'
+        fi
+    fi
+
     local GWS=() G
     if [ -n "$GWARG" ]; then
         GWS=("$GWARG")
@@ -186,7 +205,7 @@ main() {
         candidates+=("http://127.0.0.1:8000" "http://192.168.4.24:8000" "http://10.100.0.24:8000")
     fi
 
-    local FOUND="" CODE="" U
+    local FOUND="" AUTH="" CODE="" U
     if [ "$JSON" -eq 0 ]; then
         section "probe"
         if [ "${#GWS[@]}" -gt 0 ]; then printf 'docker gateways: %s\n' "${GWS[*]}"; else printf 'docker gateways: (unknown; docker missing or container down)\n'; fi
@@ -195,12 +214,22 @@ main() {
         CODE=$(probe "$U" "$KEY")
         if [ "$JSON" -eq 0 ]; then printf '%s -> %s (%s)\n' "$U" "$CODE" "$(classify "$CODE")"; fi
         if [ "$(classify "$CODE")" = "up" ]; then FOUND="${U%/}"; break; fi
-        if [ "$(classify "$CODE")" = "auth" ] && [ -z "$KEY" ]; then
-            printf 'auth required at %s; rerun with --key "$LAYA_KEY"\n' "$U"
-        fi
+        if [ "$(classify "$CODE")" = "auth" ]; then AUTH="${U%/}"; fi
     done
 
     if [ -z "$FOUND" ]; then
+        if [ -n "$AUTH" ]; then
+            # 401 is "up, key rejected", not "down": do not claim nothing was
+            # found when the server answered.
+            if [ "$JSON" -eq 1 ]; then printf '{"found":"","auth":"%s","code":"%s"}\n' "$AUTH" "$CODE"; fi
+            printf 'Laya is UP at %s but rejected auth (401); nothing changed.\n' "$AUTH"
+            if [ -z "$KEY" ]; then
+                printf 'key: set LAYA_KEY or pass --key %s (unit: %s)\n' '"$LAYA_KEY"' "$HOME/.config/systemd/user/laya-serve.service"
+            else
+                printf 'key: the resolved key was rejected; check Environment=LAYA_API_KEY in %s\n' "$HOME/.config/systemd/user/laya-serve.service"
+            fi
+            return 1
+        fi
         if [ "$JSON" -eq 1 ]; then printf '{"found":"","code":"%s"}\n' "$CODE"; fi
         printf 'no Laya found; nothing changed\n'
         return 1

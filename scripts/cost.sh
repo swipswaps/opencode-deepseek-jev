@@ -40,6 +40,15 @@ resolve_repo() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Resolve the store via the one helper (RULES #102); fall back to the repo
+# path only when the helper is absent (vendored copy).
+resolve_db() {
+    local db=""
+    [ -x "$REPO/scripts/db-path.sh" ] && db=$("$REPO/scripts/db-path.sh")
+    [ -n "$db" ] || db="$REPO/data/opencode/opencode.db"
+    printf '%s' "$db"
+}
+
 section() { printf '\n=== %s ===\n' "$1"; }
 
 load_key() {
@@ -58,7 +67,7 @@ load_key() {
 
 t1_accounting() {
     section "T1  local accounting (opencode.db)"
-    local db="$REPO/data/opencode/opencode.db"
+    local db; db=$(resolve_db)
     if [ ! -f "$db" ]; then
         printf 'FAIL: no database at %s\n' "$db"
         return 1
@@ -108,7 +117,7 @@ t2_balance() {
 
 t3_jev_usage() {
     section "T3  Jev usage (jev_review invocations)"
-    local db="$REPO/data/opencode/opencode.db"
+    local db; db=$(resolve_db)
     if [ ! -f "$db" ]; then
         printf 'SKIP: no database at %s\n' "$db"
         return 0
@@ -131,7 +140,7 @@ NODE_EOF
 
 t4_estimate() {
     section "T4  pricing + estimate"
-    local db="$REPO/data/opencode/opencode.db"
+    local db; db=$(resolve_db)
     if [ ! -f "$db" ]; then
         printf 'SKIP: no database at %s\n' "$db"
         return 0
