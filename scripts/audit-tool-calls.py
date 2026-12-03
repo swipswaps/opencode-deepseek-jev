@@ -35,6 +35,7 @@ import argparse
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,13 +73,29 @@ def resolve_repo(start: Path) -> Path | None:
     return None
 
 
+def resolve_db(repo: Path) -> Path:
+    """Canonical store: delegate to scripts/db-path.sh (RULES #102)."""
+    script = repo / "scripts" / "db-path.sh"
+    if script.is_file():
+        proc = subprocess.Popen(
+            ["bash", str(script)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        out, _err = proc.communicate()
+        if proc.returncode == 0 and out.strip():
+            return Path(out.strip())
+    return repo / "data" / "opencode" / "opencode.db"
+
+
 def default_db() -> Path | None:
     repo = resolve_repo(Path(__file__).parent)
     if repo is None:
         repo = resolve_repo(Path.cwd())
     if repo is None:
         return None
-    return repo / "data" / "opencode" / "opencode.db"
+    return resolve_db(repo)
 
 
 def load_commands(db_path: Path, recent: int | None) -> list[tuple[str, int, str]]:

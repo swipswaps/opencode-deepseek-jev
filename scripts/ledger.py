@@ -114,6 +114,7 @@ def migrate(con: sqlite3.Connection) -> None:
 def connect(db: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(os.path.abspath(db)), exist_ok=True)
     con = sqlite3.connect(db)
+    con.execute("PRAGMA busy_timeout=10000")
     con.execute(SCHEMA)
     migrate(con)
     return con

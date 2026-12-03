@@ -349,6 +349,12 @@ scan-constraints.py
     each match as code/string/comment and failing only on code. lint.sh runs it
     on scripts/*.sh (archive excluded).
 
+answer-audit.py
+    Audits an operator-facing answer for the delivery rules: measure-before-
+    assert, source citation, "what will fail", plain language, and a
+    verification line. --self-test proves the detectors; --json for machines.
+    Companion to response-gate.py (which enforces the final message contract).
+
 audit-tool-calls.py
     Audits the agent's own runtime tool calls (read-only from opencode.db) for
     the same blacklist; strips quoted regions so `grep 'sed'` is not counted.
@@ -985,7 +991,10 @@ test-jev-functional.sh
 cleanup-baks.sh
     List or remove the *.bak.* snapshots that accumulate during iteration
     (including stale .env.local.bak.*). List-only by default; --apply
-    gitignores *.bak.* and removes them.
+    gitignores *.bak.* and removes them. Also enforces bounded retention:
+    keeps the newest --keep-ab (default 10) logs/ab/<ts>/ run dirs and the
+    newest --keep-opencode (default 2, minimum 1) data/opencode.bak-*/ DB
+    snapshots. The newest snapshot is never removed (gate-all reads it).
 
 ensure-env.sh
     Idempotent .env.local self-heal (run by web.sh every start). A rerun with
@@ -1757,6 +1766,14 @@ decision-router-install.sh
     bridge, with Laya/SubQ keys in a 0600 env file, then point jev-guard at the
     router (JEV_BASE_URL, 4 s guard timeout) and verify. Host-only.
     --port · --gateway · --no-wire · --uninstall · --self-test.
+
+host-linger-laya.sh
+    Host-only housekeeping: enable systemd user lingering (so laya-serve,
+    decision-router, status-pulse survive logout) and stop laya-serve only when
+    the Jev-vs-Laya A/B batch is idle. Batch = a running test-jev-laya-ab.sh
+    process; while it runs, Laya is kept. Dry-run by default; --apply acts,
+    --no-stop-laya enables lingering only; --self-test proves the decision
+    fixtures offline.
 
 code-index.py
     Assemble, index and flag the repo's own code into data/observability/code.db

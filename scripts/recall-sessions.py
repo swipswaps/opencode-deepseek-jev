@@ -11,11 +11,39 @@ bodies, printing id + directory + title + updated time as provenance.
 import sqlite3
 import sys
 import os
+import subprocess
+from pathlib import Path
 
-DB = os.environ.get(
-    "OPENCODE_DB", "/home/owner/.local/share/opencode/opencode.db"
-)
 MAX_SESSIONS = 40  # bound the message scan; lower(data) LIKE is unbounded (#102)
+
+
+def resolve_repo() -> Path | None:
+    c = Path(__file__).resolve().parent
+    while c != c.parent:
+        if (c / "opencode.json").is_file() and (c / "docker" / "Dockerfile").is_file():
+            return c
+        c = c.parent
+    return None
+
+
+def resolve_db() -> str:
+    """Canonical store: delegate to scripts/db-path.sh (RULES #102)."""
+    if os.environ.get("OPENCODE_DB"):
+        return os.environ["OPENCODE_DB"]
+    repo = resolve_repo()
+    if repo is not None:
+        script = repo / "scripts" / "db-path.sh"
+        if script.is_file():
+            proc = subprocess.Popen(
+                ["bash", str(script)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out, _err = proc.communicate()
+            if proc.returncode == 0 and out.strip():
+                return out.strip()
+    return "/home/owner/.local/share/opencode/opencode.db"
 
 
 def main(argv):
@@ -29,6 +57,7 @@ def main(argv):
             limit = int(argv[argv.index("--limit") + 1])
         except (ValueError, IndexError):
             pass
+    DB = resolve_db()
     con = sqlite3.connect("file:" + DB + "?mode=ro", uri=True)
     cur = con.cursor()
     print("db:", DB)

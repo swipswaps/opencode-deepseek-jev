@@ -373,7 +373,7 @@ function apiSettingsAction(doc) {
   writeJsonAtomicAbs(SETTINGS_STATE_PATH, state);
   try {
     const db = new DatabaseSync(fileURLToPath(new URL("../data/observability/observability.db", import.meta.url)));
-    try { db.exec("PRAGMA busy_timeout = 500"); } catch {}
+    try { db.exec("PRAGMA busy_timeout = 5000"); } catch {}
     db.exec("CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, type TEXT NOT NULL, actor TEXT DEFAULT '', tool TEXT DEFAULT '', resource TEXT DEFAULT '', verdict TEXT DEFAULT '', detail TEXT DEFAULT '', rev TEXT DEFAULT '', source TEXT DEFAULT '', source_key TEXT UNIQUE)");
     db.prepare("INSERT OR IGNORE INTO ledger(ts,type,actor,tool,resource,verdict,detail,rev,source,source_key) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .run(now, "SETTINGS", "dashboard", "settings", "provider/" + id,
@@ -421,7 +421,7 @@ function apiSettingsKey(doc) {
   writeJsonAtomicAbs(SETTINGS_KEY_REQUEST, req, 0o600);
   try {
     const db = new DatabaseSync(fileURLToPath(new URL("../data/observability/observability.db", import.meta.url)));
-    try { db.exec("PRAGMA busy_timeout = 500"); } catch {}
+    try { db.exec("PRAGMA busy_timeout = 5000"); } catch {}
     db.exec("CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, type TEXT NOT NULL, actor TEXT DEFAULT '', tool TEXT DEFAULT '', resource TEXT DEFAULT '', verdict TEXT DEFAULT '', detail TEXT DEFAULT '', rev TEXT DEFAULT '', source TEXT DEFAULT '', source_key TEXT UNIQUE)");
     db.prepare("INSERT OR IGNORE INTO ledger(ts,type,actor,tool,resource,verdict,detail,rev,source,source_key) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .run(now, "SETTINGS", "dashboard", "settings", "provider/" + id, "KEY_QUEUE",
@@ -1011,6 +1011,33 @@ async function apiIntegrations() {
   // Measured 8.6 s on the live store (json_extract over every part). Static
   // enough for 60 s; run it in the worker so the loop never pays for it.
   return asyncCached("integrations", 60000, "integrations", [], () => integrationsFresh(dbPath));
+}
+
+let ROUTER_CACHE = { at: 0, doc: null };
+async function routerHealth() {
+  // Live decision-router health. Cached for 5 s so /api/pulse (15 s poll) and
+  // /api/ab stay cheap; unreachable is reported, never thrown.
+  const now = Date.now();
+  if (ROUTER_CACHE.doc && now - ROUTER_CACHE.at < 5000) return ROUTER_CACHE.doc;
+  const url = process.env.ROUTER_URL || "http://172.28.0.1:8010/healthz";
+  const doc = { url, reachable: false, ts: new Date().toISOString() };
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 1500);
+  try {
+    const r = await fetch(url, { signal: ac.signal, headers: { accept: "application/json" } });
+    const body = await r.json();
+    doc.reachable = r.ok;
+    doc.status = r.status;
+    doc.order = body.order || [];
+    doc.providers = body.providers || [];
+    doc.router_ts = body.ts || null;
+  } catch (e) {
+    doc.error = String((e && e.name) || e) + ": " + String((e && e.message) || e);
+  } finally {
+    clearTimeout(timer);
+  }
+  ROUTER_CACHE = { at: Date.now(), doc };
+  return doc;
 }
 
 function apiAb(limit) {
@@ -2050,6 +2077,9 @@ function renderPulse(p){
   var us=p.usability||{}; var uc=us.verdict==='PASS'?'ok':us.verdict==='FAIL'?'ERR':'';
   h+='<div class="stat"><b class="'+uc+'">'+esc(us.verdict||'n/a')+'</b><span>usability</span></div>';
   h+='</div>';
+  var rt=p.router||{};
+  if(rt.url){var rcls=rt.reachable?'ok':'ERR';var rorder=(rt.order||[]).join(',')||'?';
+    h+='<div class="muted" style="margin-top:4px">router <b class="'+rcls+'">'+(rt.reachable?'up':'down')+'</b> · order '+esc(rorder)+' · '+esc(rt.url)+(rt.error?' · '+esc(String(rt.error).slice(0,90)):'')+'</div>';}
   if(us.ts){h+='<div class="muted" style="margin-top:4px">usability '+esc(us.mode||'')+' · effectiveness '+esc(us.effectiveness==null?'n/a':us.effectiveness)+' · failures '+esc(us.fail_count||0)+' · <a href="/usability">guided test + method</a></div>';}
   var gd=p.guided||{}; if(gd.id){h+='<div class="muted">guided session '+esc(gd.id)+' · effectiveness '+esc(gd.effectiveness==null?'n/a':gd.effectiveness)+' · SUS '+esc(gd.satisfaction_sus==null?'n/a':gd.satisfaction_sus)+'</div>';}
   var att=(p.attention||[]).slice(0,4);
@@ -4571,7 +4601,9 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/integrations") {
     send(res, 200, JSON.stringify(await apiIntegrations()), "application/json");
   } else if (url === "/api/ab") {
-    send(res, 200, JSON.stringify(apiAb(Number(params.limit) || 200)), "application/json");
+    const doc = apiAb(Number(params.limit) || 200);
+    doc.router = await routerHealth();
+    send(res, 200, JSON.stringify(doc), "application/json");
   } else if (url === "/api/ocr") {
     send(res, 200, JSON.stringify(apiOcr(Number(params.limit) || 100)), "application/json");
   } else if (url === "/api/duplicates") {
@@ -4660,7 +4692,9 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/usability/guided") {
     send(res, 200, JSON.stringify({ sessions: guidedRows(Number(params.limit) || 20) }), "application/json");
   } else if (url === "/api/pulse") {
-    send(res, 200, JSON.stringify(readJsonRel("../data/observability/pulse.json") || { available: false }), "application/json");
+    const base = readJsonRel("../data/observability/pulse.json") || { available: false };
+    const doc = Object.assign({}, base, { router: await routerHealth() });
+    send(res, 200, JSON.stringify(doc), "application/json");
   } else if (url === "/api/recovery") {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/recovery.json") || { available: false }), "application/json");
   } else if (url === "/api/choices") {

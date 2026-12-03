@@ -151,6 +151,7 @@ def persist(session: dict) -> dict:
     try:
         OBS_DB.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(str(OBS_DB), timeout=5)
+        con.execute("PRAGMA busy_timeout=10000")
         con.execute("""CREATE TABLE IF NOT EXISTS usability_guided(
           id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, rev TEXT, participant TEXT,
           mode TEXT, effectiveness REAL, efficiency_s REAL, satisfaction_sus REAL,

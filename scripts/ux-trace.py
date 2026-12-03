@@ -534,6 +534,7 @@ def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
     outdir.mkdir(parents=True, exist_ok=True)
     db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db))
+    con.execute("PRAGMA busy_timeout=10000")
     init_schema(con)
 
     engine = ocr_engine(repo) if use_ocr else "off"

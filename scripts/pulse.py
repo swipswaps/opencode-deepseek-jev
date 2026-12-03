@@ -9,7 +9,9 @@ benchmark, and the choice gate; it does not replace them.
   ./scripts/pulse.py --refresh       # re-run the benchmark probes first
   ./scripts/pulse.py --self-test
 
-No model calls, no network. Read-only except data/observability/pulse.json.
+No model calls. One bounded local probe of the decision router (/healthz,
+ROUTER_URL override) so the pulse shows live router health; unreachable is
+reported, never raised. Read-only except data/observability/pulse.json.
 The dashboard serves the same document at /api/pulse.
 """
 
@@ -24,9 +26,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+ROUTER_URL = os.environ.get("ROUTER_URL", "http://172.28.0.1:8010/healthz")
 
 
 def now_iso() -> str:
@@ -52,6 +57,33 @@ def atomic_write(path: pathlib.Path, text: str) -> None:
             os.unlink(tmp)
         except OSError:
             pass
+
+
+def router_health(timeout: float = 2.0) -> dict:
+    """Probe the live decision router /healthz. A local probe, no model calls.
+
+    Never raises: an unreachable router is reported as reachable=false with the
+    error, so pulse and the dashboard stay green and show the cause.
+    """
+    url = os.environ.get("ROUTER_URL", ROUTER_URL)
+    doc = {"url": url, "reachable": False, "ts": now_iso()}
+    if os.environ.get("PULSE_ROUTER_OFF") == "1":
+        doc["error"] = "probe disabled (PULSE_ROUTER_OFF=1)"
+        return doc
+    try:
+        req = urllib.request.Request(url, headers={"accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(65536)
+        body = json.loads(raw or b"{}")
+        doc.update({
+            "reachable": True,
+            "order": body.get("order") or [],
+            "providers": body.get("providers") or [],
+            "router_ts": body.get("ts"),
+        })
+    except Exception as e:
+        doc["error"] = "%s: %s" % (type(e).__name__, e)
+    return doc
 
 
 def _last_line(path: pathlib.Path, limit: int = 200) -> str:
@@ -160,6 +192,7 @@ def run_json(cmd: list[str], timeout: int, env=None, *, label: str = "", basis: 
 
 def build(root: pathlib.Path, refresh: bool) -> dict:
     notes = []
+    router = router_health()
     na, err = run_json(["bash", str(root / "scripts" / "next-action.sh"), "--json"], 40)
     if na is None:
         notes.append("next-action: " + err)
@@ -315,6 +348,7 @@ def build(root: pathlib.Path, refresh: bool) -> dict:
             "graph": "http://127.0.0.1:5099/graph",
             "explore": "http://127.0.0.1:5099/explore",
         },
+        "router": router,
         "notes": notes,
     }
 
@@ -337,6 +371,14 @@ def human(p: dict) -> str:
                 parts.append("%s=%s" % (area, sc[area]))
         if parts:
             lines.append("SCORES: " + "  ".join(parts))
+    rt = p.get("router") or {}
+    if rt:
+        state = "up" if rt.get("reachable") else "down"
+        order = ",".join(rt.get("order") or []) or "?"
+        line = "ROUTER: %s order=%s url=%s" % (state, order, rt.get("url", "?"))
+        if rt.get("error"):
+            line += " err=" + str(rt["error"])[:90]
+        lines.append(line)
     us = p.get("usability") or {}
     if us:
         eff = us.get("efficiency_s")
@@ -389,7 +431,11 @@ def self_test() -> int:
         (root / "scripts" / "choice-gate.py").write_text(
             "import json,sys\nprint(json.dumps({'choices':[{'id':'c','question':'q','recommended':'go',"
             "'selected':None,'options':[{'id':'go','auto':True}]}]}))\n")
-        p = build(root, refresh=False)
+        os.environ["PULSE_ROUTER_OFF"] = "1"
+        try:
+            p = build(root, refresh=False)
+        finally:
+            os.environ.pop("PULSE_ROUTER_OFF", None)
         if p["rev"] != "abc123":
             print("FAIL rev"); fail = 1
         if not p["attention"]:

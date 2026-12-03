@@ -34,6 +34,7 @@ import argparse
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -51,6 +52,22 @@ def resolve_repo(start: Path) -> Path | None:
             return c
         c = c.parent
     return None
+
+
+def resolve_db(repo: Path) -> Path:
+    """Canonical store: delegate to scripts/db-path.sh (RULES #102)."""
+    script = repo / "scripts" / "db-path.sh"
+    if script.is_file():
+        proc = subprocess.Popen(
+            ["bash", str(script)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        out, _err = proc.communicate()
+        if proc.returncode == 0 and out.strip():
+            return Path(out.strip())
+    return repo / "data" / "opencode" / "opencode.db"
 
 
 def signature(err: str) -> str:
@@ -248,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     if repo is None:
         print("error: cannot resolve repo root", file=sys.stderr)
         return 2
-    db = args.db or (repo / "data" / "opencode" / "opencode.db")
+    db = args.db or resolve_db(repo)
     if not db.is_file():
         print(f"error: database not found ({db})", file=sys.stderr)
         return 2

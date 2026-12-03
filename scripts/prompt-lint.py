@@ -43,6 +43,7 @@ import argparse
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,6 +132,22 @@ def resolve_repo(start: Path) -> Path | None:
             return c
         c = c.parent
     return None
+
+
+def resolve_db(repo: Path) -> Path:
+    """Canonical store: delegate to scripts/db-path.sh (RULES #102)."""
+    script = repo / "scripts" / "db-path.sh"
+    if script.is_file():
+        proc = subprocess.Popen(
+            ["bash", str(script)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        out, _err = proc.communicate()
+        if proc.returncode == 0 and out.strip():
+            return Path(out.strip())
+    return repo / "data" / "opencode" / "opencode.db"
 
 
 def tokens(text: str) -> set[str]:
@@ -351,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return self_test(repo)
 
-    db_path = args.db or (repo / "data" / "opencode" / "opencode.db")
+    db_path = args.db or resolve_db(repo)
     if not db_path.is_file():
         print(f"error: database not found ({db_path})", file=sys.stderr)
         return 2

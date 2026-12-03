@@ -110,6 +110,7 @@ def analyze(text: str, ext: str) -> tuple[list[str], list[tuple[str, int, str]]]
 def build(repo: Path, db_path: Path, roots: list[Path]) -> dict:
     files = iter_files(roots)
     con = sqlite3.connect(str(db_path))
+    con.execute("PRAGMA busy_timeout=10000")
     try:
         con.executescript(
             "DROP TABLE IF EXISTS code;"

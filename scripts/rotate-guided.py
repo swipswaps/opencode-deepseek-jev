@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS rotation_run(
 def connect() -> sqlite3.Connection:
     db_path().parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path()))
+    con.execute("PRAGMA busy_timeout=10000")
     con.executescript(SCHEMA)
     return con
 
