@@ -12,5 +12,8 @@ description: Use on explanatory, triage, audit, or recommendation answers. Enfor
 5. Plain language first; expand acronyms (#96).
 6. Every action has a command + verification (#89).
 7. Separate transport failure from a wrong answer (#102).
+8. Never paste a guard/runtime diagnostic into a command block (#99). If the guard
+   blocks a destructive step, substitute a reversible branch operation or a
+   script and show the replacement; a diagnostic is not a command.
 
-`python3 scripts/answer-audit.py --text DRAFT --strict` checks a draft.
+`python3 scripts/answer-audit.py --text /tmp/draft.md --strict` checks a draft file.

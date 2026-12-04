@@ -5,6 +5,10 @@ description: Use when working in the opencode-deepseek-jev repo (or any session 
 
 # jev-harness
 
+**Name.** JEF (Jev Engineering Framework) is the short name for this repository
+and harness at `/workspace`. Expand it on first mention in answers, docs, and
+handoffs (RULES #96).
+
 The working process for this repo, adapted from the ECC agent-harness pattern
 (`plan -> test -> implement -> review -> verify -> remember -> improve`).
 Follow it instead of re-deriving the workflow each session.
@@ -65,6 +69,12 @@ Follow it instead of re-deriving the workflow each session.
 A failing gate is reported and the run continues; fix it, do not raise a
 timeout. Every check line carries `ms=` and the slowest is named — use that,
 not a deadline.
+
+**Protected `main`.** The foil repository now requires two status checks, so a
+direct push is rejected with `GH006`. The release path is branch -> pull request (PR) ->
+`gh pr checks --watch` -> merge. `push-all.sh` is still direct-push only; use a
+branch and `gh pr create` until it learns PR mode. A skipped check (for example
+`deploy` on a pull request) is not a pass (#37).
 
 ## 5. Learning loop (remember -> improve)
 

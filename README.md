@@ -6,6 +6,12 @@ through a local guard. A separate RAG repo provides local document retrieval.
 The stack runs on one host (`ws24`, `192.168.4.24`); there is no cloud control
 plane.
 
+**Glossary — JEF.** JEF (Jev Engineering Framework) is the short name for this
+repository and harness at `/workspace`, which holds the guard, gates, skills,
+handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
+README title names the stack; this line supplies the expansion that
+[RULES #96](RULES.md) requires on first use.
+
 ## State of the system — 2026-11-24
 
 This section is the evidence-first index for the current cycle (2026-11-20 to
