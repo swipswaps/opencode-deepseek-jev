@@ -101,6 +101,16 @@ const SELF_SHA = (() => {
   }
 })();
 
+// Process-instance id. The guard log is shared across sessions and containers,
+// so a "hook" marker alone cannot prove WHICH process fired it. Both the
+// "loaded" and "hook" markers carry this id so guard-health can require the
+// hook to come from the same instance that loaded the current plugin. One id
+// per process (copies in the same process share globalThis).
+const INSTANCE_ID = globalThis.__opencodeBlacklistGuardInstance ||
+  (globalThis.__opencodeBlacklistGuardInstance =
+    String(process.pid) + "-" + Date.now().toString(36) + "-" +
+    Math.random().toString(36).slice(2, 8));
+
 const REPO = resolveGuardRepo();
 const SEM_SCRIPT = REPO + "/scripts/guard-classify.py";
 const SEM_ENV = REPO + "/.env.local";
@@ -698,7 +708,7 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
   // "guard idle" look identical on disk. Appended once per process.
   if (!globalThis.__opencodeBlacklistGuardLoaded) {
     globalThis.__opencodeBlacklistGuardLoaded = true;
-    record("loaded", "blacklist-guard registered", { log: GUARD_LOG, mode: mode(), sha: SELF_SHA });
+    record("loaded", "blacklist-guard registered", { log: GUARD_LOG, mode: mode(), sha: SELF_SHA, pid: process.pid, instance: INSTANCE_ID });
   }
 
   // Learned rules (scripts/learn-rules.py --write): shapes with a high
@@ -826,7 +836,7 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
       // heartbeat only proves the module imported).
       if (!globalThis.__opencodeBlacklistGuardHooked) {
         globalThis.__opencodeBlacklistGuardHooked = true;
-        record("hook", "tool.execute.before invoked for bash", { sample: command.slice(0, 120) });
+        record("hook", "tool.execute.before invoked for bash", { sample: command.slice(0, 120), pid: process.pid, instance: INSTANCE_ID, session: input.sessionID });
       }
 
       let hits;

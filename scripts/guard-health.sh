@@ -47,7 +47,7 @@ self_test() {
 
     # Stale-marker logic: a heartbeat older than the file must FAIL (an old
     # guard is in memory); a heartbeat after the file must PASS.
-    local tmp base_fail old_delta new_delta nohook_delta stalehook_delta sha mtime iso_old iso_new iso_hook iso_hook_old
+    local tmp base_fail old_delta new_delta nohook_delta stalehook_delta wronginst_delta sameinst_delta sha mtime iso_old iso_new iso_hook iso_hook_old
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/guardhealth.XXXXXX" 2>&1) || { printf 'FAIL mktemp\n'; return 2; }
     printf 'plugin body\n' > "$tmp/plugin.js"
     sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$tmp/plugin.js" 2>&1)
@@ -70,6 +70,10 @@ print(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat().repl
     printf '{"verdict":"loaded","ts":"%s","sha":"%s"}\n' "$iso_new" "$sha" > "$tmp/nohook.log"
     printf '{"verdict":"loaded","ts":"%s","sha":"%s"}\n' "$iso_new" "$sha" > "$tmp/stalehook.log"
     printf '{"verdict":"hook","ts":"%s"}\n' "$iso_hook_old" >> "$tmp/stalehook.log"
+    printf '{"verdict":"loaded","ts":"%s","sha":"%s","instance":"A"}\n' "$iso_new" "$sha" > "$tmp/wronginst.log"
+    printf '{"verdict":"hook","ts":"%s","instance":"B"}\n' "$iso_hook" >> "$tmp/wronginst.log"
+    printf '{"verdict":"loaded","ts":"%s","sha":"%s","instance":"A"}\n' "$iso_new" "$sha" > "$tmp/sameinst.log"
+    printf '{"verdict":"hook","ts":"%s","instance":"A"}\n' "$iso_hook" >> "$tmp/sameinst.log"
     base_fail=$FAIL
     loaded_check "$tmp/plugin.js" "$tmp/old.log" > "$tmp/old.out" 2>&1
     old_delta=$((FAIL - base_fail)); FAIL=$base_fail
@@ -79,10 +83,16 @@ print(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat().repl
     nohook_delta=$((FAIL - base_fail)); FAIL=$base_fail
     loaded_check "$tmp/plugin.js" "$tmp/stalehook.log" > "$tmp/stalehook.out" 2>&1
     stalehook_delta=$((FAIL - base_fail)); FAIL=$base_fail
+    loaded_check "$tmp/plugin.js" "$tmp/wronginst.log" > "$tmp/wronginst.out" 2>&1
+    wronginst_delta=$((FAIL - base_fail)); FAIL=$base_fail
+    loaded_check "$tmp/plugin.js" "$tmp/sameinst.log" > "$tmp/sameinst.out" 2>&1
+    sameinst_delta=$((FAIL - base_fail)); FAIL=$base_fail
     if [ "$old_delta" -eq 1 ]; then pass "self-test: stale loaded marker fails"; else fail "self-test: stale loaded marker not caught"; fi
     if [ "$new_delta" -eq 0 ]; then pass "self-test: fresh loaded + hook passes"; else fail "self-test: fresh loaded + hook rejected"; fi
     if [ "$nohook_delta" -eq 1 ]; then pass "self-test: loaded without a hook fails"; else fail "self-test: loaded without a hook not caught"; fi
     if [ "$stalehook_delta" -eq 1 ]; then pass "self-test: hook before the loaded marker fails"; else fail "self-test: hook before the loaded marker not caught"; fi
+    if [ "$wronginst_delta" -eq 1 ]; then pass "self-test: hook from another instance fails"; else fail "self-test: cross-instance hook not caught"; fi
+    if [ "$sameinst_delta" -eq 0 ]; then pass "self-test: same-instance hook passes"; else fail "self-test: same-instance hook rejected"; fi
     find "$tmp" -depth -delete 2>&1
 
     printf 'guard-health: self-test %s\n' "$([ "$FAIL" -eq 0 ] && printf PASS || printf FAIL)"
@@ -120,7 +130,7 @@ pick_guard_log() {
 # after the loaded one, so "green" cannot mean "an older or inert guard".
 loaded_check() {
     local plugin="$1" log="$2"
-    local loaded="" loaded_sha="" hook="" file_sha="" file_mtime=""
+    local loaded="" loaded_sha="" hook="" file_sha="" file_mtime="" loaded_inst="" hook_inst=""
     if [ -f "$log" ]; then
         loaded_sha=$(grep '"verdict":"loaded"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
 try:
@@ -138,6 +148,18 @@ try:
 except Exception:
     print("")' 2>&1)
     fi
+    if [ -f "$log" ]; then
+        loaded_inst=$(grep '"verdict":"loaded"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(d.get("instance") or "")
+except Exception:
+    print("")' 2>&1)
+        hook_inst=$(grep '"verdict":"hook"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(d.get("instance") or "")
+except Exception:
+    print("")' 2>&1)
+    fi
     file_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$plugin" 2>&1)
     file_mtime=$(stat -c %Y "$plugin" 2>&1)
     case "$file_mtime" in ''|*[!0-9]*) file_mtime=0 ;; esac
@@ -151,10 +173,12 @@ except Exception:
         fail "loaded plugin hash differs from file (restart opencode-web to load it)"
     elif [ "$loaded" -lt "$file_mtime" ]; then
         fail "loaded heartbeat predates the plugin file by $((file_mtime - loaded))s; restart opencode-web to load the new rules"
+    elif [ -n "$loaded_inst" ] && [ -n "$hook_inst" ] && [ "$loaded_inst" != "$hook_inst" ]; then
+        fail "hook fired in a different process ($hook_inst) than the loaded instance ($loaded_inst); that instance has not run a tool yet - run a tool in it (a restart alone does NOT create a hook)"
     elif [ -z "$hook" ]; then
-        fail "loaded but no hook after it (tool.execute.before not wired; restart opencode-web)"
+        fail "loaded but no hook after it (tool.execute.before not wired); run a tool in the loaded instance - a restart alone does NOT create a hook"
     elif [ "$hook" -lt "$loaded" ]; then
-        fail "hook predates the loaded instance by $((loaded - hook))s; restart opencode-web to wire the running process"
+        fail "hook predates the loaded instance by $((loaded - hook))s; that instance has not run a tool yet - run a tool in it (a restart alone does NOT create a hook)"
     else
         pass "loaded instance is current and its hook fired"
     fi
