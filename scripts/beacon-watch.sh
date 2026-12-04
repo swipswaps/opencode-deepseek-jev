@@ -15,6 +15,10 @@
 # `--write` stores ~/.local/state/beacon-watch.json (override with
 # BEACONWATCH_OUT).
 #
+# The journal read is bounded (BEACONWATCH_TIMEOUT, default 30s). A timeout is
+# reported with its bound, elapsed time, and last line (RULES #91), never a
+# silent hang; narrow --hours or raise the override. A timeout exits 124.
+#
 # Constraints: no sed, no 2>/dev/null, no set -e, no top-level exit,
 #   no rm -rf, no subprocess.run, printf only, main() wrapper.
 #
@@ -22,6 +26,7 @@ set -o pipefail
 
 HOURS="${BEACONWATCH_HOURS:-24}"
 SINCE="${BEACONWATCH_SINCE:-}"
+JW_BOUND="${BEACONWATCH_TIMEOUT:-30}"
 INTERVENTION="${BEACONWATCH_INTERVENTION:-$HOME/.local/state/b43-tune.applied}"
 OUT="${BEACONWATCH_OUT:-$HOME/.local/state/beacon-watch.json}"
 JSON=0
@@ -44,11 +49,41 @@ journal_lines() {
         return 0
     fi
     have journalctl || return 0
-    if [ -n "$SINCE" ]; then
-        journalctl -u wpa_supplicant --since "$SINCE" -g BEACON-LOSS -o short-iso --no-pager 2>&1
+    printf 'beacon-watch: reading wpa_supplicant journal (bound %ss)...\n' "$JW_BOUND" >&2
+    local out rc start elapsed
+    out="$(mktemp "${TMPDIR:-/tmp}/beacon-watch.XXXXXX")" || {
+        printf 'beacon-watch: mktemp failed\n' >&2; return 2; }
+    start=$(date +%s)
+    if have timeout; then
+        if [ -n "$SINCE" ]; then
+            timeout "$JW_BOUND" journalctl -u wpa_supplicant --since "$SINCE" \
+                -g BEACON-LOSS -o short-iso --no-pager > "$out" 2>&1
+        else
+            timeout "$JW_BOUND" journalctl -u wpa_supplicant --since "-${HOURS} hours" \
+                -g BEACON-LOSS -o short-iso --no-pager > "$out" 2>&1
+        fi
+        rc=$?
     else
-        journalctl -u wpa_supplicant --since "-${HOURS} hours" -g BEACON-LOSS -o short-iso --no-pager 2>&1
+        if [ -n "$SINCE" ]; then
+            journalctl -u wpa_supplicant --since "$SINCE" \
+                -g BEACON-LOSS -o short-iso --no-pager > "$out" 2>&1
+        else
+            journalctl -u wpa_supplicant --since "-${HOURS} hours" \
+                -g BEACON-LOSS -o short-iso --no-pager > "$out" 2>&1
+        fi
+        rc=$?
     fi
+    elapsed=$(( $(date +%s) - start ))
+    if [ "$rc" -eq 124 ]; then
+        printf 'beacon-watch: journalctl timed out after %ss (bound=%ss elapsed=%ss basis=BEACONWATCH_TIMEOUT or floor 30s); last=%s; next: narrow --hours or raise BEACONWATCH_TIMEOUT\n' \
+            "$JW_BOUND" "$JW_BOUND" "$elapsed" "$(tail -n 1 "$out")" >&2
+        cat "$out"
+        rm -f "$out"
+        return 124
+    fi
+    cat "$out"
+    rm -f "$out"
+    return "$rc"
 }
 
 intervention_hour() {
@@ -62,9 +97,11 @@ intervention_hour() {
 }
 
 collect() {
-    local lines="" per_hour=""
+    local lines="" per_hour="" jrc=0
     INT_HOUR="$(intervention_hour 2>&1 || printf '')"
-    lines="$(journal_lines | grep 'BEACON-LOSS' 2>&1)"
+    lines="$(journal_lines)"; jrc=$?
+    [ "$jrc" -eq 124 ] && return 124
+    lines="$(printf '%s\n' "$lines" | grep 'BEACON-LOSS' 2>&1)"
     case "$lines" in
         '') TOTAL=0; PRE=0; POST=0; PER_HOUR=""; return 0 ;;
     esac
@@ -168,12 +205,13 @@ main() {
         esac
     done
     case "$HOURS" in ''|*[!0-9]*) HOURS=24 ;; esac
+    case "$JW_BOUND" in ''|*[!0-9]*) JW_BOUND=30 ;; esac
     if [ "$WRITE" -eq 1 ]; then
-        collect
+        collect || return $?
         write_json
         return 0
     fi
-    collect
+    collect || return $?
     if [ "$JSON" -eq 1 ]; then emit_json; else report; fi
     return 0
 }
