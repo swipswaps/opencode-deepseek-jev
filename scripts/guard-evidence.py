@@ -47,7 +47,7 @@ def week_start(day: str) -> str:
     return (value - dt.timedelta(days=value.weekday())).isoformat()
 
 
-def analyze(payload: dict) -> dict:
+def analyze(payload: dict, source_url: str) -> dict:
     actions = payload.get("actions") or []
     verdicts = collections.Counter(a.get("verdict", "unknown") for a in actions)
     blocks = [a for a in actions if a.get("verdict") == "block"]
@@ -60,7 +60,7 @@ def analyze(payload: dict) -> dict:
     weeks = collections.Counter(week_start(a["ts"]) for a in blocks if a.get("ts"))
     block_times = sorted(a["ts"] for a in blocks if a.get("ts"))
     return {
-        "source": f"{DEFAULT_URL}/api/guard (limit={len(actions)})",
+        "source": f"{source_url.rstrip('/')}/api/guard (limit={len(actions)})",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "events": len(actions),
         "verdicts": dict(verdicts),
@@ -166,7 +166,7 @@ def main() -> int:
     args = parser.parse_args()
 
     payload = fetch_guard(args.url, args.limit, args.timeout)
-    evidence = analyze(payload)
+    evidence = analyze(payload, args.url)
     out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "guard-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")

@@ -18,10 +18,10 @@ README title names the stack; this line supplies the expansion that
 
 Source: the live `:5099/api/guard` endpoint, the same read-only data the `/app`
 dashboard shows; `scripts/guard-evidence.py` regenerates this snapshot. The
-2026-12-04 run recorded **5,902** guard events, **245** blocks, and **276**
+2026-12-04 run recorded **5,940** guard events, **247** blocks, and **277**
 `2>/dev/null` rewrites. The blocks include `sed` **136**, `rm -rf` **24**,
 `subprocess.run` **11**, `exit 1` **2**, and `set -e` **1**, across **10 active
-weeks** from 2026-09-27 to 2026-12-04; the final week alone has **52**.
+weeks** from 2026-09-27 to 2026-12-04; the final week alone has **54**.
 
 This is the evidence behind [RULES #104](RULES.md): the same forbidden shapes
 return under context pressure, so the harness enforces a replacement path

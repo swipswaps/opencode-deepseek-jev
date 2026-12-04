@@ -1,6 +1,6 @@
 # Guard evidence
 
-Source: `http://127.0.0.1:5099/api/guard (limit=5904)` · generated `2026-12-04T18:44:17+00:00`.
+Source: `http://127.0.0.1:5099/api/guard (limit=5940)` · generated `2026-12-04T20:49:49+00:00`.
 
 ![Blacklist-guard blocks](guard-evidence.svg)
 
@@ -22,8 +22,8 @@ Source: `http://127.0.0.1:5099/api/guard (limit=5904)` · generated `2026-12-04T
 | `irreversible` | 1 |
 | `set -e` | 1 |
 
-`2>/dev/null` removals (rewritten, not blocked): **276**.
+`2>/dev/null` removals (rewritten, not blocked): **277**.
 
-Blocks by week: `{"2026-09-21": 1, "2026-09-28": 13, "2026-10-05": 16, "2026-10-12": 30, "2026-10-19": 20, "2026-10-26": 1, "2026-11-02": 33, "2026-11-09": 38, "2026-11-23": 41, "2026-11-30": 52}`.
+Blocks by week: `{"2026-09-21": 1, "2026-09-28": 13, "2026-10-05": 16, "2026-10-12": 30, "2026-10-19": 20, "2026-10-26": 1, "2026-11-02": 33, "2026-11-09": 38, "2026-11-23": 41, "2026-11-30": 54}`.
 
 This is evidence of a repeated compliance-failure class, not a single bad command.

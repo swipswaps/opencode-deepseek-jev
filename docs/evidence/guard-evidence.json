@@ -1,21 +1,21 @@
 {
-  "source": "http://127.0.0.1:5099/api/guard (limit=5904)",
-  "generated_at": "2026-12-04T18:44:17+00:00",
-  "events": 5904,
+  "source": "http://127.0.0.1:5099/api/guard (limit=5940)",
+  "generated_at": "2026-12-04T20:49:49+00:00",
+  "events": 5940,
   "verdicts": {
-    "warn": 4457,
-    "fix-advisory": 90,
-    "fix": 276,
-    "block": 245,
-    "prose-actionable": 111,
-    "prose": 26,
+    "warn": 4481,
+    "fix-advisory": 91,
+    "fix": 277,
+    "prose": 30,
+    "prose-actionable": 115,
+    "block": 247,
     "learned": 18,
     "hook": 110,
     "loaded": 465,
     "injection": 23,
     "advisory": 83
   },
-  "blocks": 245,
+  "blocks": 247,
   "block_patterns": {
     "sed": 136,
     "pipe-to-interp": 10,
@@ -33,10 +33,10 @@
     "exit 2": 1,
     "sensitive-read": 9
   },
-  "redirect_rewrites": 276,
+  "redirect_rewrites": 277,
   "fix_messages": {
-    "surfaced the rewrite to the model in the tool result": 90,
-    "removed 2>/dev/null (stderr restored)": 276
+    "surfaced the rewrite to the model in the tool result": 91,
+    "removed 2>/dev/null (stderr restored)": 277
   },
   "blocks_by_week": {
     "2026-09-21": 1,
@@ -48,8 +48,8 @@
     "2026-11-02": 33,
     "2026-11-09": 38,
     "2026-11-23": 41,
-    "2026-11-30": 52
+    "2026-11-30": 54
   },
   "first_block": "2026-09-27T17:20:45.857Z",
-  "last_block": "2026-12-04T18:00:36.903Z"
+  "last_block": "2026-12-04T20:00:18.835Z"
 }
