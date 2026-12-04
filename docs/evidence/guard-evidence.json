@@ -1,0 +1,55 @@
+{
+  "source": "http://127.0.0.1:5099/api/guard (limit=5904)",
+  "generated_at": "2026-12-04T18:44:17+00:00",
+  "events": 5904,
+  "verdicts": {
+    "warn": 4457,
+    "fix-advisory": 90,
+    "fix": 276,
+    "block": 245,
+    "prose-actionable": 111,
+    "prose": 26,
+    "learned": 18,
+    "hook": 110,
+    "loaded": 465,
+    "injection": 23,
+    "advisory": 83
+  },
+  "blocks": 245,
+  "block_patterns": {
+    "sed": 136,
+    "pipe-to-interp": 10,
+    ">/dev/null 2>&1": 10,
+    "rm -rf": 24,
+    "subprocess.run": 11,
+    "secret-interpreter-read": 5,
+    "env-grep": 13,
+    "kill N": 3,
+    "env-read": 24,
+    "irreversible": 1,
+    "&>/dev/null": 1,
+    "set -e": 1,
+    "exit 1": 2,
+    "exit 2": 1,
+    "sensitive-read": 9
+  },
+  "redirect_rewrites": 276,
+  "fix_messages": {
+    "surfaced the rewrite to the model in the tool result": 90,
+    "removed 2>/dev/null (stderr restored)": 276
+  },
+  "blocks_by_week": {
+    "2026-09-21": 1,
+    "2026-09-28": 13,
+    "2026-10-05": 16,
+    "2026-10-12": 30,
+    "2026-10-19": 20,
+    "2026-10-26": 1,
+    "2026-11-02": 33,
+    "2026-11-09": 38,
+    "2026-11-23": 41,
+    "2026-11-30": 52
+  },
+  "first_block": "2026-09-27T17:20:45.857Z",
+  "last_block": "2026-12-04T18:00:36.903Z"
+}

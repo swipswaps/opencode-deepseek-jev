@@ -20,7 +20,9 @@ The corpus supplies evidence; the harness enforces; a person decides.
 - Enforce convention and stderr-redirect rules on the command line only; a
   script body gets the destructive set. Never block an unreachable helper.
 - Prove with the guard self-test, `guard-health.sh --self-test`, and
-  `test-hygiene.sh`; add the allow cases too.
+  `test-hygiene.sh`; add the allow cases too. For a recurring block class, run
+  `./scripts/guard-evidence.py --out-dir docs/evidence` and quote the measured
+  counts from `:5099/api/guard`; the chart is evidence, not a slogan.
 - Sync the global copy and compare it; a running session is stale until restart.
 - Never advance a red gate's cursor to make it green.
 

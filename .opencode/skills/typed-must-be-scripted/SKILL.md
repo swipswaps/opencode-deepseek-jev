@@ -19,6 +19,10 @@ invocation. If the action is physical (EC reset, firmware menu), include the
 exact procedure and a verification script. No "should", "consider", or
 "you could" without an executable.
 
+**Turn triage (#104).** Open with the skill-to-tool list and close with the same
+list plus the evidence and unresolved items. The script is the tool; the skill
+names why it is the right tool for this turn.
+
 ## 1. Convert (paste -> script, same turn)
 
 1. Take the pasted command(s) as the spec — never retype them at the operator.

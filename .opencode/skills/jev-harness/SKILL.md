@@ -9,6 +9,11 @@ description: Use when working in the opencode-deepseek-jev repo (or any session 
 and harness at `/workspace`. Expand it on first mention in answers, docs, and
 handoffs (RULES #96).
 
+**Turn contract (#104).** Every turn opens and closes with a compact
+skill-to-tool triage: skill -> tool -> what it verifies. The closing list adds
+the evidence each tool produced and the lessons to keep. A skill used silently
+is unauditable.
+
 The working process for this repo, adapted from the ECC agent-harness pattern
 (`plan -> test -> implement -> review -> verify -> remember -> improve`).
 Follow it instead of re-deriving the workflow each session.
@@ -78,6 +83,10 @@ branch and `gh pr create` until it learns PR mode. A skipped check (for example
 
 ## 5. Learning loop (remember -> improve)
 
+- `./scripts/guard-evidence.py --out-dir docs/evidence` — read the live
+  `:5099/api/guard` data, write `guard-evidence.json`, `.md`, and `.svg`, and
+  cite the measured block counts. Use it when explaining a recurring guard
+  failure; it is the worked example for RULES #104.
 - `./scripts/learn-rules.py --since-days 30 --write` — contrastive
   (state, action, outcome) rules; advisory avoid/prefer/recovery.
 - `./scripts/issue-solutions.py` — recurring errors and the action that fixed
