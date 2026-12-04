@@ -246,7 +246,10 @@ nebula-restart-trace.py
     systemd-counted): reads /proc/<pid>/stat + the parent's comm/cmdline for
     every nebula process; a parent that is not PID 1 is the restarter.
     --watch SECS reports births + parents live; --json; --proc-root seam;
-    offline --self-test. Read-only: no signals, kills nothing.
+    offline --self-test. Read-only: no signals, kills nothing. A lone
+    systemd-parented nebula with a long uptime is reported as stable, not a
+    crash-loop: one snapshot proves the parent, not a loop (the 2026-12-03
+    up=11.6d false positive).
 
 nebula-systemd-override.sh
     NEBULA-1 fix: the trace named systemd (PID 1) as the parent, but the live

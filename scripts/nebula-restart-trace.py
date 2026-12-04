@@ -133,6 +133,14 @@ def snapshot(proc_root):
     return {"boot_epoch": boot, "nebula": rows, "verdict": verdict(rows)}
 
 
+def _age(seconds):
+    if seconds >= 86400:
+        return "%.1fd" % (seconds / 86400.0)
+    if seconds >= 3600:
+        return "%.1fh" % (seconds / 3600.0)
+    return "%ds" % int(seconds)
+
+
 def verdict(rows):
     if not rows:
         return {"code": "none", "text": "no nebula process running"}
@@ -146,10 +154,27 @@ def verdict(rows):
         return {"code": "external",
                 "text": "external supervisor restarts nebula: " + ", ".join(named)
                         + " -- this is the restarter, NOT systemd"}
+    # All systemd-parented. One snapshot proves only the parent, not a restart
+    # loop (measure before asserting). Use the uptime as the evidence: a long
+    # uptime is the opposite of a crash-loop. The 2026-12-03 false positive was
+    # up=11.6d with NRestarts=0 being reported as "crash-looping".
+    ages = [r["elapsed_s"] for r in rows if r.get("elapsed_s") is not None]
+    if ages and min(ages) >= 120:
+        return {"code": "systemd",
+                "text": "systemd (PID 1) is the parent; nebula up %s; no restart "
+                        "evidence in this snapshot (NRestarts is not visible here). "
+                        "Use --watch SEC to observe births before blaming a loop."
+                        % _age(min(ages))}
+    if ages:
+        return {"code": "systemd",
+                "text": "systemd (PID 1) started nebula %s ago; a recent start is not "
+                        "a loop. Use --watch SEC to prove restarts; if it repeats read "
+                        "journalctl -u nebula, then rate-limit with "
+                        "./scripts/nebula-systemd-override.sh --show / --apply"
+                        % _age(min(ages))}
     return {"code": "systemd",
-            "text": "systemd (PID 1) owns AND restarts nebula -- it is crash-looping; "
-                    "read the exit reason (journalctl -u nebula), then rate-limit with "
-                    "./scripts/nebula-systemd-override.sh --show / --apply"}
+            "text": "systemd (PID 1) is the parent; uptime unknown from /proc. "
+                    "Use --watch SEC to observe births before blaming a loop."}
 
 
 def print_snapshot(snap):
@@ -211,8 +236,8 @@ def self_test():
     import tempfile
     root = Path(tempfile.mkdtemp(prefix="nrt-"))
 
-    def write_proc(pid, comm, ppid, starttime, cmdl):
-        d = root / str(pid)
+    def write_proc(base, pid, comm, ppid, starttime, cmdl):
+        d = base / str(pid)
         d.mkdir(parents=True, exist_ok=True)
         (d / "comm").write_text(comm + "\n")
         (d / "cmdline").write_text("\x00".join(cmdl.split(" ")) + "\x00")
@@ -220,10 +245,10 @@ def self_test():
         (d / "stat").write_text("%d (%s) %s\n" % (pid, comm, " ".join(rest)))
 
     (root / "stat").write_text("cpu  0 0 0 0 0 0 0 0 0 0\nbtime 1700000000\n")
-    write_proc(1, "systemd", 0, 100, "/sbin/init")
-    write_proc(777, "node", 1, 200, "node /opt/other-project/supervisor.js")
-    write_proc(4242, "nebula", 1, 500, "/usr/local/bin/nebula -config /etc/nebula/config.yml")
-    write_proc(4243, "nebula", 777, 900, "/usr/local/bin/nebula -config /etc/nebula/config.yml")
+    write_proc(root, 1, "systemd", 0, 100, "/sbin/init")
+    write_proc(root, 777, "node", 1, 200, "node /opt/other-project/supervisor.js")
+    write_proc(root, 4242, "nebula", 1, 500, "/usr/local/bin/nebula -config /etc/nebula/config.yml")
+    write_proc(root, 4243, "nebula", 777, 900, "/usr/local/bin/nebula -config /etc/nebula/config.yml")
 
     fail = 0
     snap = snapshot(root)
@@ -245,6 +270,23 @@ def self_test():
     if p4242 and p4242["start_epoch"] is None:
         print("FAIL: start_epoch should resolve from btime + starttime")
         fail = 1
+
+    # Regression: a lone, long-lived systemd-parented nebula is NOT a crash-loop
+    # (2026-12-03 false positive: up=11.6d, NRestarts=0 was called crash-looping).
+    long_root = Path(tempfile.mkdtemp(prefix="nrt-long-"))
+    (long_root / "stat").write_text("cpu  0 0 0 0 0 0 0 0 0 0\nbtime 1700000000\n")
+    write_proc(long_root, 1, "systemd", 0, 100, "/sbin/init")
+    write_proc(long_root, 4244, "nebula", 1, 500,
+               "/usr/local/bin/nebula -config /etc/nebula/config.yml")
+    snap2 = snapshot(long_root)
+    if "crash-loop" in snap2["verdict"]["text"].lower():
+        print("FAIL: lone long-lived nebula wrongly called a crash-loop: %s"
+              % snap2["verdict"]["text"])
+        fail = 1
+    if snap2["verdict"]["code"] != "systemd":
+        print("FAIL: lone systemd nebula code=%s" % snap2["verdict"]["code"])
+        fail = 1
+
     print("nebula-restart-trace: self-test %s" % ("PASS" if fail == 0 else "FAIL"))
     return fail
 
