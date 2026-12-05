@@ -251,7 +251,14 @@ def wait_markers(page, timeout_s: float = 40.0) -> bool:
     last = None
     while time.monotonic() < end:
         try:
-            n = int(page.evaluate("document.querySelectorAll('[data-loading]').length"))
+            # Count only markers the user can see. Board panes are lazily
+            # rendered on first tab activation, so their hidden placeholders
+            # are not an unresolved async state on page load.
+            n = int(page.evaluate(
+                "Array.from(document.querySelectorAll('[data-loading]'))"
+                ".filter(function(e){return e.offsetParent!==null"
+                " || getComputedStyle(e).position==='fixed';}).length"
+            ))
         except Exception:
             return False
         if n == 0:
@@ -379,6 +386,7 @@ def run_task(page, base: str, path: str, timeout_s: float = 20.0) -> tuple[bool,
         ok = poll(page, "document.getElementById('q') !== null", 8)
         if ok:
             page.fill("#q", "session")
+            page.press("#q", "Enter")
             ok = poll(page, "(document.getElementById('searchres')||{}).innerText.length > 20", 15)
             if not ok:
                 note = "search results did not render"
@@ -389,6 +397,10 @@ def run_task(page, base: str, path: str, timeout_s: float = 20.0) -> tuple[bool,
                     note = "pulse did not render"
         else:
             note = "search box missing"
+    elif path == "/usability":
+        ok = poll(page, "(document.getElementById('u-status')||{}).textContent && /guided task/.test(document.getElementById('u-status').textContent)", 10)
+        if not ok:
+            note = "usability task script did not load"
     elif path == "/graph":
         ok = poll(page, "document.getElementById('status') && /nodes/.test(document.getElementById('status').innerText)", 20)
         if ok:
@@ -437,18 +449,14 @@ def run_task(page, base: str, path: str, timeout_s: float = 20.0) -> tuple[bool,
     return bool(ok), time.monotonic() - t0, note
 
 
-def browser_layer(s: Suite, use_axe: bool) -> None:
+def browser_layer(s: Suite, use_axe: bool) -> bool:
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
-        s.skip("task", "effectiveness", "playwright not installed; run --static-only or install it", CITE["iso11"])
-        s.skip("task", "efficiency", "playwright not installed", CITE["iso11"])
-        s.skip("cwv", "lcp", "playwright not installed", CITE["vitals"])
-        s.skip("cwv", "cls", "playwright not installed", CITE["vitals"])
-        s.skip("cwv", "inp", "playwright not installed", CITE["vitals"])
-        s.skip("keyboard", "focus", "playwright not installed", CITE["wcag22"])
-        s.skip("reflow", "320px", "playwright not installed", CITE["reflow"])
-        return
+        # SKIP is not PASS (RULES #37): an explicit --browser run that cannot
+        # launch a browser is a config error, not a green suite. The caller
+        # turns False into exit 2.
+        return False
 
     task_success = 0
     task_times: list[float] = []
@@ -513,7 +521,11 @@ def browser_layer(s: Suite, use_axe: bool) -> None:
             finally:
                 page.close()
 
-            ok, secs, note = run_task(browser, s.base, path)
+            task_page = browser.new_page(viewport=DESKTOP)
+            try:
+                ok, secs, note = run_task(task_page, s.base, path)
+            finally:
+                task_page.close()
             task_success += 1 if ok else 0
             if ok:
                 task_times.append(secs)
@@ -547,6 +559,7 @@ def browser_layer(s: Suite, use_axe: bool) -> None:
                   "PASS" if n == 0 else "FAIL", "0 moving elements", CITE["motion"],
                   "computed animation/transition > 0.01s under prefers-reduced-motion")
         browser.close()
+    return True
 
 
 # --- scoring + persistence ------------------------------------------------
@@ -736,8 +749,13 @@ def self_test() -> int:
 def run_once(args, mode: str, sus: float | None) -> int:
     s = Suite(args.base, mode)
     static_layer(s)
-    if mode == "browser":
-        browser_layer(s, args.axe)
+    if mode == "browser" and not browser_layer(s, args.axe):
+        print(
+            "usability-suite: --browser requires playwright; run "
+            "python3 -m pip install playwright && python3 -m playwright install chromium",
+            file=sys.stderr,
+        )
+        return 2
     snap = aggregate(s, sus)
     snap["saved"] = persist(snap)
     if args.json:
