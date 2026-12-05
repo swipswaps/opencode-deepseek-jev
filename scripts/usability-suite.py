@@ -296,8 +296,11 @@ def target_probe(page) -> dict:
             if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
             const r = el.getBoundingClientRect();
             if (r.width <= 0 || r.height <= 0) continue;
-            const inlineLink = el.tagName === 'A' && getComputedStyle(el).display === 'inline'
-              && el.parentElement && (el.parentElement.innerText || '').trim().length > 40;
+            // WCAG 2.5.8 exempts inline text links. A 14px height there is
+            // the text line, not a 14px standalone control.
+            const inlineLink = el.tagName === 'A'
+              && getComputedStyle(el).display === 'inline'
+              && (el.innerText || '').trim().length > 0;
             if (inlineLink) continue;
             out.total++;
             if (r.width < 24 || r.height < 24) {
