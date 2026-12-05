@@ -1672,15 +1672,9 @@ audit-config.sh
 gate-all.sh
     Every assert in one command (implements the agents contract): lint, hygiene,
     patterns, self-tests, yaml contract, backup freshness, cert coverage, secret
-    scan, opencode.json, review-diff, recall smoke, pages export. Host-only
+    scan, opencode.json, recall smoke, pages export. Host-only
     asserts print SKIP with the exact host command instead of failing (RULES #37).
     Exit 0 no FAIL, 2 otherwise.
-
-review-diff.sh
-    Pre-push semantic review gate over the working-tree diff (deterministic file
-    selection plus an LLM pass). Degrades to SKIP when the reviewer is not
-    installed — never FAIL, because a missing optional tool must not block a
-    push (RULES #37). Exit 0 clean or SKIP, 2 findings.
 
 review-gate.py
     Independent adversarial review of the redacted working-tree diff by a separate

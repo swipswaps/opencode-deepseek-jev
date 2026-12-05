@@ -2274,30 +2274,42 @@ async function doSearch(){
   var el=document.getElementById('searchres');
   if(!q){el.innerHTML='';return;}
   el.innerHTML='<span class="muted" data-loading>searching…</span>';
-  var h='',why='';
-  var r=await jr('/api/semantic?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-  if(r.ok&&r.data&&r.data.mode==='fts'){
-    var d=r.data;
+  var qEnc=encodeURIComponent(q), shown=false, why='';
+  function paint(h){if(h){el.innerHTML=h;shown=true;}}
+  function fastHtml(fd){
+    var h='';
+    if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
+      h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
+    if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
+      h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
+    return h;
+  }
+  function semHtml(d){
+    var h='';
     if(d.sessions&&d.sessions.length){h+='<div class="muted" style="font-size:11px">sessions</div>';
       for(var i=0;i<d.sessions.length;i++){var s=d.sessions[i];
         h+='<div class="item" data-go="'+esc(s.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(s.title)+' <span class="muted">$'+(+s.cost).toFixed(4)+'</span></div>';}}
     if(d.results&&d.results.length){h+='<div class="muted" style="font-size:11px">ranked matches</div>';
       for(var k=0;k<d.results.length;k++){var x=d.results[k];
         h+='<div class="item"'+(x.ocr?'':' data-go="'+esc(x.session)+'" style="cursor:pointer"')+'><span class="tag STEP">'+esc(x.ocr?'screenshot':(x.type||'part'))+'</span><span class="muted">'+esc(x.title||x.session)+'</span> — '+esc(x.snippet||'')+'</div>';}}
-  } else {
-    if(!r.ok){why=r.err||('http '+(r.status||'?'));}
-    var f=await jr('/api/search?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-    if(f.ok&&f.data){
-      var fd=f.data;
-      if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
-        h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
-      if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
-        h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
-    } else if(!f.ok){why=why||f.err||('http '+(f.status||'?'));}
+    return h;
   }
-  if(h){el.innerHTML=h;}
-  else if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
-  else {el.innerHTML='<span class="muted">no matches</span>';}
+  // Paint the fast keyword result first; the FTS/semantic worker upgrades it
+  // when it finishes. Waiting for a cold worker build made a successful search
+  // take 16 s (time_home failed at >10 s) even though /api/search answers in ms.
+  var fastP=jr('/api/search?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  var semP=jr('/api/semantic?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  fastP.then(function(r){
+    if(r.ok&&r.data){paint(fastHtml(r.data));}
+    else{why=r.err||('http '+(r.status||'?'));}
+  });
+  semP.then(function(r){
+    if(r.ok&&r.data&&r.data.mode==='fts'){paint(semHtml(r.data));}
+    else if(!r.ok){why=why||r.err||('http '+(r.status||'?'));}
+    if(shown)return;
+    if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
+    else{el.innerHTML='<span class="muted">no matches</span>';}
+  });
 }
 document.getElementById('q').addEventListener('keydown',function(ev){if(ev.key==='Enter'){doSearch();}});
 document.getElementById('searchres').addEventListener('click',function(ev){

@@ -1275,7 +1275,7 @@ scratch dashboard build, none retouched):
 ## Features and tools
 
 One entry point, `bash scripts/ux.sh <verb>` (`help|status|chrome|probe|
-findings|recall|cost|review|net`); the contract lives in
+findings|recall|cost|net`); the contract lives in
 `agents/probe.yaml`. Built rea-style: every tool states behavior, emits
 evidence, and names its limitations — findings always carry all three.
 
@@ -1289,7 +1289,6 @@ evidence, and names its limitations — findings always carry all three.
 | `dns-guard.sh` / `dns-audit.sh` | Detect → ledger-record → staged remediation (daemon-safe first) |
 | `verify-loads.sh` / `verify-caddy-audit.sh` | Served-config proof (fallbacks, MCP entry, bindings, denials sweep) |
 | `gate-all.sh` | 15 asserts (lint/hygiene/patterns/self-tests/contract/freshness/certs/secrets/recall/pages) → PASS/FAIL/SKIP |
-| `review-diff.sh` | Pre-push semantic review; SKIP (never FAIL) when uninstalled |
 | `repo-mcp.mjs` | The four read-only tools as an MCP server (`repo-tools` in `opencode.json`) |
 | `enable-lan-cert.sh` / `certs-init.sh` / `certs-trust.sh` | Local Area Network (LAN) Subject Alternative Name (SAN) rotation + Certificate Authority (CA) trust (system/Firefox/Chromium Network Security Services, NSS) |
 | Skills | `jev-harness` (workflow), `repo-wizard` (human-only steps + grill), `typed-must-be-scripted`, `ux-verify` |
@@ -1551,8 +1550,8 @@ CERT_EXTRA_SANS="IP:192.168.4.24" ./docker/certs-init.sh && ./docker/certs-trust
 bash scripts/dns-guard.sh && bash scripts/dns-guard.sh --fix
 # Uplink switch survival (.45 belkin2 → Galaxy proven 2026-10-12)
 bash /tmp/dns-guard.sh && ping -c3 100.70.43.78
-# Pre-push review (SKIP when reviewer absent) + redacted Pages build
-bash scripts/ux.sh review && ./scripts/pages-export.sh --shell --yes --limit 500
+# Redacted Pages build
+./scripts/pages-export.sh --shell --yes --limit 500
 ```
 
 ### Hotspot roaming test (.45 → Samsung Galaxy, annotated)
