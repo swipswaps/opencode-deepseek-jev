@@ -1799,6 +1799,10 @@ const html = `<!doctype html>
  h1{font-size:18px;margin:0 0 8px}
  .row{display:flex;flex-wrap:wrap;gap:10px}
  .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;margin:10px 0}
+ /* Reserve the loaded pulse height so replacing "loading..." does not shift
+    every card below it (CLS on the dashboard home). */
+ #pulse-card{min-height:400px}
+ #activity-card{min-height:270px}
  .card h2{margin:0 0 8px;font-size:13px;color:#8b949e;font-weight:600}
  .stat{flex:1;min-width:120px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px}
  .stat b{display:block;font-size:20px;font-weight:600}
@@ -2348,8 +2352,10 @@ if(typeof EventSource!=='undefined'){
   poll(refreshCost,8000);
   poll(refreshActivity,8000);
   poll(refreshTodos,15000);
-  poll(refreshPulse,15000);
 }
+// Pulse is not in the SSE snapshot, so poll it for every browser. It used to
+// sit in the no-EventSource branch only, leaving #pulse on "loading..." forever.
+poll(refreshPulse,15000);
 poll(refreshFlags,30000);
 poll(refreshBalance,60000);
 poll(refreshConfig,60000);

@@ -18,7 +18,8 @@ Quick index by job:
                   scrub-secrets.sh, authorize-container-key.sh
   models/cost     models.sh, cost.sh, cost-bottlenecks.sh
   status/decisions issue-benchmark.py, pulse.py, choice-gate.py
-  usability       usability-suite.py, usability-guided.py, usability-guide.sh,
+  usability       usability-browser.sh, usability-suite.py, usability-guided.py,
+                  usability-guide.sh,
                   closeout-gate.py, web-build-restart.sh,
                   usability-install.sh, ux-test.py, a11y-audit.mjs
   RAG             sibling production-local-rag/README.txt
@@ -550,6 +551,14 @@ usability-suite.py
     usability_run/usability_result + data/observability/usability.json.
     --static-only/--browser/--axe/--json/--check/--watch/--runs/--self-test.
     Method and references: docs/USABILITY-TESTING.md.
+
+usability-browser.sh
+    One-command browser run. Picks a free port (free-port.sh), builds a
+    throwaway fixture DB, starts dashboard.mjs with DASH_AUTH=off, waits for
+    HTTP 200 instead of a blind sleep, runs usability-suite.py --browser --axe,
+    writes data/observability/usability-browser.json, prints the failures, and
+    cleans up. --static; USABILITY_PORT/USABILITY_REPORT overrides. Exit 2 on a
+    missing Playwright or an unreachable dashboard, because SKIP is not PASS.
 
 usability-guided.py
     Facilitator-led human session against the shared
