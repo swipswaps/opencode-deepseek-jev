@@ -237,6 +237,12 @@ function apiModels() {
   }
 }
 
+function escapeHtml(value) {
+  return String(value == null ? "" : value).replace(/[&<>"]/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+  }[c]));
+}
+
 function apiTools() {
   return TOOLS;
 }
@@ -1802,7 +1808,8 @@ const html = `<!doctype html>
  /* Reserve the loaded pulse height so replacing "loading..." does not shift
     every card below it (CLS on the dashboard home). */
  #pulse-card{min-height:400px}
- #activity-card{min-height:270px}
+ #activity-card{min-height:310px}
+ #stats{min-height:73px}
  .card h2{margin:0 0 8px;font-size:13px;color:#8b949e;font-weight:600}
  .stat{flex:1;min-width:120px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px}
  .stat b{display:block;font-size:20px;font-weight:600}
@@ -2386,6 +2393,8 @@ const exploreHtml = `<!doctype html>
  table{border-collapse:collapse;width:100%;font-size:12px}
  th,td{text-align:left;padding:3px 8px;border-bottom:1px solid #21262d;white-space:nowrap}
  th{color:#8b949e;font-weight:600;cursor:pointer;user-select:none}
+ /* Sortable headers are pointer targets; keep them at the 24px minimum. */
+ th{padding-top:5px;padding-bottom:5px}
  .num{text-align:right;font-variant-numeric:tabular-nums}
   tr.row{cursor:pointer}
   tr.row:hover{background:#1f6feb22}
@@ -3517,7 +3526,7 @@ ${nav("graph")}
 
   function post(doc){return fetch('/api/graph/edit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(doc)}).then(function(r){return r.json();});}
   function layer(group){return {control:0,procedure:-1,surface:1,data:2,code:3,telemetry:-2,external:-3}[group]||0;}
-  function seed(){
+  function seedPositions(){
     for(var i=0;i<nodes.length;i++){
       var n=nodes[i];
       if(typeof n.x!=='number'||isNaN(n.x)){
@@ -3526,9 +3535,14 @@ ${nav("graph")}
       }
       n.vx=0;n.vy=0;n.vz=0;
     }
-    for(var k=0;k<160;k++) tick(true);
     dirty=true;
   }
+  // The force layout is O(n^2). Refine it in small chunks after first paint so
+  // data, status, and selection are ready immediately; 609 nodes used to block
+  // the page for ~14s inside one synchronous 160-tick loop.
+  var refineLeft=0;
+  function scheduleRefine(n){ refineLeft=n||120; }
+  function seed(){ seedPositions(); scheduleRefine(160); }
   function tick(force){
     var n=nodes.length,i,j,a,b,dx,dy,dz,d2,f;
     for(i=0;i<n;i++){a=nodes[i];if(a.pinned)continue;
@@ -3669,9 +3683,10 @@ ${nav("graph")}
   function load(d){
     DATA=d||{}; nodes=DATA.nodes||[]; links=DATA.links||[]; byId={};
     for(var i=0;i<nodes.length;i++)byId[nodes[i].id]=nodes[i];
-    seed(); renderLegend(); renderSide(); resize(); dirty=true;
+    seedPositions(); renderLegend(); renderSide(); resize(); dirty=true;
     statusEl.textContent=nodes.length+' nodes · '+links.length+' links · '+(DATA.edits_applied||0)+' edits';
     countEl.textContent=nodes.length+' / '+links.length;
+    scheduleRefine(120);
   }
   function renderLegend(){
     var el=document.getElementById('legend');var h='';
@@ -3689,7 +3704,12 @@ ${nav("graph")}
   window.__projectGraph={ids:function(){return Object.keys(byId);},count:function(){return nodes.length;},
     select:function(id){if(!byId[id])return false;select(byId[id]);return true;}};
   resize(); fetch('/api/graph').then(function(r){return r.json();}).then(load).catch(function(e){statusEl.textContent='graph unavailable: '+e;});
-  setInterval(function(){if(!dragNode&&!orbit){tick();dirty=true;}},80);
+  setInterval(function(){
+    if(dragNode||orbit)return;
+    tick();
+    if(refineLeft>0){var steps=Math.min(4,refineLeft);for(var k=0;k<steps;k++)tick(true);refineLeft-=steps;}
+    dirty=true;
+  },80);
   requestAnimationFrame(loop);
 })();
 </script></body></html>`;
@@ -3868,7 +3888,7 @@ const runbooksHtml = `<!doctype html>
  .bar{display:flex;align-items:center;gap:10px;margin:10px 0}
  select{background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 8px;font-size:13px}
  .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;margin:10px 0}
- .rb-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+ .rb-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;min-height:24px}
  .rb-title{font-weight:600;font-size:14px}
  .badge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px}
  .badge.HOST{background:#b6232433;color:#ff7b72}
@@ -3949,7 +3969,7 @@ const managedHtml = `<!doctype html>
  .bar{display:flex;align-items:center;gap:10px;margin:10px 0}
  select{background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 8px;font-size:13px}
  .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;margin:10px 0}
- .rb-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+ .rb-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;min-height:24px}
  .rb-title{font-weight:600;font-size:14px}
  .badge{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px}
  .badge.HOST{background:#b6232433;color:#ff7b72}
@@ -4055,7 +4075,38 @@ sel.addEventListener('change',function(){loadDoc(sel.value);});
 loadDoc(DOCS[0]);
 </script></body></html>`;
 
-const modelsHtml = `<!doctype html>
+function renderModelsHtml() {
+  const d = apiModels();
+  const esc = escapeHtml;
+  let bannerClass = "banner";
+  let banner = "";
+  let policy = "";
+  let catalog = "";
+  if (!d || d.available === false || !Array.isArray(d.models) || d.models.length === 0) {
+    banner = '<span class="muted" data-error>no catalog yet - run ./scripts/models.sh --write (or ./scripts/harness.sh)</span>';
+    catalog = '<span class="muted">no catalog data yet - run ./scripts/models.sh --write</span>';
+  } else {
+    const v = d.verdict || "?";
+    bannerClass += " " + (v === "ALLOW" ? "ok" : v === "ASK" ? "ask" : "block");
+    banner = "<b>" + esc(v) + "</b> - " + esc(d.reason || "") +
+      "<br>current: <b>" + esc(d.current || "?") + "</b> - recommended: <b>" +
+      esc((d.recommended && d.recommended.id) || "?") + "</b>";
+    const pol = d.policy || {};
+    policy = "policy: max_input=" + esc("$" + pol.max_input_per_m_usd) + "/1M  allow=" +
+      esc(JSON.stringify(pol.allow || [])) + "  deny=" + esc(JSON.stringify(pol.deny || []));
+    const allow = new Set(d.allowed || []);
+    let rows = '<table><caption>model catalog with cost policy verdicts</caption><thead><tr><th scope="col"></th><th scope="col">model</th><th scope="col" class="num">in $/1M</th><th scope="col" class="num">out</th><th scope="col" class="num">ctx</th><th scope="col">img</th><th scope="col">tool</th></tr></thead><tbody>';
+    for (const m of d.models) {
+      const ok = allow.has(m.id);
+      rows += '<tr><td class="' + (ok ? "ok" : "no") + '">' + (ok ? "ok" : "no") +
+        "</td><td>" + esc(m.id) + '</td><td class="num">' + esc(m.input) +
+        '</td><td class="num">' + esc(m.output) + '</td><td class="num">' +
+        esc(m.context) + "</td><td>" + (m.attachment ? "yes" : "") +
+        "</td><td>" + (m.toolcall ? "yes" : "") + "</td></tr>";
+    }
+    catalog = rows + "</tbody></table>";
+  }
+  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>opencode models</title>
 <style>
  body{font-family:system-ui,monospace;background:#0d1117;color:#e6edf3;margin:0;padding:20px}
@@ -4066,39 +4117,21 @@ const modelsHtml = `<!doctype html>
  .muted{color:#8b949e;font-size:12px}
  .banner{padding:10px 14px;border-radius:8px;margin:8px 0;border:1px solid #30363d}
  .banner.ok{border-color:#2ea043}.banner.ask{border-color:#d29922}.banner.block{border-color:#ff7b72}
+ html{scrollbar-gutter:stable}
  #cat{overflow-x:auto}
  :focus-visible{outline:2px solid #1f6feb;outline-offset:1px}
 </style></head>
 <body>
 ${nav("models")}
 <main id="main" tabindex="-1">
-<h1>opencode models</h1>
-<div id="banner" class="banner"><span class="muted" data-loading>loading...</span></div>
-<div class="muted" id="policy"></div>
-<h2>Catalog</h2><div id="cat"><span class="muted" data-loading>loading...</span></div>
+<h1>opencode models <a class="muted" href="/models">refresh</a></h1>
+<div id="banner" class="${bannerClass}">${banner}</div>
+<div class="muted" id="policy">${policy}</div>
+<h2>Catalog</h2><div id="cat">${catalog}</div>
  <div class="muted">This is the cost policy, not a guarantee: opencode/* personal-free rows are gateway-metered and can return "Free usage exceeded, subscribe to Go" even when listed ok. Prefer opencode-go/* (Go pool) or direct deepseek/gemini. Switch with /models (TUI) or opencode run -m &lt;id&gt;.</div>
 </main>
-<script>
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
-async function load(){
-  var d=null;
-  try{var r=await fetch('/api/models');d=r.ok?await r.json():null;}
-  catch(e){d=null;}
-  var b=document.getElementById('banner');
-  if(!d){b.innerHTML='<span class="muted" data-error>(models unavailable)</span>';document.getElementById('cat').innerHTML='';return;}
-  if(!d||d.available===false||!d.models||!d.models.length){b.textContent='no catalog yet - run ./scripts/models.sh --write (or ./scripts/harness.sh)';return;}
-  var v=d.verdict||'?';
-  b.className='banner '+(v==='ALLOW'?'ok':(v==='ASK'?'ask':'block'));
-  b.innerHTML='<b>'+esc(v)+'</b> - '+esc(d.reason||'')+'<br>current: <b>'+esc(d.current||'?')+'</b> - recommended: <b>'+esc((d.recommended&&d.recommended.id)||'?')+'</b>';
-  document.getElementById('policy').textContent='policy: max_input=$'+(d.policy&&d.policy.max_input_per_m_usd)+'/1M  allow='+JSON.stringify((d.policy&&d.policy.allow)||[])+'  deny='+JSON.stringify((d.policy&&d.policy.deny)||[]);
-  var allow={};(d.allowed||[]).forEach(function(x){allow[x]=1;});
-  var h='<table><caption>model catalog with cost policy verdicts</caption><tr><th scope="col"></th><th scope="col">model</th><th scope="col" class="num">in $/1M</th><th scope="col" class="num">out</th><th scope="col" class="num">ctx</th><th scope="col">img</th><th scope="col">tool</th></tr>';
-  for(var i=0;i<d.models.length;i++){var m=d.models[i];var ok=allow[m.id];
-    h+='<tr><td class="'+(ok?'ok':'no')+'">'+(ok?'ok':'no')+'</td><td>'+esc(m.id)+'</td><td class="num">'+m.input+'</td><td class="num">'+m.output+'</td><td class="num">'+m.context+'</td><td>'+(m.attachment?'yes':'')+'</td><td>'+(m.toolcall?'yes':'')+'</td></tr>';}
-  document.getElementById('cat').innerHTML=h+'</table>';
+</body></html>`;
 }
-load();
-</script></body></html>`;
 
 const settingsHtml = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>opencode settings</title>
@@ -4574,7 +4607,7 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/docs") {
     send(res, 200, docsHtml, "text/html; charset=utf-8");
   } else if (url === "/models") {
-    send(res, 200, modelsHtml, "text/html; charset=utf-8");
+    send(res, 200, renderModelsHtml(), "text/html; charset=utf-8");
   } else if (url === "/settings") {
     send(res, 200, settingsHtml, "text/html; charset=utf-8");
   } else if (url === "/api/models") {
