@@ -1,0 +1,116 @@
+# Maintenance suite — ws24 (JEF)
+
+Detailed reference for the `maint` suite that recovers the OpenCode + DeepSeek +
+Jev stack on ws24 and moves its data disk to the USB-3 SATA SSD.
+
+## Why this exists
+
+ws24 is a Toshiba laptop with a slow SMR HDD for `/` and `/home`, and an external
+data disk on USB. The stack (Docker data-root, PostgreSQL, Firefox profile, the
+OpenCode database) lives on that external disk. Originally the disk was a flaky
+JMS583 NVMe bridge on a USB-2 (480 Mb/s) link; the suite moved the data to a
+JMS578 SATA SSD and onto the USB-3 (5 Gb/s) port. Recovery must be automatic
+after a boot where the USB disk is late, and the migration must be reversible.
+
+## Layout (`scripts/maintenance/`)
+
+- `maint` — dispatcher; self-elevates privileged subcommands (`recover`,
+  `pivot`, `migrate`, `boot-guard`, `firewalld`, `wizard`, ...).
+- `recover.sh` — stack recovery: mount gate → pgdata bind → `postgresql` →
+  `containerd`+docker → user manager → web user unit → container-health wait →
+  `syswatch.timer` → verbatim verify. Used by the boot guard.
+- `migrate-storage.sh` — migrate the device behind `/mnt/nvme`; supports a whole
+  ext4 device or a btrfs subvolume (`--subvol`), with `--reuse` to resume.
+- `pivot-usb3ssd.sh` — guided one-command pivot (preflight → confirm → migrate →
+  prompt power-off for the cable swap → post-boot verify unit).
+- `boot-guard.sh` — install the boot recovery unit (`After=mnt-nvme.mount
+  docker.service user@1000.service`).
+- `firewalld-fix.sh` — repair/disable firewalld; removes an ordering-cycle drop-in.
+- `ssh-keepalive.sh` (client) / `ssh-harden-server.sh` (ws24) — SSH keepalive + mosh.
+- `inspect-ssd.sh` — read-only btrfs layout/space inspection.
+- `check-invariants.sh` — PGDATA-on-USB, fstab, journal checks.
+- `wizard-v3.sh` … `wizard-v8.sh` — the guided wizard; v8 is current.
+- Top-level helpers: `scripts/host-preflight.sh`, `scripts/usb3-verify.sh`,
+  `scripts/check-script-telemetry.py`, `scripts/move-opencode-db.sh`,
+  `scripts/response-gate.sh`.
+
+## Operations
+
+```
+maint recover                 # full stack, mount gate -> bind -> pg -> containerd/docker -> web -> syswatch
+maint pivot                   # guided migration to the USB-3 SSD (prompts for the physical swap)
+maint pivot --status          # pending / mount / USB / recent log
+maint pivot --verify          # after boot: sdc on USB-3, /mnt/nvme, data, services
+maint pivot --rollback        # plug JMicron back; restore fstab
+maint migrate --new-device /dev/disk/by-uuid/<uuid> --subvol @opencode --apply --reuse
+maint firewalld --disable     # (cycle-free) or --apply/--deep/--revert
+maint boot-guard --apply      # install/refresh the boot recovery unit
+bash scripts/maintenance/ssh-keepalive.sh       # run on the CLIENT
+bash scripts/maintenance/ssh-harden-server.sh   # run on ws24 (self-elevates)
+maint preflight               # read-only PASS/FAIL
+```
+
+## Design notes
+
+- **Mount name is stable.** Docker data-root, the Postgres bind, the opencode
+  symlink, and the boot guard all use `/mnt/nvme`; the pivot only changes which
+  UUID/subvolume backs it. Rollback is an fstab swap.
+- **btrfs subvolume.** The Fedora 25 SSD keeps its `root00`/`home00`; the suite
+  creates `@opencode` and copies into it (`rsync -aHAX` to preserve SELinux
+  labels under Enforcing).
+- **Submounts pin the disk.** `umount /mnt/nvme` fails on bind/overlay submounts
+  even when `fuser` shows no process; the suite stops `containerd`, unmounts the
+  pgdata bind, and uses `umount -R`, printing `findmnt -R` on failure.
+- **Docker containers** run under `containerd`, which stays `active` when only
+  `docker`/`docker.socket` are stopped; stopping `containerd` releases the
+  overlay mounts.
+- **rsync exit 23** means "some attrs not transferred" (e.g. the ext4
+  `lost+found` SELinux xattr onto btrfs); `--exclude=/lost+found` and treating
+  23 as non-fatal (then verifying SQLite/`pg_controldata`) is intentional.
+- **Never create the symlink target.** If `/mnt/nvme` is not the verified disk,
+  the recovery fails closed instead of writing into the internal HDD.
+
+## Verification
+
+- Syntax: `bash -n` across all shell scripts, `python3 -c 'ast.parse(...)'` for Python.
+- Telemetry: `scripts/check-script-telemetry.py <script>` → 0 findings.
+- Shellcheck: `shellcheck -S error` clean on the suite.
+- Data/USB: `scripts/usb3-verify.sh` (USB-3 5000M, `/mnt/nvme` on a USB disk,
+  data present) and `check-invariants.sh`.
+- Boot: `systemd-analyze` and `systemd-analyze blame`.
+
+## References
+
+- systemd unit ordering and mounts: `man 5 systemd.unit`, `man 5 systemd.mount`,
+  `man 5 systemd.exec`; `man 8 umount`; `man 5 fstab`; `man 8 systemd-analyze`.
+  https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html
+- `nofail` / `x-systemd.device-timeout` / `x-systemd.requires-mounts-for`:
+  `man 5 systemd.mount`, https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html
+- rsync `-aHAX`, `--partial`, `--delete`, `--exclude`, exit code 23:
+  `man 1 rsync`, https://rsync.samba.org/manual.html
+- btrfs subvolumes: `man 8 btrfs-subvolume`, https://btrfs.readthedocs.io/
+- Docker data-root: https://docs.docker.com/reference/cli/dockerd/ ; containerd:
+  https://containerd.io/
+- mosh: https://mosh.org/
+- SSH keepalive: `man 5 ssh_config` (`ServerAliveInterval`,
+  `ServerAliveCountMax`, `TCPKeepAlive`); `man 5 sshd_config`
+  (`ClientAliveInterval`, `ClientAliveCountMax`).
+  https://man.openbsd.org/ssh_config
+- USB storage quirks (`usb-storage.quirks=VID:PID:flags`, the `u` flag disables UAS):
+  https://docs.kernel.org/usb/mass-storage.html
+  and https://docs.kernel.org/admin-guide/kernel-parameters.html
+- SELinux file labels: `man 8 restorecon`; the `seclabel` mount option.
+- OpenCode: https://opencode.ai/docs ; the recover script cites OpenCode PR
+  #58227 for the "do not create the readme/db target on an unverified mount"
+  guard.
+- Fedora: https://docs.fedoraproject.org/
+
+## Known limits (not fixed here)
+
+- `boot-efi.mount` fails (≈35 s timeout) — fix the ESP entry/fs before a
+  kernel/GRUB update.
+- `akmods.service` (≈3 min) and `docker.service` (≈4 min) still dominate boot;
+  `akmods --force` prebuild and the USB-3 link help, but the SMR/CPU is the floor.
+- Fedora 25 on the SSD is end-of-life; it is only a filesystem, never booted.
+- `apply-fstab-nofail.sh` / `verify-fstab-nofail.sh` still reference the old
+  JMicron UUID — do not run them after the pivot.

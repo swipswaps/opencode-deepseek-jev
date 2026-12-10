@@ -15,6 +15,7 @@
 # Usage:
 #   bash scripts/usability-browser.sh
 #   bash scripts/usability-browser.sh --static
+#   bash scripts/usability-browser.sh --headed
 #   USABILITY_PORT=5300 USABILITY_REPORT=/tmp/u.json bash scripts/usability-browser.sh
 #
 # Exit: 0 PASS, 1 FAIL, 2 setup/config (dependency or dashboard).
@@ -24,6 +25,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${USABILITY_PORT:-}"
 REPORT="${USABILITY_REPORT:-$REPO_ROOT/data/observability/usability-browser.json}"
 MODE="--browser"
+HEADED=0
 TMP_DIR=""
 DASH_PID=""
 
@@ -55,7 +57,8 @@ main() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --static) MODE="--static-only"; shift ;;
-            -h|--help) printf '%s\n' "usage: bash scripts/usability-browser.sh [--static]"; return 0 ;;
+            --headed) HEADED=1; shift ;;
+            -h|--help) printf '%s\n' "usage: bash scripts/usability-browser.sh [--static|--headed]"; return 0 ;;
             *) log "FAIL: unknown argument '$1'"; return 2 ;;
         esac
     done
@@ -70,6 +73,17 @@ main() {
     if [ -z "$PORT" ]; then
         log "FAIL: no free port in 5199..5298"
         return 2
+    fi
+
+    if [ "$HEADED" -eq 1 ]; then
+        if [ "$MODE" = "--static-only" ]; then
+            log "FAIL: --headed is for the browser layer, not --static"
+            return 2
+        fi
+        if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+            log "FAIL: --headed needs DISPLAY or WAYLAND_DISPLAY (run on the host desktop or under xvfb-run)"
+            return 2
+        fi
     fi
 
     if [ "$MODE" = "--browser" ] && ! python3 -c 'import playwright' >/dev/null; then
@@ -109,7 +123,11 @@ main() {
     log "dashboard ready after $((i / 2))s; running $MODE"
 
     mkdir -p "$(dirname "$REPORT")"
-    python3 "$REPO_ROOT/scripts/usability-suite.py" "$MODE" --axe \
+    local suite_args=("$MODE" --axe)
+    if [ "$HEADED" -eq 1 ]; then
+        suite_args+=(--headed)
+    fi
+    python3 "$REPO_ROOT/scripts/usability-suite.py" "${suite_args[@]}" \
         --base "http://127.0.0.1:$PORT" --json >"$REPORT"
     local rc=$?
 

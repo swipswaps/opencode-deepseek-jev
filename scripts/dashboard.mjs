@@ -30,6 +30,7 @@ import { apiSignalsFresh as signalsFresh, apiPatternsFresh as patternsFresh, api
          loadJsonCache, saveJsonCache } from "./query-lib.mjs";
 import { buildLineage, lineageRev } from "./lineage.mjs";
 import { redact } from "./redact.mjs";
+import { cleanupHtml, apiCleanup, apiCleanupPlan } from "./cleanup-page.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -133,7 +134,7 @@ const CMDK_CSS =
   ".cmdk-empty{padding:12px 10px;color:#8b949e;font-size:13px}";
 const NAV_ITEMS = [["/", "dashboard"], ["/recovery", "recovery"], ["/usability", "usability"], ["/graph", "graph"], ["/explore", "explore"], ["/app/", "app"], ["/models", "models"],
                    ["/settings", "settings"], ["/runbooks", "runbooks"], ["/manage", "manage"], ["/docs", "docs"],
-                   ["/api/export", "csv"]];
+                   ["/cleanup", "cleanup"], ["/api/export", "csv"]];
 
 // Design tokens (DESIGN.md): one accent, 8px grid, Material elevation. Injected
 // on every page via nav(); overrides page CSS on equal specificity because it
@@ -182,6 +183,7 @@ function nav(active) {
   h += "function items(){var it=[";
   h += "{label:'dashboard',hint:'home · stats · sessions',href:'/'},";
   h += "{label:'explore',hint:'sessions · charts · signals',href:'/explore'},";
+  h += "{label:'cleanup',hint:'docker reclaim · snapshot · plan',href:'/cleanup'},";
   h += "{label:'models',hint:'catalog · policy',href:'/models'},";
   h += "{label:'settings',hint:'providers · pause/resume',href:'/settings'},";
   h += "{label:'runbooks',hint:'procedures · filter',href:'/runbooks'},";
@@ -4512,6 +4514,19 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
     }
+  } else if (req.method === "POST" && url === "/api/cleanup/plan") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req);
+      const doc = JSON.parse(raw || "{}");
+      const result = apiCleanupPlan(doc);
+      send(res, result.ok ? 200 : 400, JSON.stringify(result), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
   } else if (url === "/favicon.ico") {
     res.writeHead(204, { "Cache-Control": "max-age=86400" });
     res.end();
@@ -4622,6 +4637,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, renderModelsHtml(), "text/html; charset=utf-8");
   } else if (url === "/settings") {
     send(res, 200, settingsHtml, "text/html; charset=utf-8");
+  } else if (url === "/cleanup") {
+    send(res, 200, cleanupHtml(nav("cleanup")), "text/html; charset=utf-8");
   } else if (url === "/api/models") {
     send(res, 200, JSON.stringify(apiModels()), "application/json");
   } else if (url === "/api/settings") {
@@ -4761,6 +4778,8 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/export") {
     res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=opencode-sessions.csv" });
     res.end(apiExport());
+  } else if (url === "/api/cleanup") {
+    send(res, 200, JSON.stringify(apiCleanup()), "application/json");
   } else if (url === "/api/resources") {
     send(res, 200, JSON.stringify(apiResources()), "application/json");
   } else {

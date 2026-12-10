@@ -549,7 +549,7 @@ usability-suite.py
     320px (WCAG 1.4.10), reduced motion, optional axe-core. SUS is recorded
     only when supplied (--sus/--sus-file); SKIP is never PASS. Writes
     usability_run/usability_result + data/observability/usability.json.
-    --static-only/--browser/--axe/--json/--check/--watch/--runs/--self-test.
+    --static-only/--browser/--headed/--axe/--json/--check/--watch/--runs/--self-test.
     Method and references: docs/USABILITY-TESTING.md.
 
 usability-browser.sh
@@ -557,7 +557,8 @@ usability-browser.sh
     throwaway fixture DB, starts dashboard.mjs with DASH_AUTH=off, waits for
     HTTP 200 instead of a blind sleep, runs usability-suite.py --browser --axe,
     writes data/observability/usability-browser.json, prints the failures, and
-    cleans up. --static; USABILITY_PORT/USABILITY_REPORT overrides. Exit 2 on a
+    cleans up. --static/--headed; USABILITY_PORT/USABILITY_REPORT overrides.
+    --headed opens a visible browser (headless=false) and needs a display. Exit 2 on a
     missing Playwright or an unreachable dashboard, because SKIP is not PASS.
 
 usability-guided.py
