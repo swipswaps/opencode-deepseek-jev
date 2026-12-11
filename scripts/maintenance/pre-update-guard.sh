@@ -41,6 +41,9 @@ else
 fi
 run findmnt -no SOURCE,UUID,FSTYPE /boot
 run findmnt -no SOURCE,UUID,FSTYPE /boot/efi
+run lsblk -no NAME,SIZE,FSTYPE,MOUNTPOINTS /dev/sda
+run systemctl show boot-efi.mount boot.mount -p Id -p ActiveState -p SubState -p Result
+run grep -nE '[[:space:]]/boot' /etc/fstab
 
 extra="/lib/modules/$(uname -r)/extra"
 mods="$(find "$extra" -mindepth 1 -maxdepth 1 -print 2>&1)"; mrc=$?
