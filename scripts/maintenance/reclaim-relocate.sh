@@ -24,6 +24,7 @@ DOCKER=0
 GUARD=0
 FORCE=0
 RELOCATE=""
+RSYNC_TIMEOUT=0
 ROLLBACK=""
 SELFTEST=0
 while [ $# -gt 0 ]; do
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
         --guard) GUARD=1; shift ;;
         --force) FORCE=1; shift ;;
         --relocate=*) RELOCATE="${1#--relocate=}"; shift ;;
+        --rsync-timeout) RSYNC_TIMEOUT="${2:-0}"; shift 2 ;;
         --rollback) ROLLBACK="${2:-}"; shift 2 ;;
         --self-test) SELFTEST=1; shift ;;
         -h|--help) awk 'NR==1 || /^#/ {print; next} {exit}' "$0"; exit 0 ;;
@@ -160,8 +162,12 @@ relocate_one() {
         fi
     fi
     mkdir -p "$dst" || return 2
-    log "rsync $src/ -> $dst/"
-    timeout 900 rsync -aHAX --delete "$src/" "$dst/" || return 2
+    log "rsync $src/ -> $dst/ (timeout=${RSYNC_TIMEOUT}s, 0=unbounded)"
+    if [ "${RSYNC_TIMEOUT:-0}" -gt 0 ]; then
+        timeout "$RSYNC_TIMEOUT" rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed (timeout=${RSYNC_TIMEOUT}); source left in place"; return 2; }
+    else
+        rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed; source left in place"; return 2; }
+    fi
     log "rsync complete (rsync verifies each file)"
     bak="$BK/$name.bak"
     mv "$src" "$bak" || return 2
@@ -170,8 +176,8 @@ relocate_one() {
 }
 
 case "$RELOCATE" in
-    cache) relocate_one "$HOME/.cache" /mnt/nvme/active/home-cache cache
-           relocate_one "$HOME/.npm" /mnt/nvme/active/home-npm npm ;;
+    cache) relocate_one "$HOME/.cache" /mnt/nvme/active/home-cache cache || exit 2
+           relocate_one "$HOME/.npm" /mnt/nvme/active/home-npm npm || exit 2 ;;
     repo)  relocate_one "$REPO" /mnt/nvme/active/repo repo ;;
     all)   relocate_one "$HOME/.cache" /mnt/nvme/active/home-cache cache
            relocate_one "$HOME/.npm" /mnt/nvme/active/home-npm npm
