@@ -22,6 +22,8 @@
 #   maint migrate --new-device /dev/sdX [--new-mount /mnt/new] [--format --yes] [--apply]
 #   maint migrate --rollback        # restore the previous fstab
 #   maint pivot [--verify|--status|--rollback]  # guided USB-3 SSD pivot
+#   maint selfcheck         # compare repo suite vs /usr/local/lib/maint-suite (drift)
+#   maint install-suite     # sync the suite to /usr/local (self-elevates)
 #
 # Run maint <cmd> WITHOUT sudo: privileged subcommands self-elevate (one password).
 # User services run under the owner's user manager (runuser).
@@ -182,6 +184,28 @@ case "$cmd" in
         ;;
     pivot)
         exec bash "$SUITE_DIR/pivot-usb3ssd.sh" "$@"
+        ;;
+    selfcheck)
+        if [ ! -f "$SUITE_DIR/pre-update-guard.sh" ]; then
+            printf 'selfcheck must run from the repo copy: use `maint selfcheck` without sudo\n' >&2
+            exit 2
+        fi
+        inst=/usr/local/lib/maint-suite
+        rc=0
+        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh; do
+            if [ ! -f "$inst/$f" ]; then printf 'MISSING %s\n' "$inst/$f"; rc=2; continue; fi
+            cmp -s "$SUITE_DIR/$f" "$inst/$f" || { printf 'DRIFT %s\n' "$f"; rc=2; }
+        done
+        if [ ! -f "$inst/usb3-verify.sh" ]; then
+            printf 'MISSING %s\n' "$inst/usb3-verify.sh"; rc=2
+        else
+            cmp -s "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh" || { printf 'DRIFT usb3-verify.sh\n'; rc=2; }
+        fi
+        if [ "$rc" -eq 0 ]; then printf 'suite in sync with %s\n' "$inst"; else printf 'fix with: maint install-suite\n'; fi
+        exit "$rc"
+        ;;
+    install-suite)
+        exec bash "$SUITE_DIR/install-maint-suite.sh" "$@"
         ;;
     *)
         die "unknown command: $cmd (try: maint help)"

@@ -31,4 +31,5 @@ jobs:
           bash -n scripts/response-gate.sh scripts/usb3-verify.sh \
             scripts/backfill-report-telemetry.sh scripts/install-git-hooks.sh \
             scripts/git-hooks/pre-commit scripts/maintenance/maint \
-            scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh
+            scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh \
+            scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh
