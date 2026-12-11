@@ -6,7 +6,7 @@
 #   sudo maint pre-update-guard --apply   # prebuild akmods (self-elevates)
 #
 # The 2026-12-09 handoff's residual risk: a kernel/GRUB update while the SMR disk
-# is still enumerating can miss the ESP. This checks the real mount state first.
+# is still enumerating can miss the ESP. Every probe prints verbatim telemetry.
 set -u
 MODE=plan
 [ "${1:-}" = "--apply" ] && MODE=apply
@@ -25,28 +25,44 @@ run() {
     return "$rc"
 }
 
-printf '=== pre-update-guard %s mode=%s host=%s kernel=%s ===\n' \
-    "$(ts)" "$MODE" "$(hostname)" "$(uname -r)"
+printf '=== pre-update-guard %s mode=%s host=%s ===\n' "$(ts)" "$MODE" "$(hostname)"
 
-mountpoint -q /boot/efi && p "/boot/efi mounted" || f "/boot/efi not mounted — mount it before a kernel/GRUB update"
-mountpoint -q /boot && p "/boot mounted" || f "/boot not mounted"
-run findmnt -no SOURCE,FSTYPE /boot
-run findmnt -no SOURCE,FSTYPE /boot/efi
+run uname -r
+
+if run mountpoint -q /boot/efi; then
+    p "/boot/efi mounted"
+else
+    f "/boot/efi not mounted — mount it before a kernel/GRUB update"
+fi
+if run mountpoint -q /boot; then
+    p "/boot mounted"
+else
+    f "/boot not mounted"
+fi
+run findmnt -no SOURCE,UUID,FSTYPE /boot
+run findmnt -no SOURCE,UUID,FSTYPE /boot/efi
 
 extra="/lib/modules/$(uname -r)/extra"
-if [ -d "$extra" ] && [ -n "$(find "$extra" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+mods="$(find "$extra" -mindepth 1 -maxdepth 1 -print 2>&1)"; mrc=$?
+printf '[%s] $ find %s -mindepth 1 -maxdepth 1 -print\n' "$(ts)" "$extra"
+printf '%s\n' "$mods"
+printf '[%s]   exit=%s\n' "$(ts)" "$mrc"
+if [ "$mrc" -eq 0 ] && [ -n "$mods" ]; then
     p "akmods built for $(uname -r)"
 else
     f "no akmods in $extra — run: maint pre-update-guard --apply"
 fi
-run ls "$extra"
+
+if run command -v akmods; then
+    p "akmods present"
+else
+    f "akmods is not installed"
+fi
 
 if [ "$MODE" = apply ]; then
     if command -v akmods; then
         run akmods --force || f "akmods --force failed"
         run ls "$extra"
-    else
-        f "akmods is not installed"
     fi
 fi
 

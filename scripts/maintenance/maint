@@ -192,16 +192,19 @@ case "$cmd" in
         fi
         inst=/usr/local/lib/maint-suite
         rc=0
+        ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+        printf '=== maint selfcheck %s host=%s src=%s dst=%s ===\n' "$(ts)" "$(hostname)" "$SUITE_DIR" "$inst"
         for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh; do
-            if [ ! -f "$inst/$f" ]; then printf 'MISSING %s\n' "$inst/$f"; rc=2; continue; fi
-            cmp -s "$SUITE_DIR/$f" "$inst/$f" || { printf 'DRIFT %s\n' "$f"; rc=2; }
+            printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$SUITE_DIR/$f" "$inst/$f"
+            cmp -s "$SUITE_DIR/$f" "$inst/$f"; crc=$?
+            printf '[%s]   exit=%s\n' "$(ts)" "$crc"
+            if [ ! -f "$inst/$f" ]; then printf 'MISSING %s\n' "$inst/$f"; rc=2; elif [ "$crc" -ne 0 ]; then printf 'DRIFT %s\n' "$f"; rc=2; fi
         done
-        if [ ! -f "$inst/usb3-verify.sh" ]; then
-            printf 'MISSING %s\n' "$inst/usb3-verify.sh"; rc=2
-        else
-            cmp -s "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh" || { printf 'DRIFT usb3-verify.sh\n'; rc=2; }
-        fi
-        if [ "$rc" -eq 0 ]; then printf 'suite in sync with %s\n' "$inst"; else printf 'fix with: maint install-suite\n'; fi
+        printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh"
+        cmp -s "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh"; crc=$?
+        printf '[%s]   exit=%s\n' "$(ts)" "$crc"
+        if [ ! -f "$inst/usb3-verify.sh" ]; then printf 'MISSING %s\n' "$inst/usb3-verify.sh"; rc=2; elif [ "$crc" -ne 0 ]; then printf 'DRIFT usb3-verify.sh\n'; rc=2; fi
+        if [ "$rc" -eq 0 ]; then printf '[%s] suite in sync with %s\n' "$(ts)" "$inst"; else printf '[%s] fix with: maint install-suite\n' "$(ts)"; fi
         exit "$rc"
         ;;
     install-suite)
