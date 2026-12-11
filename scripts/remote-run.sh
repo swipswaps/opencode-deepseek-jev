@@ -16,6 +16,7 @@ HOST=""
 SCRIPT=""
 DEST=""
 LOGDIR="$REPO/data/observability/remote"
+TIMEOUT=60
 DRY=0
 SELFTEST=0
 PASSTHRU=()
@@ -24,7 +25,7 @@ while [ $# -gt 0 ]; do
         --host) HOST="${2:-}"; shift 2 ;;
         --script) SCRIPT="${2:-}"; shift 2 ;;
         --dest) DEST="${2:-}"; shift 2 ;;
-        --timeout) shift 2 ;;
+        --timeout) TIMEOUT="${2:-60}"; shift 2 ;;
         --log-dir) LOGDIR="${2:-}"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --self-test) SELFTEST=1; shift ;;
@@ -39,10 +40,10 @@ say() { printf '[%s] %s\n' "$(ts)" "$*"; }
 if [ "$SELFTEST" = "1" ]; then
     tmp="$(mktemp)" || exit 2
     printf '#!/usr/bin/env bash\nprintf "remote-ok\\n"\n' > "$tmp"
-    out="$(bash "$0" --host example.invalid --script "$tmp" --dry-run 2>&1)"
+    out="$(bash "$0" --host example.invalid --script "$tmp" --timeout 7 --dry-run 2>&1)"
     rc=$?
     rm -f "$tmp"
-    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'DRY-RUN'; then
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'DRY-RUN' && printf '%s\n' "$out" | grep -q 'timeout 7'; then
         printf 'remote-run: self-test PASS\n'
         exit 0
     fi
@@ -64,7 +65,7 @@ if [ "$DRY" = "1" ]; then
     say "DRY-RUN host=$HOST script=$SCRIPT dest=$DEST"
     printf '  reach: %s true\n' "${SSH[*]}"
     printf '  stage: %s "cat > %s" < %s\n' "${SSH[*]}" "$DEST" "$SCRIPT"
-    printf '  run:   %s "%s"\n' "${SSH[*]}" "$remote_cmd"
+    printf '  run:   timeout %s %s "%s"\n' "$TIMEOUT" "${SSH[*]}" "$remote_cmd"
     printf '  log:   %s/%s-<ts>.log\n' "$LOGDIR" "$HOST"
     exit 0
 fi
@@ -88,8 +89,8 @@ say "host=$HOST script=$SCRIPT dest=$DEST log=$LOG"
     if "${SSH[@]}" "cat > '$DEST'" < "$SCRIPT"; then say "staged"; else rc=$?; printf 'stage failed exit=%s\n' "$rc"; exit "$rc"; fi
     say "\$ ${SSH[*]} \"chmod +x $DEST\""
     "${SSH[@]}" "chmod +x '$DEST'" || { rc=$?; printf 'chmod failed exit=%s\n' "$rc"; exit "$rc"; }
-    say "\$ ${SSH[*]} \"$remote_cmd\""
-    out="$("${SSH[@]}" "$remote_cmd" 2>&1)"; rc=$?
+    say "\$ timeout $TIMEOUT ${SSH[*]} \"$remote_cmd\""
+    out="$(timeout "$TIMEOUT" "${SSH[@]}" "$remote_cmd" 2>&1)"; rc=$?
     printf '%s\n' "$out"
     printf '[%s]   exit=%s\n' "$(ts)" "$rc"
     exit "$rc"
