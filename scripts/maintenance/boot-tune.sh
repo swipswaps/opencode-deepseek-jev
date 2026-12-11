@@ -18,6 +18,7 @@ set -u
 MODE=plan
 JOURNAL=keep
 AKMODS=0
+TUNED=0
 UNMASK=0
 REVIEW=0
 for a in "$@"; do
@@ -26,6 +27,7 @@ for a in "$@"; do
         --journal=volatile) JOURNAL=volatile ;;
         --journal=cap) JOURNAL=cap ;;
         --akmods) AKMODS=1 ;;
+        --tuned) TUNED=1 ;;
         --unmask) UNMASK=1 ;;
         --review) REVIEW=1 ;;
     esac
@@ -57,7 +59,7 @@ if [ "$REVIEW" = "1" ]; then
     review_candidates=(
         avahi-daemon.service gssproxy.service smartd.service thermald.service
         nfs-client.target systemd-rfkill.service udisks2.service upower.service
-        tailscaled.service akmods.service docker.service opencode-boot-recover.service
+        tailscaled.service akmods.service tuned.service docker.service opencode-boot-recover.service
     )
     for u in "${review_candidates[@]}"; do
         en="$(systemctl is-enabled "$u" 2>&1)"
@@ -72,6 +74,7 @@ if [ "$REVIEW" = "1" ]; then
             systemd-rfkill.service) rec="review: mask only if radio state need not persist" ;;
             udisks2.service|upower.service|tailscaled.service) rec="keep" ;;
             akmods.service) rec="mask (disabled but still runs); prebuild instead" ;;
+            tuned.service) rec="mask (disabled but failed; 51.6s at boot)" ;;
             docker.service|opencode-boot-recover.service) rec="delay off multi-user (design change)" ;;
             *) rec="review" ;;
         esac
@@ -86,6 +89,7 @@ if [ "$MODE" = plan ]; then
     printf '\n# proposed (re-run with --apply):\n'
     printf '  - systemctl disable --now dnf-makecache.timer        (~1m30 saved; already done if disabled)\n'
     printf '  - --akmods                                           (~1m22 saved; masks akmods.service; prebuild first)\n'
+    printf '  - --tuned                                            (~52s saved; masks the disabled-but-failing tuned.service)\n'
     printf '  - docker builder prune -f                            (reclaimable build cache)\n'
     printf '  - docker network prune -f                            (stale project networks/endpoints)\n'
     printf '  - --journal=cap                                       (SystemMaxUse=64M; keeps recent logs)\n'
@@ -98,6 +102,9 @@ systemctl is-enabled dnf-makecache.timer && run systemctl disable --now dnf-make
 if [ "$AKMODS" = "1" ]; then
     run systemctl mask --now akmods.service
     printf 'note: masked. Run `maint pre-update-guard --apply` before each kernel update so modules are prebuilt.\n'
+fi
+if [ "$TUNED" = "1" ]; then
+    run systemctl mask --now tuned.service
 fi
 if [ "$UNMASK" = "1" ]; then
     run systemctl unmask akmods.service
