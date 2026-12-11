@@ -87,10 +87,10 @@ verify() {
     bash "$VERIFY_HELPER"; rc=$?
     log "usb3-verify rc=$rc; services: $(systemctl is-active docker postgresql 2>&1 | tr '\n' ' ')"
     if [ "$rc" -eq 0 ]; then
-        log "PIVOT COMPLETE: sdc on USB-3, data on it."
-        rm -f "$PENDING"; systemctl disable "$UNIT" 2>&1
+        log "PIVOT COMPLETE: USB SSD ($SSD_UUID) on USB-3, data verified."
+        rm -f "$PENDING"; systemctl disable "$(basename "$UNIT")" 2>&1
     else
-        log "PENDING: sdc not on USB-3 yet. Remove the JMicron from the BLUE port, plug the sdc into it, reboot, then: maint pivot --verify"
+        log "PENDING: USB SSD ($SSD_UUID) not on USB-3 yet ($src). Plug it into the blue USB-3 port, reboot, then: maint pivot --verify"
     fi
     return "$rc"
 }

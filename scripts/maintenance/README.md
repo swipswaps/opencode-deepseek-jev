@@ -73,7 +73,9 @@ maint preflight               # read-only PASS/FAIL
 ## Verification
 
 - Syntax: `bash -n` across all shell scripts, `python3 -c 'ast.parse(...)'` for Python.
-- Telemetry: `scripts/check-script-telemetry.py <script>` → 0 findings.
+- Telemetry: `scripts/check-script-telemetry.py <script>` → 0 findings; for a
+  report, `--report <draft>` requires a verbatim `$ command` + ISO timestamp +
+  `exit=<code>` block (also enforced by `answer-audit.py --require-telemetry`).
 - Shellcheck: `shellcheck -S error` clean on the suite.
 - Data/USB: `scripts/usb3-verify.sh` (USB-3 5000M, `/mnt/nvme` on a USB disk,
   data present) and `check-invariants.sh`.

@@ -9,7 +9,11 @@ stall. This flags:
   - blocking `systemctl start` (no --no-block) with no nearby telemetry;
   - long ops (docker wait, .backup, dd, cp *.db) with no telemetry.
 
+  - a report (`--report FILE`) that has no verbatim evidence block: a line
+    `$ <command>`, an ISO timestamp, and an `exit=<code>` line together.
+
   python3 check-script-telemetry.py FILE
+  python3 check-script-telemetry.py --report REPORT.md
   python3 check-script-telemetry.py --self-test
 Exit 0 clean, 1 findings, 2 usage.
 """
@@ -24,6 +28,40 @@ RSYNC_PROG = re.compile(r"--info=progress2|--progress\b")
 BLOCKING_START = re.compile(r"\bsystemctl\s+(?:--user\s+)?start\b(?!.*--no-block)")
 LONGOP = re.compile(r"(\bdocker wait\b|\.backup\b|\bdd\s|cp\s+[^|]*\.db\b)")
 PROSE = re.compile(r"\blog\b.*(\bPASS\b|\brepaired\b)", re.I)
+V_CMD = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?\$\s+\S")
+V_TS = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+V_EXIT = re.compile(r"\b(?:exit|rc)\s*[=: ]\s*\d+\b", re.I)
+
+
+def verbatim_block_missing(text):
+    """Return '' if text has a `$ cmd` + timestamp + exit block, else the reason."""
+    if not any(V_CMD.match(line) for line in text.splitlines()):
+        return "no `$ command` line"
+    if not V_TS.search(text):
+        return "no timestamp (expected ISO like 2026-12-11T09:16:04-0500)"
+    if not V_EXIT.search(text):
+        return "no exit=<code> line"
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if V_CMD.match(line):
+            window = "\n".join(lines[max(0, i - 3):i + 61])
+            if V_TS.search(window) and V_EXIT.search(window):
+                return ""
+    return "command, timestamp, and exit are not within one block"
+
+
+def verbatim_report_findings(lines):
+    text = "\n".join(lines)
+    reason = verbatim_block_missing(text)
+    if not reason:
+        return []
+    line = 0
+    for n, candidate in enumerate(lines, 1):
+        if V_CMD.match(candidate):
+            line = n
+            break
+    return [(line, "no_verbatim_block",
+             "report lacks a '$ command' + timestamp + exit=<code> block: " + reason)]
 
 
 def scan(lines):
@@ -70,6 +108,29 @@ def self_test():
     if scan(good):
         print("  FAIL good produced findings:", scan(good))
         fails += 1
+
+    report_bad = ["Result: PASS, everything fine."]
+    report_no_exit = [
+        "=== run 2026-12-11T09:16:04-0500 ===",
+        "[2026-12-11T09:16:04-0500] $ lsusb -t",
+        "  Port 1: uas, 5000M",
+    ]
+    report_good = [
+        "=== run 2026-12-11T09:16:04-0500 ===",
+        "[2026-12-11T09:16:04-0500] $ lsusb -t",
+        "  Port 1: uas, 5000M",
+        "[2026-12-11T09:16:07-0500]   exit=0",
+    ]
+    if not verbatim_report_findings(report_bad):
+        print("  FAIL report_bad should need a verbatim block")
+        fails += 1
+    if not verbatim_report_findings(report_no_exit):
+        print("  FAIL report_no_exit should be flagged (missing exit)")
+        fails += 1
+    if verbatim_report_findings(report_good):
+        print("  FAIL report_good produced findings:", verbatim_report_findings(report_good))
+        fails += 1
+
     print("check-script-telemetry: self-test", "PASS" if fails == 0 else "FAIL")
     return 0 if fails == 0 else 1
 
@@ -77,6 +138,17 @@ def self_test():
 def main(argv):
     if "--self-test" in argv:
         return self_test()
+    if len(argv) == 2 and argv[0] == "--report":
+        try:
+            lines = open(argv[1], encoding="utf-8", errors="replace").read().splitlines()
+        except OSError as exc:
+            print("error:", exc, file=sys.stderr)
+            return 2
+        findings = verbatim_report_findings(lines)
+        for line, kind, reason in findings:
+            print("# report telemetry line %d: %s: %s" % (line, kind, reason))
+        print("# report telemetry: %d finding(s)" % len(findings))
+        return 1 if findings else 0
     if len(argv) != 1 or argv[0].startswith("-"):
         print(__doc__.strip(), file=sys.stderr)
         return 2

@@ -50,7 +50,7 @@ JMicron disk is left untouched as rollback.
   the A6 CPU are the floor. `akmods --force` prebuild helps; USB-3 already helps.
 - `apply-fstab-nofail.sh` / `verify-fstab-nofail.sh` — still reference the old
   JMicron UUID; do not run them after the pivot.
-- Fedora 25 on the SSD — end-of-life; it is only a filesystem, never booted.
+- Fedora 25 on the SSD — end-of-life; it is only a filesystem, not booted.
 - Probe live-DOM — SKIP until a CDP browser is started (`CDP_PORT`).
 
 ## Next steps (ranked)
@@ -112,3 +112,70 @@ OpenCode (<https://opencode.ai/docs>, and PR #58227 cited by `recover.sh`).
 
 The boot-efi/UUID repair, the akmods/docker boot-time work, the CDP browser for
 the probe's live DOM, and any Fedora 25 use are not done here.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-12-09-ws24-usb3-recovery.md
+3edd4585a28159aaaedbe7ea4adb457754ea0387 2026-12-09T23:20:26-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-12-09-ws24-usb3-recovery.md
+114
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ bash scripts/usb3-verify.sh
+=== usb3-verify start 2026-12-11T09:55:32-0500 host=ws24 user=owner ===
+[2026-12-11T09:55:32-0500] $ lsusb -t
+/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=ehci-pci/4p, 480M
+    |__ Port 003: Dev 002, If 0, Class=Video, Driver=uvcvideo, 480M
+    |__ Port 003: Dev 002, If 1, Class=Video, Driver=uvcvideo, 480M
+/:  Bus 002.Port 001: Dev 001, Class=root_hub, Driver=ohci-pci/4p, 12M
+    |__ Port 001: Dev 002, If 0, Class=Human Interface Device, Driver=usbhid, 1.5M
+/:  Bus 003.Port 001: Dev 001, Class=root_hub, Driver=ehci-pci/4p, 480M
+/:  Bus 004.Port 001: Dev 001, Class=root_hub, Driver=ohci-pci/4p, 12M
+/:  Bus 005.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/2p, 480M
+/:  Bus 006.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/2p, 5000M
+    |__ Port 001: Dev 002, If 0, Class=Mass Storage, Driver=uas, 5000M
+[2026-12-11T09:55:32-0500]   exit=0
+link:     |__ Port 001: Dev 002, If 0, Class=Mass Storage, Driver=uas, 5000M
+[2026-12-11T09:55:32-0500] PASS  USB mass storage on USB-3 (5000M)
+[2026-12-11T09:55:32-0500] $ findmnt -no SOURCE,UUID,FSTYPE -T /mnt/nvme
+/dev/sdb3[/@opencode] b481d3f6-a121-491b-a19e-fb6d31b78c9b btrfs
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ lsblk -no PKNAME /dev/sdb3
+sdb
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ lsblk -no TRAN /dev/sdb
+usb
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] PASS  /mnt/nvme is on a USB disk (/dev/sdb3)
+[2026-12-11T09:55:32-0500] $ ls -ld /mnt/nvme/docker
+drwx--x---. 1 root root 154 Dec 10 22:14 /mnt/nvme/docker
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] PASS  docker data-root present
+[2026-12-11T09:55:32-0500] $ ls -ld /mnt/nvme/firefox/profile
+drwx------. 1 owner owner 790 Dec  5 16:11 /mnt/nvme/firefox/profile
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] PASS  firefox profile present
+[2026-12-11T09:55:32-0500] $ ls -ld /mnt/nvme/pgsql-data
+drwx------. 1 postgres postgres 956 Dec 11 00:00 /mnt/nvme/pgsql-data
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] PASS  postgres data present
+[2026-12-11T09:55:32-0500] $ readlink /home/owner/.local/share/opencode
+/mnt/nvme/opencode-data
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] PASS  opencode DB on SSD
+[2026-12-11T09:55:32-0500] result: PASS (0 failed)
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the ws24 USB-3 pivot to a JMS578 SATA SSD, the maintenance/recovery suite that brings the stack up, and a measured boot time of 8m14s (down from 10m49).
+
+What will fail: `boot-efi.mount` still times out ~35 s because the ESP is not mounting, so the next kernel/GRUB update can fail until the fstab/ESP is fixed; the live-DOM probe stays SKIP until a CDP browser is started.
+
+Source: https://docs.kernel.org/usb/mass-storage.html
+
+Outstanding: fix `boot-efi.mount` and re-measure, prebuild `akmods` and trim the Docker auto-start set, run the first-boot validation (`systemctl --failed`, `maint preflight`, `usb3-verify`, `maint pivot --status`), and start a CDP browser for the live-DOM probe.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-12-09-ws24-usb3-recovery.md --require-telemetry --strict`; expected exit=0.

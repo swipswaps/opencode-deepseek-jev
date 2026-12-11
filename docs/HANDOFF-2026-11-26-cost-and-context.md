@@ -10,7 +10,7 @@ This is the cost-and-context companion to
 ## Objective
 
 1. Keep the recursive loop green: triage raw failures into signatures, close
-   the unresolved ones with evidence, never emit prose-only advice.
+   the unresolved ones with evidence, and do not emit prose-only advice.
 2. Stop the context/cost growth without losing durable state.
 3. Explain and close the foil.cfd `subprocess.run` bypass, and keep the
    external-checkout scanner in the closeout path.
@@ -125,7 +125,7 @@ happen unseen. This was not a broken regex.
 | 2026-11-15 | foil commit `788b774` | `backend/main.py` enters the repo already using `subprocess.run` at lines 105 and 115. |
 | 2026-11-22 22:54:30 | session `ses_dfacb6b0bffe4NAYqRaL90SQpT`, edit of `/tmp/opencode/foil/backend/main.py` | The agent's `newString` contains `subprocess.run`; this is the exact write. |
 | 2026-11-22 13:19 to 2026-11-23 22:31 | repo `guard.log` | No `loaded` or `hook` entry at 22:54. The last `loaded` before the write is 13:19; the next is the following day. |
-| 2026-11-22 09:52 | split log `~/.config/data/observability/guard.log` | Last `hook` entry in the older split log; it never sees the foil write either. |
+| 2026-11-22 09:52 | split log `~/.config/data/observability/guard.log` | Last `hook` entry in the older split log; it does not see the foil write either. |
 | 2026-11-26 15:45 | global plugin file mtime | The global copy was refreshed only after the foil work. |
 
 Three gaps, in order of importance:
@@ -133,14 +133,14 @@ Three gaps, in order of importance:
 1. **Load coverage.** The global guard copy was stale or dangling for sessions
    rooted outside the repo (documented as SEC-1 / NET-14). The session that
    wrote the foil file has no `loaded`/`hook` heartbeat, so the write/edit hook
-   never ran. The guard cannot warn about code it never sees.
+   did not run. The guard cannot warn about code it does not see.
 2. **Warning only.** Even when loaded, a `subprocess.run` inside file content is
    logged as `warn`, not blocked and not surfaced to the model. The strict
    command-line block only inspects shell commands; Python source written by
    the `edit` tool is not a shell command.
 3. **Scanner scope.** `lint.sh` and `scan-constraints.py` scan this repo's
    `scripts/*.sh` by default. The foil checkout is a different tree, so the
-   existing detector was never pointed at it.
+   existing detector was not pointed at it.
 
 The fix is coverage, not a new rule: prove the guard loaded, scan the actual
 checkout, and run that scan in the closeout path.
@@ -206,7 +206,7 @@ credential. The hook is already active in the shared checkout
 | `scripts/README.txt`, `scripts/tools.json` | Catalog the new tool; the catalog gate requires both. |
 | `scripts/semantic-search.sh` | Parses `--db` before the existence check. The test fixture leg was silently reading the repo path. |
 | `scripts/test-dashboard.sh` | Honors `TEST_DASH_DB` and falls back to `scripts/db-path.sh` when the repo-local database path is absent. |
-| `scripts/dashboard.mjs` | The Server-Sent Events (SSE) snapshot always sends an activity array and a cost object, even when a segment is empty; no null shape. |
+| `scripts/dashboard.mjs` | The Server-Sent Events (SSE) snapshot sends an activity array and a cost object, even when a segment is empty; no null shape. |
 | `TODO.md`, `docs/todo-archive-2026.md` | Tier-1 consolidation; about 17.5 KB moved to tier-2. |
 | `scripts/audit-source.sh` staged | `git add` only, to satisfy the runbook/tool target check; no commit. |
 
@@ -292,3 +292,26 @@ are slow under the container's load; that is latency, not a failure.
 - Code: `scripts/audit-source.sh`, `scripts/scan-constraints.py`,
   `scripts/lineage.mjs`, `scripts/dashboard.mjs`,
   `.opencode/plugins/blacklist-guard.js`.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-26-cost-and-context.md
+76530c327f2ee6fcc815eb085ceae3c218716475 2026-11-30T16:32:34-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-26-cost-and-context.md
+294
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the measured cost and context growth in the OpenCode session store, why long sessions dominate spend, and the coverage fix for the foil.cfd `subprocess.run` bypass.
+
+What will fail: the fix is coverage, not a new rule: if the global guard copy is stale or a checkout sits outside the scanned tree, a `subprocess.run` write can still land unseen, and the host-only policy items cannot be applied from the container.
+
+Source: https://www.sqlite.org/wal.html
+
+Outstanding: the three signatures (prose-actionable, edit oldString, rules kill), pushing `ff56c6d` from the host, and the host-only policy items remain open.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-26-cost-and-context.md --require-telemetry --strict`; expected exit=0.

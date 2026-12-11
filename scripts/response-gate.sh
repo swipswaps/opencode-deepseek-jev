@@ -14,7 +14,7 @@ cp "$DRAFT" "$HOSTDRAFT" || { printf 'cannot stage draft on host\n' >&2; exit 2;
 fails=0
 run() { printf '\n== %s ==\n' "$*"; "$@" || fails=$((fails + 1)); }
 
-run python3 "$REPO/scripts/answer-audit.py" --text "$HOSTDRAFT" --strict
+run python3 "$REPO/scripts/answer-audit.py" --text "$HOSTDRAFT" --strict --require-telemetry
 run python3 "$REPO/scripts/check-command-paths.py" --target host "$HOSTDRAFT"
 run python3 "$REPO/scripts/check-placeholders.py" --file "$HOSTDRAFT"
 run python3 "$REPO/scripts/check-actionable.py" "$HOSTDRAFT"
@@ -23,6 +23,7 @@ run bash "$REPO/scripts/host-preflight.sh"
 
 # Completeness contract for any draft that contains commands/actions.
 if rg -q -e '```' -e 'sudo ' -e 'systemctl ' -e 'docker ' -e 'maint ' "$HOSTDRAFT"; then
+    run python3 "$REPO/scripts/check-script-telemetry.py" --report "$HOSTDRAFT"
     if ! rg -qi 'what will fail|will fail|failure mode' "$HOSTDRAFT"; then
         printf '\n# gate: missing "What will fail" section\n'; fails=$((fails + 1))
     fi

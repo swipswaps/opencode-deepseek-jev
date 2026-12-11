@@ -73,9 +73,9 @@ if ! mountpoint -q "$M"; then
     log "$M not mounted; trying mount (retry 3)"
     for i in 1 2 3; do mount "$M" 2>&1 | tee -a "$LOG" && break; sleep 2; done
 fi
-mountpoint -q "$M" || die "not mounted. Check the USB cable/port (JMS583); do NOT mkdir the symlink target (PR #58227)."
+mountpoint -q "$M" || die "not mounted. Check the USB cable/port/enclosure; do NOT mkdir the symlink target (PR #58227)."
 SRC=$(findmnt -no SOURCE -T "$M")
-UUID_NOW=$(blkid -s UUID -o value "$SRC" 2>&1)
+UUID_NOW=$(findmnt -no UUID -T "$M" 2>&1)
 UUID_FS=$(awk '$2=="/mnt/nvme" && $1 ~ /^UUID=/{sub("UUID=","",$1); print $1; exit}' /etc/fstab)
 log "mount source=$SRC uuid=$UUID_NOW fstab=$UUID_FS"
 [ "$UUID_NOW" = "$UUID_FS" ] || die "UUID mismatch (stale mount?); unmount and retry. Not creating target."

@@ -4,10 +4,11 @@
 The checkers existed but nothing ran them on what the operator actually reads.
 This extracts the last assistant text from the opencode DB (or reads --text),
 runs check-actionable.py and check-command-paths.py --target host, and exits
-non-zero on findings. It also runs answer-audit.py advisory on every final, so
-the evidence contract (measured claim, source, what will fail, plain language,
-verification) is checked automatically. Run it before a handoff or at closeout.
-For a blocking answer-contract check use `answer-audit.py --text DRAFT --strict`.
+non-zero on findings. It also runs answer-audit.py --strict --require-telemetry,
+so the full evidence contract (measured claim, source, what will fail, plain
+language, outstanding items, verification, and a verbatim `$ command` +
+timestamp + `exit=<code>` block) is BLOCKING: a reply that does not carry the
+contract fails by definition.
 
   python3 scripts/response-gate.py                 # latest session
   python3 scripts/response-gate.py --session ses_...
@@ -169,21 +170,24 @@ def path_findings(root, text_path):
 
 
 def answer_findings(root, text_path):
-    """Advisory evidence-contract check (scripts/answer-audit.py).
+    """Blocking evidence-contract check (scripts/answer-audit.py).
 
-    It never changes this gate's exit code: the answer contract is checked and
-    printed on every final, but a missing source is a review note, not a
-    command-safety failure. Run answer-audit.py --strict to make it blocking.
+    Runs answer-audit.py --strict --require-telemetry: a reply that lacks the
+    full contract (measurement, source, what will fail, plain language,
+    outstanding items, verification, and a verbatim `$ command` + timestamp +
+    `exit=<code>` block) is a failure, not a review note.
     """
     script = os.path.join(root, "scripts", "answer-audit.py")
     if not os.path.isfile(script):
         return [], 0
-    _rc, out, err = run_checker([script, "--json", "--text"], text_path)
+    rc, out, err = run_checker(
+        [script, "--json", "--strict", "--require-telemetry", "--text"], text_path)
     try:
         data = json.loads(out)
-        return data.get("findings", []), 0
+        return data.get("findings", []), rc
     except ValueError:
-        return [{"line": 0, "kind": "unreadable", "reason": (out or err).strip()[:160]}], 0
+        return [{"line": 0, "kind": "unreadable",
+                 "reason": (out or err).strip()[:160]}], 1
 
 
 def gate(text, root):
@@ -194,7 +198,7 @@ def gate(text, root):
             fh.write(text)
         a, a_rc = actionable_findings(root, tmp)
         p, p_rc = path_findings(root, tmp)
-        q, _q_rc = answer_findings(root, tmp)
+        q, q_rc = answer_findings(root, tmp)
     finally:
         if tmp:
             try:
@@ -210,9 +214,9 @@ def gate(text, root):
         print("# answer-audit line %s: %s: %s" % (f.get("line"), f.get("kind"), f.get("reason")))
     for f in ps:
         print("# paste line %s: %s" % (f.get("line"), f.get("reason")))
-    print("# response-gate: %d finding(s), %d advisory (answer-audit)" %
-          (len(a) + len(p) + len(ps), len(q)))
-    return 1 if (a_rc or p_rc or ps) else 0
+    print("# response-gate: %d finding(s), %d blocking (answer-audit)" %
+          (len(a) + len(p) + len(ps) + len(q), len(q)))
+    return 1 if (a_rc or p_rc or ps or q or q_rc) else 0
 
 
 def self_test():
@@ -244,6 +248,29 @@ def self_test():
         if got != want:
             fails += 1
             print("  FAIL %s (got %d, want %d)" % (name, got, want))
+        else:
+            print("  PASS %s" % name)
+    # The full answer contract is blocking: no contract => failure.
+    bad_answer = "The disk is fine.\n"
+    good_answer = (
+        "Measured 0 failed at 2026-12-11T09:58:54-0500. "
+        "In plain terms this is a smoke test. What will fail: nothing. "
+        "Outstanding: none; keep the backup. Verify: run `true`; expected exit=0. "
+        "Source: https://man7.org/linux/man-pages/man1/true.1.html\n\n"
+        "[2026-12-11T09:58:54-0500] $ true\n"
+        "[2026-12-11T09:58:54-0500]   exit=0\n"
+    )
+    for name, text, want_fail in (("non-contract reply blocked", bad_answer, True),
+                                  ("contract-complete reply accepted", good_answer, False)):
+        fd, path = tempfile.mkstemp(prefix="rg-answer-", suffix=".md", dir="/tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        _q, rc = answer_findings(root, path)
+        os.unlink(path)
+        got_fail = rc != 0
+        if got_fail != want_fail:
+            fails += 1
+            print("  FAIL %s (rc=%d)" % (name, rc))
         else:
             print("  PASS %s" % name)
     # DB extraction on a minimal fixture.

@@ -357,7 +357,18 @@ answer-audit.py
     Audits an operator-facing answer for the delivery rules: measure-before-
     assert, source citation, "what will fail", plain language, and a
     verification line. --self-test proves the detectors; --json for machines.
+    --require-telemetry additionally fails a report that lacks a verbatim
+    evidence block (a `$ <command>` line, an ISO timestamp, and an `exit=<code>`
+    line together) — this is the check the 2026-12-09 corpus kept asking for.
     Companion to response-gate.py (which enforces the final message contract).
+
+check-script-telemetry.py
+    Flags scripts that can stall with zero telemetry (silent wait loops,
+    rsync without progress, blocking systemctl start, long ops) and prose-only
+    state lines. `--report FILE` applies the same evidence rule to a report:
+    it fails unless the report shows a `$ <command>` + ISO timestamp +
+    `exit=<code>` block. `--self-test` proves both modes; response-gate.sh runs
+    --report on any command-bearing draft.
 
 audit-tool-calls.py
     Audits the agent's own runtime tool calls (read-only from opencode.db) for

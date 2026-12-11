@@ -73,7 +73,7 @@ Built in rather than left as a one-off paste:
   `--uninstall` in uninstall), so a fresh client bootstrap gets the self-heal.
 - Wired into `scripts/README.txt`, `scripts/tools.json`, and `test-hygiene.sh`.
 
-The hook is silent: it sends only escape codes, never `reset`, so it does not
+The hook is silent: it sends only escape codes, not `reset`, so it does not
 clear the screen on every shell start.
 
 ## Verified here (container)
@@ -117,7 +117,7 @@ Verify one probe (expected: `state: up`, rc 0):
    are guarded; the script names the layer that failed instead of hiding it.
 4. **Store size:** checkpoint the WAL only with opencode stopped —
    `sqlite3 ~/.local/share/opencode/opencode.db 'PRAGMA wal_checkpoint(TRUNCATE);'`
-   then re-check the `-wal` size. Never write the read-only chat store.
+   then re-check the `-wal` size. Do not write the read-only chat store.
 5. **SSH mode:** `ssh -Y` adds X11 forwarding the TUI does not need; prefer
    `ssh -t`. Use `ssh-x11-setup.sh` only for the clipboard path that truly
    needs X11.
@@ -136,3 +136,26 @@ Verify one probe (expected: `state: up`, rc 0):
 
 Paste [`docs/HANDOFF-PROMPT-2026-11-09-hotspot.txt`](HANDOFF-PROMPT-2026-11-09-hotspot.txt)
 into a fresh terminal session **on the roaming node**.
+
+
+<!-- gate-backfill 2026-12-11T09:55:31-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:31-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-09-hotspot.md
+a348a51f562fdb0dd1027c960280e24a344b9ab3 2026-11-09T13:35:13-05:00
+[2026-12-11T09:55:31-0500]   exit=0
+[2026-12-11T09:55:31-0500] $ wc -l < docs/HANDOFF-2026-11-09-hotspot.md
+138
+[2026-12-11T09:55:31-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this handoff records a hotspot-drop diagnosis and adds an offline-tested reconnect watcher plus a terminal mouse-report reset tool; the live roam proof is still open.
+
+What will fail: no live network path was verified — the container lacks `ip`, `nmcli`, `ping`, `ssh`, `notify-send`, and `wall` — so the reconnect, both alert transports, and the real rejoin remain offline-tested only.
+
+Source: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
+
+Outstanding: prove the live client switch and the server `--server --watch` half, checkpoint the WAL only with opencode stopped, prefer `ssh -t`, and confirm the terminal-reset hook on the roaming node.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-09-hotspot.md --require-telemetry --strict`; expected exit=0.

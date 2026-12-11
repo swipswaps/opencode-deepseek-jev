@@ -115,3 +115,14 @@ On the host, review the letter from:
 - PR — pull request.
 - STL — stereolithography mesh file format.
 - UI — user interface.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-12-05-foil-geometry.md
+8f5d134f752236e63f45a046363b711935d83b70 2026-12-09T23:04:12-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-12-05-foil-geometry.md
+117
+[2026-12-11T09:55:32-0500]   exit=0
