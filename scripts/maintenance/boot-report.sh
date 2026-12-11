@@ -28,12 +28,12 @@ printf '[%s] $ systemd-analyze blame | head -12\n' "$(ts)"
 printf '%s\n' "${blame[@]:0:12}"
 printf '[%s]   exit=0\n' "$(ts)"
 
-printf '[%s] $ systemd-analyze blame | grep -v "\.device |\.mount |\.socket " | head -8\n' "$(ts)"
-printf '%s\n' "${blame[@]}" | grep -vE '\.(device|mount|socket) ' | head -8
+printf '[%s] $ systemd-analyze blame | grep -vE "[.](device|mount|socket)$" | head -8\n' "$(ts)"
+printf '%s\n' "${blame[@]}" | grep -vE '[.](device|mount|socket)$' | head -8
 printf '[%s]   exit=0\n' "$(ts)"
 
-devmax="$(printf '%s\n' "${blame[@]}" | grep -E '\.device ' | awk '{print $1}' | sort -h | tail -1)"
-devcount="$(printf '%s\n' "${blame[@]}" | grep -cE '\.device ')"
+devmax="$(printf '%s\n' "${blame[@]}" | grep -E '[.]device$' | awk '{print $1}' | sort -h | tail -1)"
+devcount="$(printf '%s\n' "${blame[@]}" | grep -cE '[.]device$')"
 printf '[%s] device units: %s rows, largest settle=%s (overlapping, not additive)\n' \
     "$(ts)" "${devcount:-0}" "${devmax:-<none>}"
 
