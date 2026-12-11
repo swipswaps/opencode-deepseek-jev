@@ -19,6 +19,7 @@ run() {
 printf '=== maint boot-report %s host=%s ===\n' "$(ts)" "$(hostname)"
 printf '# blame = per-unit initialization wall time (self), not CPU and not the causal path.\n'
 printf '# dev-*.device rows share one udev settle; use critical-chain for causation.\n'
+printf '# figures are from the previous boot; boot-tune changes take effect after a reboot.\n'
 
 run systemd-analyze
 run systemd-analyze critical-chain

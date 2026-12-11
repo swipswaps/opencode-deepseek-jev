@@ -3,7 +3,8 @@
 #
 #   maint boot-tune                          # read-only plan
 #   sudo maint boot-tune --apply             # disable dnf-makecache timer; prune docker build cache + unused networks
-#   sudo maint boot-tune --apply --journal=volatile   # also stop the 45 s journal flush (LOSS: no logs across reboot)
+#   sudo maint boot-tune --apply --journal=cap        # keep recent logs, cap at 64M (cuts the 45 s flush)
+#   sudo maint boot-tune --apply --journal=volatile   # stop the flush entirely (LOSS: no logs across reboot)
 #
 # Causes this addresses (see `maint boot-report`):
 #   dnf-makecache  ~1m30  -> disabled timer
@@ -16,6 +17,7 @@ for a in "$@"; do
     case "$a" in
         --apply) MODE=apply ;;
         --journal=volatile) JOURNAL=volatile ;;
+        --journal=cap) JOURNAL=cap ;;
     esac
 done
 if [ "$MODE" = apply ] && [ "$(id -u)" -ne 0 ]; then
@@ -42,22 +44,28 @@ run docker network ls
 if [ "$MODE" = plan ]; then
     printf '\n# proposed (re-run with --apply):\n'
     printf '  - systemctl disable --now dnf-makecache.timer        (~1m30 saved)\n'
-    printf '  - docker builder prune -f                            (986 cache entries / 17.7 GB)\n'
+    printf '  - docker builder prune -f                            (reclaimable build cache)\n'
     printf '  - docker network prune -f                            (stale project networks/endpoints)\n'
-    printf '  - --journal=volatile                                  (45 s flush; loses logs across reboot)\n'
+    printf '  - --journal=cap                                       (SystemMaxUse=64M; keeps recent logs, cuts flush)\n'
+    printf '  - --journal=volatile                                  (removes the flush; no logs across reboot)\n'
     printf 'result: PLAN (no changes)\n'
     exit 0
 fi
 
 systemctl is-enabled dnf-makecache.timer && run systemctl disable --now dnf-makecache.timer
 
-if [ "$JOURNAL" = volatile ]; then
+if [ "$JOURNAL" = volatile ] || [ "$JOURNAL" = cap ]; then
     confdir=/etc/systemd/journald.conf.d
     conf="$confdir/10-boot-tune.conf"
     mkdir -p "$confdir"
     [ -f "$conf" ] && cp -a "$conf" "$conf.bak.$(date +%Y%m%d-%H%M%S)"
-    printf '[Journal]\nStorage=volatile\n' > "$conf"
+    if [ "$JOURNAL" = volatile ]; then
+        printf '[Journal]\nStorage=volatile\n' > "$conf"
+    else
+        printf '[Journal]\nSystemMaxUse=64M\n' > "$conf"
+    fi
     run systemctl restart systemd-journald
+    [ "$JOURNAL" = cap ] && run journalctl --vacuum-size=64M
 fi
 
 run docker builder prune -f
