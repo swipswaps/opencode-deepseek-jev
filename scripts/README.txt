@@ -350,8 +350,11 @@ lint.sh
 scan-constraints.py
     Classifier-backed scan of shell scripts for the blacklist (sed,
     2>/dev/null, rm -rf, set -e, exit 1, subprocess.run, bare kill), reporting
-    each match as code/string/comment and failing only on code. lint.sh runs it
-    on scripts/*.sh (archive excluded).
+    each match as code/string/comment and failing only on code. A tracked
+    baseline (scripts/scan-constraints.baseline, "file|pattern|count") keeps
+    known legacy `exit 1` sites from failing while any NEW hit still fails;
+    --no-baseline shows the raw set. lint.sh runs it on scripts/**/*.sh
+    (archive excluded).
 
 answer-audit.py
     Audits an operator-facing answer for the delivery rules: measure-before-

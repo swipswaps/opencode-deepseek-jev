@@ -37,8 +37,8 @@ case "$MODE" in
     apply)
         bt="$USERJS.bak.$(date +%Y%m%d-%H%M%S)"
         if [ -f "$USERJS" ]; then cp -a "$USERJS" "$bt" || { printf 'backup failed\n' >&2; exit 1; }; fi
-        if ! grep -q 'browser.cache.disk.enable' "$USERJS" 2>/dev/null; then printf 'user_pref("browser.cache.disk.enable", false);\n' >> "$USERJS"; fi
-        if ! grep -q 'browser.cache.disk.capacity' "$USERJS" 2>/dev/null; then printf 'user_pref("browser.cache.disk.capacity", 0);\n' >> "$USERJS"; fi
+        if [ ! -f "$USERJS" ] || ! grep -q 'browser.cache.disk.enable' "$USERJS"; then printf 'user_pref("browser.cache.disk.enable", false);\n' >> "$USERJS"; fi
+        if [ ! -f "$USERJS" ] || ! grep -q 'browser.cache.disk.capacity' "$USERJS"; then printf 'user_pref("browser.cache.disk.capacity", 0);\n' >> "$USERJS"; fi
         printf 'updated %s (backup %s). Restart Firefox to apply.\n' "$USERJS" "$bt"
         ;;
     revert)

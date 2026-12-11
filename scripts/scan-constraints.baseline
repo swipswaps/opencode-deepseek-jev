@@ -1,0 +1,22 @@
+# scan-constraints baseline — tracked pre-existing debt (recorded 2026-12-11).
+# Format: <relpath>|<pattern>|<count>. New code hits beyond these counts fail.
+# Every entry here is the legacy `exit 1` error-path style; the RULES #101
+# sanctioned fix is a main() wrapper. Burn down by lowering/removing entries.
+maintenance/boot-guard.sh|exit 1|7
+docker-cleanup-runner.sh|exit 1|5
+docker-cleanup-inventory.sh|exit 1|5
+maintenance/wizard-v8.sh|exit 1|3
+maintenance/wizard-v7.sh|exit 1|3
+maintenance/wizard-v6.sh|exit 1|3
+maintenance/wizard-v5.sh|exit 1|3
+maintenance/wizard-v4.sh|exit 1|3
+maintenance/wizard-v3.sh|exit 1|3
+firefox-cache-off.sh|exit 1|3
+maintenance/ssh-harden-server.sh|exit 1|2
+maintenance/firewalld-fix.sh|exit 1|2
+stop-mothballed-containers.sh|exit 1|1
+move-opencode-db.sh|exit 1|1
+maintenance/recover.sh|exit 1|1
+maintenance/pivot-usb3ssd.sh|exit 1|1
+maintenance/migrate-storage.sh|exit 1|1
+lifecycle-watch.sh|exit 1|1

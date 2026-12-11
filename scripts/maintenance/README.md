@@ -134,3 +134,6 @@ maint preflight               # read-only PASS/FAIL
 - Fedora 25 on the SSD is end-of-life; it is only a filesystem, not booted.
 - `apply-fstab-nofail.sh` / `verify-fstab-nofail.sh` still reference the old
   JMicron UUID — do not run them after the pivot.
+- Lint: `scripts/lint.sh` is green; 48 legacy `exit 1` sites are tracked in
+  `scripts/scan-constraints.baseline` (any new one still fails), and
+  `firefox-cache-off.sh` no longer uses `2>/dev/null`.
