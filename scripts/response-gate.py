@@ -222,7 +222,10 @@ def gate(text, root):
 def self_test():
     root = repo_root()
     fails = 0
-    bad = "- Apply the policy.\n```bash\npython3 /workspace/scripts/x.py\n```\n"
+    # A bare action bullet with no command is rejected by check-actionable on
+    # any host (do not rely on /workspace path detection, which is host-config
+    # dependent and false-passes in CI).
+    bad = "- Apply the policy.\n\nThe command is omitted.\n"
     good = "- Move the file.\n\n```bash\nmv a b\n```\n"
     for name, text, want in (("bad draft is rejected", bad, 1), ("good draft is clean", good, 0)):
         fd, path = tempfile.mkstemp(prefix="rg-selftest-", suffix=".md", dir="/tmp")

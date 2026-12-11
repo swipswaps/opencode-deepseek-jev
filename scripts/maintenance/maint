@@ -14,6 +14,7 @@
 #   maint disconnect [--poweroff]   # stop all /mnt/nvme users, umount, safe to unplug
 #   maint reconnect                 # mount /mnt/nvme and start services
 #   maint recover [--boot]          # reset docker start-limit, start docker + web (root)
+#   maint pre-update-guard [--apply]  # verify ESP/boot mounted + prebuild akmods before a kernel update
 #   maint boot-guard --plan|--apply|--remove  # boot-time retry-after-mount recovery
 #   maint wizard [--check]  # ONE guided walkthrough (self-elevates); --check = state + steps
 #   maint firewalld --plan|--status|--deep|--disable|--after-docker|--revert  # durable boot-timeout fix
@@ -154,6 +155,9 @@ case "$cmd" in
         ;;
     recover)
         exec bash "$SUITE_DIR/recover.sh" "$@"
+        ;;
+    pre-update-guard)
+        exec bash "$SUITE_DIR/pre-update-guard.sh" "$@"
         ;;
     boot-guard)
         exec bash "$SUITE_DIR/boot-guard.sh" "$@"

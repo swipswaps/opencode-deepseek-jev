@@ -38,6 +38,7 @@ after a boot where the USB disk is late, and the migration must be reversible.
 
 ```
 maint recover                 # full stack, mount gate -> bind -> pg -> containerd/docker -> web -> syswatch
+maint pre-update-guard        # before a kernel/GRUB update: ESP + /boot mounted, akmods built (--apply builds)
 maint pivot                   # guided migration to the USB-3 SSD (prompts for the physical swap)
 maint pivot --status          # pending / mount / USB / recent log
 maint pivot --verify          # after boot: sdc on USB-3, /mnt/nvme, data, services

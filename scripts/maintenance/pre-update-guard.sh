@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# pre-update-guard.sh — before a kernel/GRUB update, prove the ESP and /boot are
+# mounted and prebuild the out-of-tree akmods so the next boot does not build.
+#
+#   maint pre-update-guard            # read-only plan (no sudo)
+#   sudo maint pre-update-guard --apply   # prebuild akmods (self-elevates)
+#
+# The 2026-12-09 handoff's residual risk: a kernel/GRUB update while the SMR disk
+# is still enumerating can miss the ESP. This checks the real mount state first.
+set -u
+MODE=plan
+[ "${1:-}" = "--apply" ] && MODE=apply
+if [ "$MODE" = apply ] && [ "$(id -u)" -ne 0 ]; then
+    exec sudo bash "$(readlink -f "$0")" --apply
+fi
+ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+fails=0
+p() { printf '[%s] PASS  %s\n' "$(ts)" "$*"; }
+f() { printf '[%s] FAIL  %s\n' "$(ts)" "$*"; fails=$((fails + 1)); }
+run() {
+    printf '[%s] $ %s\n' "$(ts)" "$*"
+    "$@"
+    local rc=$?
+    printf '[%s]   exit=%s\n' "$(ts)" "$rc"
+    return "$rc"
+}
+
+printf '=== pre-update-guard %s mode=%s host=%s kernel=%s ===\n' \
+    "$(ts)" "$MODE" "$(hostname)" "$(uname -r)"
+
+mountpoint -q /boot/efi && p "/boot/efi mounted" || f "/boot/efi not mounted — mount it before a kernel/GRUB update"
+mountpoint -q /boot && p "/boot mounted" || f "/boot not mounted"
+run findmnt -no SOURCE,FSTYPE /boot
+run findmnt -no SOURCE,FSTYPE /boot/efi
+
+extra="/lib/modules/$(uname -r)/extra"
+if [ -d "$extra" ] && [ -n "$(find "$extra" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+    p "akmods built for $(uname -r)"
+else
+    f "no akmods in $extra — run: maint pre-update-guard --apply"
+fi
+run ls "$extra"
+
+if [ "$MODE" = apply ]; then
+    if command -v akmods; then
+        run akmods --force || f "akmods --force failed"
+        run ls "$extra"
+    else
+        f "akmods is not installed"
+    fi
+fi
+
+printf '[%s] result: %s (%d failed)\n' \
+    "$(ts)" "$([ "$fails" -eq 0 ] && echo PASS || echo FAIL)" "$fails"
+exit "$fails"
