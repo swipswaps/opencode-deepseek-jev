@@ -23,6 +23,10 @@ printf 'TERM=%s VTE_VERSION=%s COLORTERM=%s XDG_SESSION_TYPE=%s DISPLAY=%s WAYLA
 printf 'TMUX=%s STY=%s KITTY_WINDOW_ID=%s WEZTERM_PANE=%s ALACRITTY_SOCKET=%s\n' \
     "${TMUX:-<unset>}" "${STY:-<unset>}" "${KITTY_WINDOW_ID:-}" "${WEZTERM_PANE:-}" "${ALACRITTY_SOCKET:-}"
 
+if [ ! -t 1 ] || [ "${TERM:-}" = "dumb" ]; then
+    printf 'WARNING: not an interactive GUI terminal (TERM=%s, tty=%s). Run this in the stuck terminal on the client (10.100.0.1), not on ws24.\n' "${TERM:-}" "$(tty 2>&1)"
+fi
+
 printf '\n== terminal / tui processes ==\n'
 ps -u "$(id -u)" -o pid,ppid,tty,comm,args 2>&1 \
     | grep -Ei 'xfce4-terminal|gnome-terminal|tilix|kitty|alacritty|wezterm|konsole|xterm|tmux|screen|opencode|less|htop|vim' \
