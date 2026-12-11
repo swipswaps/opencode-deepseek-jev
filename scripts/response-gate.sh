@@ -19,7 +19,7 @@ cp "$DRAFT" "$HOSTDRAFT" || { printf 'cannot stage draft on host\n' >&2; exit 2;
 fails=0
 run() { printf '\n== %s ==\n' "$*"; "$@" || fails=$((fails + 1)); }
 
-run python3 "$REPO/scripts/answer-audit.py" --text "$HOSTDRAFT" --strict --require-telemetry
+run python3 "$REPO/scripts/answer-audit.py" --text "$HOSTDRAFT" --strict --require-telemetry --require-deploy
 if [ "$IS_DOC" = "1" ]; then
     printf '\n# gate: docs/ file — execution heuristics skipped (actionable/paths/placeholders/portability);\n'
     printf '#       historical records are not re-runnable operator advice. Answer contract + report gate still enforced.\n'

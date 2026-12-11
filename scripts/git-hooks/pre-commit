@@ -22,6 +22,9 @@ for f in "${staged[@]}"; do
             ;;
     esac
 done
+if [ -x "$REPO/scripts/remote-run.sh" ]; then
+    bash "$REPO/scripts/remote-run.sh" --self-test || fails=$((fails + 1))
+fi
 git diff --cached --check || fails=$((fails + 1))
 if [ "$fails" -ne 0 ]; then
     printf '\npre-commit: %d failing check(s); commit blocked\n' "$fails" >&2

@@ -2119,3 +2119,10 @@ PATCH_EOF, WATCH_EOF), on a line of its own with no leading whitespace.
   Bash here-documents:
     https://www.gnu.org/software/bash/manual/html_node/Here-Documents.html
   Raymond, "The Art of Unix Programming", AW, 2003, §1.6.2 "Rule of Clarity".
+
+remote-run.sh
+    RULES #105 deploy-and-execute: `--host H --script PATH [--dest D] [--log-dir D]
+    [--dry-run] [-- args]`. BatchMode reachability probe, stream the script over
+    SSH, run it, save data/observability/remote/<host>-<ts>.log, print the
+    `$ command` + exit. Unreachable -> prints BLOCKER=unreachable and the one user
+    command, exit 3. `--self-test` proves the dry-run path.

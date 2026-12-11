@@ -18,6 +18,7 @@ jobs:
           python3 scripts/answer-audit.py --self-test
           python3 scripts/response-gate.py --self-test
           python3 scripts/check-actionable.py --self-test
+          bash scripts/remote-run.sh --self-test
       - name: Gate report docs (verbatim + full contract)
         run: |
           fail=0
@@ -33,4 +34,5 @@ jobs:
             scripts/git-hooks/pre-commit scripts/maintenance/maint \
             scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh \
             scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh \
-            scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh
+            scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh \
+            scripts/remote-run.sh

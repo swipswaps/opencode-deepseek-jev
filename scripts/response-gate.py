@@ -181,7 +181,7 @@ def answer_findings(root, text_path):
     if not os.path.isfile(script):
         return [], 0
     rc, out, err = run_checker(
-        [script, "--json", "--strict", "--require-telemetry", "--text"], text_path)
+        [script, "--json", "--strict", "--require-telemetry", "--require-deploy", "--text"], text_path)
     try:
         data = json.loads(out)
         return data.get("findings", []), rc
