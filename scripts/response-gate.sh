@@ -9,16 +9,26 @@ set -u
 DRAFT="${1:-}"
 [ -n "$DRAFT" ] && [ -f "$DRAFT" ] || { printf 'usage: %s FILE\n' "$0" >&2; exit 2; }
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+DRAFT_ABS=$(readlink -f "$DRAFT")
+case "$DRAFT_ABS" in
+    "$REPO"/docs/*) IS_DOC=1 ;;
+    *) IS_DOC=0 ;;
+esac
 HOSTDRAFT="$REPO/data/observability/.response-gate-draft.md"
 cp "$DRAFT" "$HOSTDRAFT" || { printf 'cannot stage draft on host\n' >&2; exit 2; }
 fails=0
 run() { printf '\n== %s ==\n' "$*"; "$@" || fails=$((fails + 1)); }
 
 run python3 "$REPO/scripts/answer-audit.py" --text "$HOSTDRAFT" --strict --require-telemetry
-run python3 "$REPO/scripts/check-command-paths.py" --target host "$HOSTDRAFT"
-run python3 "$REPO/scripts/check-placeholders.py" --file "$HOSTDRAFT"
-run python3 "$REPO/scripts/check-actionable.py" "$HOSTDRAFT"
-run python3 "$REPO/scripts/check-command-portability.py" "$HOSTDRAFT"
+if [ "$IS_DOC" = "1" ]; then
+    printf '\n# gate: docs/ file — execution heuristics skipped (actionable/paths/placeholders/portability);\n'
+    printf '#       historical records are not re-runnable operator advice. Answer contract + report gate still enforced.\n'
+else
+    run python3 "$REPO/scripts/check-command-paths.py" --target host "$HOSTDRAFT"
+    run python3 "$REPO/scripts/check-placeholders.py" --file "$HOSTDRAFT"
+    run python3 "$REPO/scripts/check-actionable.py" "$HOSTDRAFT"
+    run python3 "$REPO/scripts/check-command-portability.py" "$HOSTDRAFT"
+fi
 run bash "$REPO/scripts/host-preflight.sh"
 
 # Completeness contract for any draft that contains commands/actions.

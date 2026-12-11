@@ -1,0 +1,34 @@
+name: response-gate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-tests
+        run: |
+          python3 scripts/check-script-telemetry.py --self-test
+          python3 scripts/answer-audit.py --self-test
+          python3 scripts/response-gate.py --self-test
+          python3 scripts/check-actionable.py --self-test
+      - name: Gate report docs (verbatim + full contract)
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            python3 scripts/check-script-telemetry.py --report "$f" || fail=1
+            python3 scripts/answer-audit.py --text "$f" --strict --require-telemetry || fail=1
+          done < <(find docs -maxdepth 2 -type f \( -name 'HANDOFF-*.md' -o -name 'handoff-*.md' -o -name 'AUDIT-*.md' -o -name '*AUDIT*.md' \) | sort -u)
+          exit "$fail"
+      - name: Shell syntax
+        run: |
+          bash -n scripts/response-gate.sh scripts/usb3-verify.sh \
+            scripts/backfill-report-telemetry.sh scripts/install-git-hooks.sh \
+            scripts/git-hooks/pre-commit scripts/maintenance/maint \
+            scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh

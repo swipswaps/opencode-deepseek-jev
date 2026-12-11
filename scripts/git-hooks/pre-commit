@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# pre-commit — block commits that break the answer/report contract or syntax.
+# Installed as a symlink by scripts/install-git-hooks.sh.
+set -u
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+cd "$REPO" || exit 2
+fails=0
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACM)
+for f in "${staged[@]}"; do
+    [ -f "$f" ] || continue
+    case "$f" in
+        docs/HANDOFF-*.md|docs/handoff-*.md|docs/*AUDIT*.md|docs/plans/*AUDIT*.md)
+            printf '\n== report gate: %s ==\n' "$f"
+            python3 "$REPO/scripts/check-script-telemetry.py" --report "$f" || fails=$((fails + 1))
+            python3 "$REPO/scripts/answer-audit.py" --text "$f" --strict --require-telemetry || fails=$((fails + 1))
+            ;;
+        scripts/maintenance/maint|scripts/*.sh|scripts/*/*.sh)
+            bash -n "$f" || fails=$((fails + 1))
+            ;;
+        scripts/*.py|scripts/*/*.py)
+            python3 -m py_compile "$f" || fails=$((fails + 1))
+            ;;
+    esac
+done
+git diff --cached --check || fails=$((fails + 1))
+if [ "$fails" -ne 0 ]; then
+    printf '\npre-commit: %d failing check(s); commit blocked\n' "$fails" >&2
+    exit 2
+fi
+printf '\npre-commit: OK\n'

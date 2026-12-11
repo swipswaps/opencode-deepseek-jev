@@ -81,6 +81,17 @@ maint preflight               # read-only PASS/FAIL
   data present) and `check-invariants.sh`.
 - Boot: `systemd-analyze` and `systemd-analyze blame`.
 
+## Gate scope
+
+- Live replies and non-doc drafts: the full gate (`response-gate.py` /
+  `maint lint`) — answer contract, actionable, command paths, placeholders,
+  portability, host preflight.
+- `docs/` historical reports: answer contract + report gate + host preflight.
+  Execution heuristics (actionable/paths/placeholders/portability) are skipped
+  because those files are records, not re-runnable operator advice.
+- `scripts/install-git-hooks.sh` installs a pre-commit hook, and
+  `.github/workflows/response-gate.yml` runs the same report contract in CI.
+
 ## References
 
 - systemd unit ordering and mounts: `man 5 systemd.unit`, `man 5 systemd.mount`,
@@ -107,12 +118,16 @@ maint preflight               # read-only PASS/FAIL
   guard.
 - Fedora: https://docs.fedoraproject.org/
 
-## Known limits (not fixed here)
+## Current status (measured 2026-12-11)
 
-- `boot-efi.mount` fails (≈35 s timeout) — fix the ESP entry/fs before a
-  kernel/GRUB update.
-- `akmods.service` (≈3 min) and `docker.service` (≈4 min) still dominate boot;
-  `akmods --force` prebuild and the USB-3 link help, but the SMR/CPU is the floor.
-- Fedora 25 on the SSD is end-of-life; it is only a filesystem, never booted.
+- `boot-efi.mount` is active (mounted); the ~38 s is the SMR `sda` device
+  enumerating, not a mount failure. Remaining risk: a kernel/GRUB update while
+  the ESP is late.
+- `akmods.service` is `success` (`--from-init`, ~0.9 s) because `wl` and
+  `v4l2loopback` are prebuilt for the running kernel; after a kernel update run
+  `sudo akmods --force` before rebooting.
+- `docker.service` remains the dominant boot cost; the auto-start set was trimmed
+  to the six running essentials on 2026-12-11.
+- Fedora 25 on the SSD is end-of-life; it is only a filesystem, not booted.
 - `apply-fstab-nofail.sh` / `verify-fstab-nofail.sh` still reference the old
   JMicron UUID — do not run them after the pivot.

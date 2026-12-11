@@ -172,7 +172,7 @@ drwx------. 1 postgres postgres 956 Dec 11 00:00 /mnt/nvme/pgsql-data
 
 In plain terms, this document records the ws24 USB-3 pivot to a JMS578 SATA SSD, the maintenance/recovery suite that brings the stack up, and a measured boot time of 8m14s (down from 10m49).
 
-What will fail: `boot-efi.mount` still times out ~35 s because the ESP is not mounting, so the next kernel/GRUB update can fail until the fstab/ESP is fixed; the live-DOM probe stays SKIP until a CDP browser is started.
+What will fail: a kernel/GRUB update run while the SMR disk is still enumerating (~38 s) can miss the ESP; the live-DOM probe stays SKIP until a CDP browser is started. As measured on 2026-12-11, `boot-efi.mount` is active (mounted).
 
 Source: https://docs.kernel.org/usb/mass-storage.html
 
