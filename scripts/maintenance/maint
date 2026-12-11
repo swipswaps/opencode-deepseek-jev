@@ -24,6 +24,7 @@
 #   maint pivot [--verify|--status|--rollback]  # guided USB-3 SSD pivot
 #   maint boot-report       # systemd-analyze summary + critical-chain + top units (verbatim)
 #   maint boot-tune [--apply] [--journal=volatile]  # disable makecache timer; prune docker cache/networks
+#   maint reclaim [--apply] [--docker] [--relocate=cache|repo|all] [--guard] [--force] [--rollback DIR]
 #   maint selfcheck         # compare repo suite vs /usr/local/lib/maint-suite (drift)
 #   maint install-suite     # sync the suite to /usr/local (self-elevates)
 #
@@ -193,6 +194,9 @@ case "$cmd" in
     boot-tune)
         exec bash "$SUITE_DIR/boot-tune.sh" "$@"
         ;;
+    reclaim)
+        exec bash "$SUITE_DIR/reclaim-relocate.sh" "$@"
+        ;;
     selfcheck)
         if [ ! -f "$SUITE_DIR/pre-update-guard.sh" ]; then
             printf 'selfcheck must run from the repo copy: use `maint selfcheck` without sudo\n' >&2
@@ -202,7 +206,7 @@ case "$cmd" in
         rc=0
         ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
         printf '=== maint selfcheck %s host=%s src=%s dst=%s ===\n' "$(ts)" "$(hostname)" "$SUITE_DIR" "$inst"
-        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh; do
+        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh; do
             printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$SUITE_DIR/$f" "$inst/$f"
             cmp -s "$SUITE_DIR/$f" "$inst/$f"; crc=$?
             printf '[%s]   exit=%s\n' "$(ts)" "$crc"
