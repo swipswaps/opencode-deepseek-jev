@@ -10,6 +10,8 @@ set -u
 FIX=1
 for a in "$@"; do [ "$a" = "--no-fix" ] && FIX=0; done
 LOG="$HOME/scroll-diag-$(date +%Y%m%d-%H%M%S).log"
+STDOUT_IS_TTY=0
+[ -t 1 ] && STDOUT_IS_TTY=1
 exec > >(tee -a "$LOG") 2>&1
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
@@ -23,8 +25,8 @@ printf 'TERM=%s VTE_VERSION=%s COLORTERM=%s XDG_SESSION_TYPE=%s DISPLAY=%s WAYLA
 printf 'TMUX=%s STY=%s KITTY_WINDOW_ID=%s WEZTERM_PANE=%s ALACRITTY_SOCKET=%s\n' \
     "${TMUX:-<unset>}" "${STY:-<unset>}" "${KITTY_WINDOW_ID:-}" "${WEZTERM_PANE:-}" "${ALACRITTY_SOCKET:-}"
 
-if [ ! -t 1 ] || [ "${TERM:-}" = "dumb" ]; then
-    printf 'WARNING: not an interactive GUI terminal (TERM=%s, tty=%s). Run this in the stuck terminal on the client (10.100.0.1), not on ws24.\n' "${TERM:-}" "$(tty 2>&1)"
+if [ "$STDOUT_IS_TTY" = "0" ] || [ "${TERM:-}" = "dumb" ]; then
+    printf 'WARNING: stdout is not a tty (TERM=%s, tty=%s); the reset may not reach a terminal.\n' "${TERM:-}" "$(tty 2>&1)"
 fi
 
 printf '\n== terminal / tui processes ==\n'
