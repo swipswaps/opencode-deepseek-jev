@@ -25,6 +25,7 @@ GUARD=0
 FORCE=0
 RELOCATE=""
 RSYNC_TIMEOUT=0
+METHOD=tar
 ROLLBACK=""
 SELFTEST=0
 while [ $# -gt 0 ]; do
@@ -37,6 +38,7 @@ while [ $# -gt 0 ]; do
         --force) FORCE=1; shift ;;
         --relocate=*) RELOCATE="${1#--relocate=}"; shift ;;
         --rsync-timeout) RSYNC_TIMEOUT="${2:-0}"; shift 2 ;;
+        --method=*) METHOD="${1#--method=}"; shift ;;
         --rollback) ROLLBACK="${2:-}"; shift 2 ;;
         --self-test) SELFTEST=1; shift ;;
         -h|--help) awk 'NR==1 || /^#/ {print; next} {exit}' "$0"; exit 0 ;;
@@ -162,13 +164,25 @@ relocate_one() {
         fi
     fi
     mkdir -p "$dst" || return 2
-    log "rsync $src/ -> $dst/ (timeout=${RSYNC_TIMEOUT}s, 0=unbounded)"
-    if [ "${RSYNC_TIMEOUT:-0}" -gt 0 ]; then
-        timeout "$RSYNC_TIMEOUT" rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed (timeout=${RSYNC_TIMEOUT}); source left in place"; return 2; }
+    if [ "$METHOD" = "tar" ]; then
+        tar_rc=0
+        log "tar $src/ -> $dst/ (sequential; faster for many small files)"
+        ( cd "$src" && tar --xattrs --acls -cf - . ) | ( cd "$dst" && tar --xattrs --acls -xf - ) || tar_rc=$?
+        if [ "$tar_rc" -le 1 ]; then
+            log "tar complete (rc=$tar_rc; 1 = file changed while reading)"
+        else
+            log "tar failed (rc=$tar_rc); source left in place"
+            return 2
+        fi
     else
-        rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed; source left in place"; return 2; }
+        log "rsync $src/ -> $dst/ (timeout=${RSYNC_TIMEOUT}s, 0=unbounded)"
+        if [ "${RSYNC_TIMEOUT:-0}" -gt 0 ]; then
+            timeout "$RSYNC_TIMEOUT" rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed (timeout=${RSYNC_TIMEOUT}); source left in place"; return 2; }
+        else
+            rsync -aHAX --delete "$src/" "$dst/" || { log "rsync failed; source left in place"; return 2; }
+        fi
+        log "rsync complete (rsync verifies each file)"
     fi
-    log "rsync complete (rsync verifies each file)"
     bak="$BK/$name.bak"
     mv "$src" "$bak" || return 2
     ln -s "$dst" "$src" || { log "symlink failed; restoring"; mv "$bak" "$src"; return 2; }
