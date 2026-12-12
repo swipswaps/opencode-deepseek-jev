@@ -44,6 +44,7 @@ maint install-suite           # sync the suite to /usr/local (run WITHOUT sudo; 
 maint reclaim                 # audit contention; --apply --docker/--relocate=cache|repo with manifests+rollback
 maint verify-reclaim          # read-only proof: partials absent, sources present, no failed units, docker/disk/git clean
 maint docker-rebuild-audit    # read-only: compose images missing after the prune, with rebuild/pull hint
+maint net-fix [--apply]       # client: monitor hysteresis + IPv6 off + shred off; server: dispatcher tunnel filter
 maint reboot-verify --install # user unit writes maint boot-report after login
 maint reboot-verify --reboot  # self-elevating reboot; --report prints the newest log
 maint pivot                   # guided migration to the USB-3 SSD (prompts for the physical swap)
