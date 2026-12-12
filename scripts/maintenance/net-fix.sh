@@ -70,15 +70,21 @@ if command -v nmcli >/dev/null; then
     IF="$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | awk -F: '$2=="wifi" && $3=="connected"{print $1; exit}')"
     [ -n "$IF" ] && CONN="$(nmcli -t -f DEVICE,CONNECTION device 2>&1 | awk -F: -v d="$IF" '$1==d{print $2; exit}')"
 fi
+SECOND="$(nmcli -t -f DEVICE,TYPE device 2>&1 | awk -F: -v p="$IF" '$2=="wifi" && $1!=p{print $1; exit}')"
+UNIT="$(systemctl show -p FragmentPath --value wifi-monitor.service 2>&1)"
+[ -n "$UNIT" ] || UNIT=/etc/systemd/system/wifi-monitor.service
 printf 'wifi: if=%s conn=%s ipv6=%s\n' "${IF:-<none>}" "${CONN:-<none>}" \
     "$([ -n "$CONN" ] && nmcli -g ipv6.method connection show "$CONN" 2>&1 || echo '?')"
-printf 'secondary: %s\n' "$(nmcli -t -f DEVICE,TYPE device 2>&1 | awk -F: '$2=="wifi"{print $1}' | tr '\n' ' ')"
+printf 'secondary: %s\n' "${SECOND:-<none>}"
+printf 'monitor unit: %s\n' "$UNIT"
+if [ -f "$UNIT" ]; then grep -E '^ExecStart=' "$UNIT" | head -1; fi
 printf 'shred timer: %s\n' "$(systemctl is-enabled mesh-onboard-shred.timer 2>&1)"
 
 if [ "$MODE" = plan ]; then
     printf '\n# proposed\n'
     if [ "$is_client" = "1" ]; then
         printf '  client: patch %s (auth-hit false trigger, no reconnect when connected, threshold 3)\n' "$MON"
+        printf '  client: unit %s -> --primary-if %s --secondary-if %s\n' "$UNIT" "${IF:-<if>}" "${SECOND:-<none>}"
         printf '  client: nmcli connection modify %s ipv6.method disabled ipv6.ignore-auto-dns yes; reapply %s\n' "${CONN:-<conn>}" "${IF:-<if>}"
         printf '  client: systemctl disable --now mesh-onboard-shred.timer ; restart wifi-monitor\n'
     fi
@@ -119,6 +125,25 @@ PY
     say "patched $MON"
 }
 
+patch_unit() {
+    [ -n "$IF" ] || { say "no primary iface; skip unit"; return 0; }
+    [ -f "$UNIT" ] || { say "no unit $UNIT"; return 0; }
+    cp -a "$UNIT" "$BK/wifi-monitor.service" || die "backup unit failed"
+    python3 - "$UNIT" "$IF" "$SECOND" <<'PY'
+import sys, re
+p, iface, sec = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(p).read()
+s = re.sub(r'--primary-if\s+\S+', '--primary-if ' + iface, s)
+if sec:
+    s = re.sub(r'--secondary-if\s+\S+', '--secondary-if ' + sec, s)
+else:
+    s = re.sub(r'\s+--secondary-if\s+\S+', '', s)
+open(p, 'w').write(s)
+PY
+    systemctl daemon-reload 2>&1 || say "warn: daemon-reload failed"
+    say "patched unit primary=$IF secondary=${SECOND:-<none>}"
+}
+
 patch_dispatcher() {
     [ -f "$DISP" ] || return 0
     cp -a "$DISP" "$BK/50-mesh-recover" || die "backup dispatcher failed"
@@ -139,6 +164,7 @@ old_method=""
 shred_was=""
 if [ "$is_client" = "1" ]; then
     patch_monitor
+    patch_unit
     if [ -n "$CONN" ]; then
         old_method="$(nmcli -g ipv6.method connection show "$CONN" 2>&1)"
         printf '%s\n' "$old_method" > "$BK/ipv6.method.before"
@@ -164,6 +190,8 @@ cat > "$BK/rollback.sh" <<EOF
 set -u
 [ -f "$BK/$(basename "$MON")" ] && cp -a "$BK/$(basename "$MON")" "$MON"
 [ -f "$BK/50-mesh-recover" ] && cp -a "$BK/50-mesh-recover" "$DISP"
+[ -f "$BK/wifi-monitor.service" ] && cp -a "$BK/wifi-monitor.service" "$UNIT"
+systemctl daemon-reload 2>&1 || true
 if [ -n "$CONN" ] && [ -f "$BK/ipv6.method.before" ]; then
     nmcli connection modify "$CONN" ipv6.method "\$(cat "$BK/ipv6.method.before")"
     [ -n "$IF" ] && nmcli device reapply "$IF"

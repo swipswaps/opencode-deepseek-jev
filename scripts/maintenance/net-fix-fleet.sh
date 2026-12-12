@@ -85,12 +85,14 @@ say "dispatcher triggers last 5m: $trig"
 
 say "== verify: client =="
 as_owner ssh -o BatchMode=yes "owner@$CLIENT" 'bash -s' <<'EOF' 2>&1
-v6="$(nmcli -g ipv6.method connection show 'belkin2 1' 2>&1)"
-g6="$(ip -6 addr show wlp0s20u2 2>&1 | grep -cE 'inet6 (fde5|2606)')"
+IF="$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | awk -F: '$2=="wifi" && $3=="connected"{print $1; exit}')"
+CONN="$(nmcli -t -f DEVICE,CONNECTION device 2>&1 | awk -F: -v d="$IF" '$1==d{print $2; exit}')"
+v6="$(nmcli -g ipv6.method connection show "$CONN" 2>&1)"
+g6="$(ip -6 addr show "$IF" 2>&1 | grep -cE 'inet6 (fde5|2606)')"
 shred="$(systemctl is-enabled mesh-onboard-shred.timer 2>&1)"
 mon="$(systemctl is-active wifi-monitor.service 2>&1)"
 disc="$(journalctl -u NetworkManager --since '-5 min' --no-pager 2>&1 | grep -c 'completed -> disconnected')"
-printf 'ipv6=%s global6=%s shred=%s monitor=%s disconnects5m=%s\n' "$v6" "$g6" "$shred" "$mon" "$disc"
+printf 'if=%s conn=%s ipv6=%s global6=%s shred=%s monitor=%s disconnects5m=%s\n' "$IF" "$CONN" "$v6" "$g6" "$shred" "$mon" "$disc"
 EOF
 
 say "result: APPLIED (backup/log: $BK)"
