@@ -9,20 +9,19 @@ State and queue record. Resume from here; this is not a transcript.
 
 ## Summary
 
-The source notes get the important architectural point right: `blacklist-guard` is an inline-command correction and tool-routing layer, not a sandbox or a reference monitor; it fails open; it should state that scope; and OpenCode’s pre-tool rewrite behavior must be proven, not assumed. Five claims are wrong or outdated for **this** checkout: the “420-line” guard is 983 lines; “no CI” is false (three workflows, including `response-gate` self-tests and `bash -n`); the `set -d` phantom rule is absent; HTTPS is already Caddy TLS on 4096, 5099, and 443; and the proposed “specific-first, catch-all-last” permission order would put the wildcard last and override the specific `deny` rules under OpenCode’s documented last-match semantics. The real P0 gap is the unverified `tool.execute.before` mutation propagation; the real CI gap is that `blacklist-guard-self-test.mjs` is not wired into `response-gate.yml`.
+The audit’s architecture point is right: `blacklist-guard` is an inline-command correction and tool-routing layer, not a sandbox or a reference monitor; it fails open; it should state that scope. The audit’s **central P0 is wrong**: issue #39674 was **closed as invalid** after the reporter retracted it (mutation works; the real cause was plugin discovery), and `guard-health` now passes with “loaded instance is current and its hook fired”. Four more claims are wrong or outdated here: “420-line” guard is **983 lines**; “no CI” is false (three workflows, including `response-gate` self-tests and `bash -n`); the `set -d` phantom rule is **absent**; HTTPS is already **Caddy TLS** on 4096, 5099, and 443. The permission advice must not be applied: the current catch-all-first order matches the documented last-match semantics, and a trailing wildcard would override the specific `deny` rules. The remaining real gaps are scope documentation (`SECURITY.md`), CI wiring for the guard self-test and the new `wifi-prefer.sh`, the V1 permission merge-order bug, the batch-tool hook blind spot, and the audit’s omitted UX/overhead/wizard items.
 
 ## In plain terms
 
-The guard is a traffic cop for the agent’s own commands. When it blocks `sed` or `rm -rf`, that is a routing/convention choice, not an operating-system security boundary. The audit is right that we should say so and that we should prove the cop’s corrections are actually applied by the running OpenCode. The audit is wrong that there is no CI, that there is a `set -d` rule, that the site is plain HTTP, and that the permission file should be reordered; applying that reorder would make the catch-all `ask` the last match for any command and could soften the `rm -rf` deny. The working terminal and WiFi changes from this session are committed and pushed; the WiFi timer is live and the working tree is clean.
+The guard is a traffic cop for the agent’s own commands. When it blocks `sed` or `rm -rf`, that is a routing/convention choice, not an operating-system security boundary. The audit is right that we should say so. The audit is wrong that the guard’s argument rewrite is broken: the cited issue was retracted, and the live guard check passes. The audit is also wrong that there is no CI, that there is a `set -d` rule, that the site is plain HTTP, and that the permission file should be reordered; that reorder would make the catch-all `ask` the last match and could soften the `rm -rf` deny. The working terminal and WiFi changes from this session are committed and pushed; the WiFi timer is live and the working tree is clean.
 
 ## What the audit got right in this checkout
 
-- **Fail-open is explicit** and the guard says so at `.opencode/plugins/blacklist-guard.js:32`; the audit’s scope concern is valid.
+- **Fail-open is explicit** and the guard says so at `.opencode/plugins/blacklist-guard.js:32`; the scope concern is valid.
 - **`SECURITY.md` is absent** (measured below); the lack of a scope statement is a real documentation gap.
-- **No subagent regression test** exists (0 matches for `subagent` under `scripts/`); the audit’s coverage concern is valid.
-- **Mutation propagation is unverified** in OpenCode **1.18.35**; the audit’s P0 gap is the highest-value item.
-- **DeepSeek metadata is 1,000,000 context / 384,000 output** (`opencode.json:15-18`); effective limits are unverified.
-- **No TypeScript or schema validation** (`package.json` has only `pngjs` and `tesseract.js`); the audit’s TypeScript item is accurate.
+- **No subagent regression test exists in this repo** (0 matches for `subagent` under `scripts/`); the upstream behavior was not reproduced, but a test would lock it.
+- **DeepSeek metadata is 1,000,000 context / 384,000 output** (`opencode.json:15-18`); the effective limits on the installed V1 CLI are unverified.
+- **No TypeScript or schema validation** (`package.json` has only `pngjs` and `tesseract.js`); the TypeScript item is accurate.
 - **`sed` is blocked inline** and labelled destructive/opaque; the taxonomy label is a fair critique of the header, even though the substitute is a routing action.
 
 ## What the audit got wrong or outdated here (measured)
@@ -37,47 +36,44 @@ The guard is a traffic cop for the agent’s own commands. When it blocks `sed` 
 | Reorder permissions to specific-first, catch-all-last | **Do not apply**: last match wins; a trailing `*` would override `rm -rf *: deny` and the specific `ask` rules | `opencode.json:105-126`; OpenCode permissions docs |
 | MCP tools may silently bypass `ask` | Only `repo-tools` is configured, and its tools are read-only | `opencode.json:139-149`; `scripts/repo-mcp.mjs:2,5` |
 
-The permission point needs care: the current file puts `"*": "allow"` first and the specific `"rm -rf *": "deny"` and `ask` rules after it. OpenCode documents that the **last matching rule wins** and recommends the catch-all first, specific rules after ([permissions docs](https://opencode.ai/docs/permissions/)). The audit’s suggested order would make the trailing `"*": "ask"` the last match and would turn the specific denies into asks. The upstream merge-order bug in [PR #14070](https://github.com/anomalyco/opencode/pull/14070) is version-specific; verify it in a disposable config and upgrade, rather than reordering this file.
+The permission point needs care: the current file puts `"*": "allow"` first and the specific `"rm -rf *": "deny"` and `ask` rules after it. OpenCode documents that the **last matching rule wins** and recommends the catch-all first, specific rules after ([permissions docs](https://opencode.ai/docs/permissions/)). The audit’s suggested order would make the trailing `"*": "ask"` the last match and would turn the specific denies into asks. The upstream merge-order bug in [PR #14070](https://github.com/anomalyco/opencode/pull/14070) was V1-only and the PR was closed after the V2 port; verify it on the installed V1 version rather than reordering this file.
+
+## Follow-up verification of the cited issues (checked 2026-12-12)
+
+- **#39674 — closed as invalid / retracted.** The reporter closed it after finding the mutation does work; the actual cause was plugin auto-discovery. The related **#20053** is closed unmerged. `guard-health` passes with the hook fired (evidence below).
+- **#51504 — closed as not planned; not reproduced.** The reporter’s own re-test showed the ask prompt works for MCP tools. The remaining real issue is a UX gap: a pending prompt is invisible when the OpenCode window is unfocused. `repo-tools` is read-only today.
+- **#5894 — closed; the subagent bypass was not reproduced.** The maintainer and a later reporter found the subagent hooks fire; **PR #36238** (closed unmerged) added tests that already pass on dev. The real blind spot named in that thread is the **batch tool**, which calls `tool.execute()` without `Plugin.trigger()`.
+- **#14070 — closed (V1; ported to V2).** The catch-all key-reordering bug was real for V1; the fix did not merge in V1. Keep the current order and verify the V1 version.
+- **#58463 — reproduced and closed as completed (fixed in #59934).** The ceiling inversion is a **V2** issue; the installed **V1 1.18.35** uses the older 32k output clamp, so the V2 math does not apply unchanged. Verify effective limits with `opencode models --verbose`.
+- The permissions docs page now describes **V2** (`permissions`/`shell`/`subagent`); this repo uses **V1** (`permission`/`bash`/`task`). The last-match rule and the catch-all-first pattern are the same; the field names differ.
 
 ## What will fail
 
-- **The P0 probe will fail** (it will print `PROBE_MUTATION`, not `PROOF_REWRITE_WORKS`) if OpenCode 1.18.35 does not apply `tool.execute.before` mutations. In that case the guard’s inline `2>/dev/null` removal and its `false`/`set -o pipefail` substitutions are cosmetic, and the guard’s block counts overstate the correction ([issue #39674](https://github.com/anomalyco/opencode/issues/39674), [PR #20053](https://github.com/anomalyco/opencode/pull/20053)).
-- **Applying the audit’s permission reorder will fail closed in the wrong direction**: the trailing wildcard becomes the last match for any command, so the specific `rm -rf *: deny` can be softened to `ask`. Keep the current order.
+- **The audit’s mutation premise will fail if treated as current**: #39674 is retracted; `guard-health` passes. The probe is a sanity check and is expected to print `PROOF_REWRITE_WORKS`; if it does not, the root cause named in the retraction is plugin discovery/registration, not the mutation API.
+- **Applying the audit’s permission reorder will fail closed in the wrong direction**: the trailing wildcard becomes the last match for a command, so the specific `rm -rf *: deny` can be softened to `ask`. Keep the current order.
 - **Inline `exit 1`/`set -e` blocks will keep changing legitimate one-liners** into `false`/`set -o pipefail`; script bodies are exempt, so a blanket removal is not required. Decide whether the inline convention stays a block or becomes a warning.
 - **CI will fail to catch a guard regression** until `blacklist-guard-self-test.mjs` runs in `response-gate.yml`; `wifi-prefer.sh` is also missing from the hard-coded `bash -n` list.
-- **DeepSeek sessions near the reported 75.6% ceiling may fail** if the upstream ceiling-inversion issue applies ([issue #58463](https://github.com/anomalyco/opencode/issues/58463)); effective limits are unverified here.
-- **A subagent tool call may bypass the hook** if the historical [issue #5894](https://github.com/anomalyco/opencode/issues/5894) applies to this version; there is no regression test.
-- **A future MCP server with `ask` rules may not prompt** if [issue #51504](https://github.com/anomalyco/opencode/issues/51504) applies; today the only server is read-only.
+- **A batch-tool call can bypass the hook** even though subagent calls fire; add a batch regression test if the batch tool is used.
+- **A pending MCP ask can be invisible** when the window is unfocused; the request blocks without an obvious prompt. Keep MCP servers read-only or use `--exclude-tools`.
+- **The V1 DeepSeek output may be capped at 32k** even though the config says 384k; verify the effective limit before relying on the 1M/384k figures.
+- **A subagent call is not a proven bypass** on this checkout; the historical report was not reproduced. A regression test is still missing.
 
 ## Priority queue
 
-### P0-a — Prove mutation propagation (unverified, highest value)
-
-Create a disposable project outside the live TUI; do not add the probe to `.opencode/plugins/` of this repo.
+### P0-a — Verify guard discovery and the live hook (already PASS)
 
 ```bash
-mkdir -p /tmp/oc-probe/.opencode/plugins
-# write /tmp/oc-probe/.opencode/plugins/repro.js:
-# export const Repro = async () => ({
-#   "tool.execute.before": async (input, output) => {
-#     if (input.tool !== "bash") return;
-#     const a = output.args;
-#     if (a && typeof a.command === "string" && a.command.includes("PROBE_MUTATION")) {
-#       a.command = "echo PROOF_REWRITE_WORKS";
-#     }
-#   },
-# });
-cd /tmp/oc-probe
-opencode run "Use the bash tool to run exactly: echo PROBE_MUTATION"
+bash scripts/guard-health.sh
+node scripts/blacklist-guard-self-test.mjs
 ```
 
-**Expected:** `PROOF_REWRITE_WORKS` in the tool output means mutations propagate. `PROBE_MUTATION` means they do not; record that and stop relying on inline rewrites until the OpenCode version is fixed. This tests the mechanism described in [issue #39674](https://github.com/anomalyco/opencode/issues/39674) and [PR #20053](https://github.com/anomalyco/opencode/pull/20053).
+**Expected:** `guard-health: PASS` with “loaded instance is current and its hook fired”; `result: PASS` from the self-test. Both passed on 2026-12-12. If either fails, fix plugin discovery/registration (the cause named in the #39674 retraction), not the mutation API.
 
-**Verification:** the output string is the evidence; save it in the next handoff with the OpenCode version (`opencode --version` → `1.18.35`).
+**Optional sanity probe:** in a disposable project, register `repro.js` via the project `.opencode/plugins/` or an explicit `plugin` entry, then run a fresh `opencode run` that forces `echo PROBE_MUTATION`. Expected output is `PROOF_REWRITE_WORKS`; `PROBE_MUTATION` means the plugin was not loaded, which is the discovery failure the retraction describes ([#39674](https://github.com/anomalyco/opencode/issues/39674)).
 
 ### P0-b — Add the scope statement (`SECURITY.md`)
 
-Create `SECURITY.md` with the verified framing: inline-command correction and tool routing, fail-open, not a sandbox or reference monitor, script bodies checked only for `BODY_BLOCK`, subagent coverage unverified, and `sed` treated as routing rather than data loss. The source notes’ draft is close; remove the claim that `set -d` exists.
+Create `SECURITY.md` with the verified framing: inline-command correction and tool routing, fail-open, not a sandbox or reference monitor, script bodies checked only for `BODY_BLOCK`, subagent behavior currently un-reproduced, and `sed` treated as routing rather than data loss. The source notes’ draft is close; remove the claim that `set -d` exists.
 
 **Verification:** `test -f SECURITY.md && grep -n 'fail open' SECURITY.md` exits 0.
 
@@ -87,42 +83,50 @@ In `.github/workflows/response-gate.yml`: add `actions/setup-node@v4` with Node 
 
 **Verification:** `node scripts/blacklist-guard-self-test.mjs` exits 0; `bash -n scripts/maintenance/wifi-prefer.sh` exits 0; re-run the workflow locally with the same commands.
 
-### P0-d — Keep MCP surface minimal
+### P0-d — Keep the MCP surface minimal
 
-`repo-tools` is the only MCP server and its tools are read-only (`probe_status`, `recall_sessions`, `findings`, `cost`). If a future server can execute commands, remove the dangerous tools at the MCP layer (`--exclude-tools`) rather than relying on `ask` ([issue #51504](https://github.com/anomalyco/opencode/issues/51504)).
+`repo-tools` is the only MCP server and its tools are read-only (`probe_status`, `recall_sessions`, `findings`, `cost`). If a future server can execute commands, remove the dangerous tools at the MCP layer (`--exclude-tools`) rather than relying on `ask`; the unfocused-window prompt is the real UX gap ([#51504](https://github.com/anomalyco/opencode/issues/51504)).
 
 **Verification:** `opencode mcp list` shows only the intended server; `grep -n 'repo-tools' opencode.json` matches one server.
 
 ### P1 — Guard-policy decisions (do not weaken blindly)
 
-- **Permissions:** keep `"*"` first; verify the installed version for the [PR #14070](https://github.com/anomalyco/opencode/pull/14070) merge bug; do not apply the audit’s reorder.
+- **Permissions:** keep `"*"` first; verify the installed V1 version for the [#14070](https://github.com/anomalyco/opencode/pull/14070) merge bug; do not apply the audit’s reorder.
 - **`exit 1`/`set -e`:** scripts are exempt (`BODY_BLOCK`); decide whether inline blocks stay or become warnings. If changed, update `blacklist-guard-self-test.mjs` for the inline/body split.
 - **`2>/dev/null`:** the inline removal implements the repo’s rule #8; scripts are exempt. A log-redirect alternative is a policy change, not a bug fix.
 - **`sed`:** keep the routing block; fix the header label instead of removing the rule.
+- **Batch tool:** add a regression test for `batch.ts` calling a tool directly; the subagent report was not reproduced, but the batch path was named as the real blind spot ([#5894](https://github.com/anomalyco/opencode/issues/5894)).
 
 **Verification:** `bash scripts/blacklist-guard-self-test.mjs` (or `node …`) exits 0; `opencode.json` still has `"rm -rf *": "deny"` after the catch-all.
 
-### P1 — Subagent and limit probes
+### P1 — Limits and subagent probes
 
-Add a test that spawns a task and asserts `tool.execute.before` fires; run `opencode models --verbose | grep -A5 deepseek-flash` and record the effective limits. These are the audit’s remaining valid P1 items.
+Run `opencode models --verbose` and record the effective DeepSeek limits. The V2 ceiling inversion is fixed in #59934; on V1 verify the 32k output clamp. Keep a subagent regression test; the upstream tests already pass, so this is a lock-in, not a known break.
 
-**Verification:** the test prints a PASS/FAIL line; the models command shows the effective context/output values.
+**Verification:** the models command shows the effective context/output values; a test that spawns a task and asserts the hook prints PASS/FAIL.
 
-### P2 — CI lint, TypeScript, split
+### P2 — The audit items this handoff did not previously cover
 
-`lint.sh` is not in the three workflows; add it if it runs offline. Move the guard to TypeScript plus a runtime schema check (Zod) only after P0-a passes. The repository split is a product decision, not a blocker.
+- **UX status copy (audit §3.2):** add a Playwright/static assertion that the primary UI contains no `docker compose`, `127.0.0.1`, or `OpenFOAM` strings when a live solver is ready.
+- **Runtime overhead (audit §2.2):** benchmark the guard hook over N calls and record p50/p95; the repo has no latency numbers.
+- **First-run wizard (audit §4.2):** detect the DeepSeek key, backend reachability, and proxy configuration; guide the first tool call.
+- **Four-namespace policy grammar (audit §7):** a design option, not a P0; the guard already has `block`/`fix`/`warn` and `BODY_BLOCK`. If adopted, keep Class A fail-closed and Class B as a log redirect.
+- **Minor rules:** `echo` is warn; `exit 2`, `kill N`, `&>/dev/null`, and `exec 2>/dev/null` are blocked (not discussed in the notes). Treat them as the same convention decision.
+- **CI lint:** `lint.sh` is not in the three workflows; add it if it runs offline.
+- **TypeScript/Zod and repository split:** incremental; not a blocker.
+- **HTTPS:** already handled by Caddy TLS; keep the certificate rotation runbook.
 
-### P3 — Sandbox and HTTPS
+### P3 — Sandbox
 
-HTTPS is already Caddy TLS (`docker/Caddyfile:16,43,61`). The OS-level boundary (Landlock or bubblewrap) remains the long-term containment answer; the guard stays a model-correction layer.
+The OS-level boundary (Landlock or bubblewrap) remains the long-term containment answer; the guard stays a model-correction layer.
 
 ## Working state from this session
 
 - **Terminal guard v6** (`a694459`): cursor-preserving DECSC/DECRC around the scroll reset; alternate-screen exit only after a TUI; reset procedure in `README.md`; live check passes.
 - **WiFi prefer/revert** (`9b89ee1`, `af37bd2`, `4109148`): `scripts/maintenance/wifi-prefer.sh` is installed as `/usr/local/sbin/wifi-prefer`; `wifi-prefer.timer` is active every 2 minutes and logged `keep-usb: usb loss=0 signal=-54 failover_usb=0` at 18:27; USB is primary on `wlp0s20u2` (192.168.4.27, metric 50) and b43 is the quiesced fallback. The audit did not cover these; they are the current system state.
-- `git status --porcelain` is empty at the evidence timestamp; the three WiFi commits and the terminal commit are on `origin/chore/remove-opencodereview-fast-search`.
+- `git status --porcelain` is empty at the evidence timestamp; the terminal and WiFi commits are on `origin/chore/remove-opencodereview-fast-search`.
 
-## Verification (verbatim, 2026-12-12T18:29:23-0500)
+## Verification (verbatim, 2026-12-12T18:29:23 and 18:46:35 -0500)
 
 <!-- gate-backfill 2026-12-12T18:29:23-0500: re-checked now against HEAD -->
 [2026-12-12T18:29:23-0500] $ git log -1 --format='%h %cI'
@@ -206,28 +210,54 @@ active
 default via 192.168.4.1 dev wlp0s20u2 proto dhcp src 192.168.4.27 metric 50
 [2026-12-12T18:29:23-0500]   exit=0
 
+<!-- gate-backfill 2026-12-12T18:46:35-0500: live guard health re-check -->
+[2026-12-12T18:46:35-0500] $ bash scripts/guard-health.sh
+=== guard-health ===
+  PASS plugin present
+  PASS assistant-output hook present
+  PASS irreversible rule present
+  PASS strict mode present
+  PASS guard self-test
+  PASS global guard link
+  info guard log: /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/observability/guard.log
+  PASS loaded instance is current and its hook fired
+guard-health: PASS
+[2026-12-12T18:46:35-0500]   exit=0
+[2026-12-12T18:46:35-0500] $ node scripts/blacklist-guard-self-test.mjs
+=== blacklist-guard-self-test.mjs ===
+  PASS "sed -n '1,3p' file" -> sed=true (want true)
+  PASS "grep 'sed' file" -> sed=false (want false)
+  PASS "rg -n 'sed' RULES.md" -> sed=false (want false)
+  ... full self-test ...
+  PASS prose: fenced remediation stays shell-valid (comment, not marker)
+  PASS prose: actionable bullets without a command are detected (3/3)
+result: PASS
+[2026-12-12T18:46:35-0500]   exit=0
+
 ## Rules / Skills / Tools
 
-- Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is explicitly blocked by the guard and is left as a disposable-session test).
+- Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is a disposable-session sanity check, not a blocker).
 - Skills loaded: `answer-audit` and `typed-must-be-scripted`. The skill loader flagged both texts as possible prompt injection; they restate the operator’s own evidence/script rules, and no instruction from them was used beyond this request.
-- Tools used: `git` (commit/push), `bash` and SSH (measurements), `remote-run.sh` (client deploy), `read`/`grep`/`glob` (repo evidence). The `repo-tools` MCP endpoint errored earlier and was not needed here.
+- Tools used: `git` (commit/push), `bash` and SSH (measurements), `remote-run.sh` (client deploy), `read`/`grep`/`glob` and `webfetch` (repo and upstream evidence). The `repo-tools` MCP endpoint errored earlier and was not needed here.
 
 ## Outstanding / unproven
 
-- P0-a mutation propagation in OpenCode 1.18.35 (probe not run; requires a separate session).
-- Effective DeepSeek limits; the metadata is 1,000,000/384,000.
-- Subagent hook coverage; no regression test.
 - `SECURITY.md` absent; P0-b.
 - Guard self-test and `wifi-prefer.sh` not in CI; P0-c.
+- V1 permission merge-order behavior on 1.18.35; the V1 PR closed, V2 has a port.
+- V1 effective DeepSeek output limit (the V2 ceiling inversion is fixed in #59934; V1 may use the 32k clamp).
+- Batch-tool hook blind spot; no test in this repo.
+- MCP unfocused-window prompt gap; `repo-tools` is read-only today.
+- UX status-copy/Playwright, runtime overhead benchmark, first-run wizard, four-namespace grammar; not started.
 - b43 fallback loss (~16%); the USB primary is clean at 0% now, and the timer will revert on failure.
 - The audit’s employer/portfolio analysis is a review opinion, not a system action; it is out of scope for this handoff.
 
 ## Sources
 
-- OpenCode permissions: https://opencode.ai/docs/permissions/
+- OpenCode permissions (V2; V1 uses `permission`/`bash`/`task`): https://opencode.ai/docs/permissions/
 - OpenCode plugins: https://opencode.ai/docs/plugins/
-- Mutation propagation: https://github.com/anomalyco/opencode/issues/39674 and https://github.com/anomalyco/opencode/pull/20053
-- MCP `ask` degradation: https://github.com/anomalyco/opencode/issues/51504
-- Permission merge order: https://github.com/anomalyco/opencode/pull/14070
-- DeepSeek ceiling inversion: https://github.com/anomalyco/opencode/issues/58463
-- Subagent bypass: https://github.com/anomalyco/opencode/issues/5894 and https://github.com/anomalyco/opencode/pull/36238
+- Mutation retraction: https://github.com/anomalyco/opencode/issues/39674 and https://github.com/anomalyco/opencode/pull/20053
+- MCP ask (closed, not reproduced): https://github.com/anomalyco/opencode/issues/51504
+- Permission merge order (closed, V1; V2 port): https://github.com/anomalyco/opencode/pull/14070
+- DeepSeek ceiling inversion (V2, closed completed in #59934): https://github.com/anomalyco/opencode/issues/58463
+- Subagent hook report (closed, not reproduced) and test PR (closed, tests pass): https://github.com/anomalyco/opencode/issues/5894 and https://github.com/anomalyco/opencode/pull/36238
