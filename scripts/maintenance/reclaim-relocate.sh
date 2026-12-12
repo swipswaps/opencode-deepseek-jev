@@ -115,8 +115,8 @@ run df -hT / /home /mnt/nvme
 
 if [ "$MODE" = "plan" ]; then
     printf '\n# proposed (re-run with --apply flags):\n'
-    printf '  --apply --docker             prune dangling images (safe; manifest first)
-  --apply --docker-all         also prune stopped containers + unused tagged images (destructive)\n'
+    printf '  --apply --docker             prune dangling images + build cache (safe; manifest first)
+  --apply --docker-all         also prune stopped containers + unused tagged images + build cache (destructive)\n'
     printf '  --apply --relocate=cache     rsync ~/.cache to /mnt/nvme, verify, symlink, keep .bak\n'
     printf '  --apply --relocate=repo      same for the repo (refused while files are open)\n'
     printf '  --apply --guard              pause/resume laya-serve + decision-router around the run\n'
@@ -146,11 +146,13 @@ fi
 if [ "$DOCKER" = "1" ]; then
     have docker || { log "docker missing"; exit 2; }
     run docker image prune -f
+    run timeout 600 docker builder prune -f
 fi
 if [ "$DOCKER" = "2" ]; then
     have docker || { log "docker missing"; exit 2; }
     run docker container prune -f
     run docker image prune -a -f
+    run timeout 600 docker builder prune -f
 fi
 
 relocate_one() {
