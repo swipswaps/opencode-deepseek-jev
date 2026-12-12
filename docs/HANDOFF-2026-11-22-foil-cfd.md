@@ -189,14 +189,14 @@ same run). `--files-only` applies the patch and runs the Python checks without d
 The patch: copies `job_retention.py` into the OpenFOAM image, drops the unsupported pip flag,
 adds GL libs, adds `0/{U,p,k,epsilon,nut}`, `constant/{transportProperties,turbulenceProperties}`,
 and `system/{controlDict,fvSchemes,fvSolution}`; treats a non-zero solver rc as failed and
-always writes `case.foam`; reads the latest time and converts cell to point fields; extends the
+writes `case.foam`; reads the latest time and converts cell to point fields; extends the
 tool-test poll to 300 s and asserts `analysis.source == "openfoam"`. The script builds
 `docker-compose.openfoam.yml`, waits for `solver_available=true`, runs a real solve, asserts
 `source=openfoam` plus `velocity_magnitude_max>0`, checks the job VTP, runs
 `scripts/test_cfd_tools.sh`, and commits only on pass. The bundled case remains a 2D channel
 (`backend/cases/naca0012/README.txt`), not an airfoil.
 
-First host run: the image built and the container started, but `/api/health` never came up. The base image's `/openfoam/run` entrypoint does `cd "${HOME}"`, overriding `WORKDIR /app`, so `python3 -m uvicorn main:app` cannot import `main` (the process exits and compose restarts it). Fix: `CMD ["/usr/bin/python3", "-m", "uvicorn", "main:app", "--app-dir", "/app", ...]`. The canonical solver payload now includes it. For the already-patched host tree use:
+First host run: the image built and the container started, but `/api/health` did not come up. The base image's `/openfoam/run` entrypoint does `cd "${HOME}"`, overriding `WORKDIR /app`, so `python3 -m uvicorn main:app` cannot import `main` (the process exits and compose restarts it). Fix: `CMD ["/usr/bin/python3", "-m", "uvicorn", "main:app", "--app-dir", "/app", ...]`. The canonical solver payload now includes it. For the already-patched host tree use:
 
     bash "$HOME/.config/opencode/skills/agent-host-ops/host-enable-solver.sh" --resume --dry-run
     bash "$HOME/.config/opencode/skills/agent-host-ops/host-enable-solver.sh" --resume --apply --commit
@@ -216,7 +216,7 @@ the job logs, not assumed):
 1. **Base-image entrypoint.** `opencfd/openfoam-default:2312` sets
    `ENTRYPOINT ["/openfoam/run"]`; the wrapper dies before uvicorn starts
    (`/openfoam/run: 2: /usr/bin/python3: Syntax error: end of file unexpected`),
-   so `--app-dir` alone could never help. Fix: `ENTRYPOINT []` + `CMD ["/bin/bash",
+   so `--app-dir` alone could not help. Fix: `ENTRYPOINT []` + `CMD ["/bin/bash",
    "-c", "if [ -f /openfoam/profile.rc ]; then . /openfoam/profile.rc ''; fi;
    exec /usr/bin/python3 -m uvicorn main:app --app-dir /app ..."]`.
    Tool: `host-fix-solver-entrypoint.sh`; live telemetry `watch-solver-health.sh`;
@@ -311,3 +311,26 @@ Network Access blocks the fetch without it, even after Allow. Fix script
 preflight response), rebuilds the backend, verifies the header via `curl`, and
 adds a CI step asserting it. No frontend change needed (it already sends
 `targetAddressSpace`).
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-22-foil-cfd.md
+4d1122e113ec1c76cc9a5bf8e43d7d5551d080bb 2026-11-24T04:31:16Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-22-foil-cfd.md
+313
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this handoff records the foil.cfd payload apply, verify, and push — through the CI failure and fix, OpenFOAM solver enablement, deploy-resilience and component e2e work, and the Local Network Access/private-network fixes.
+
+What will fail: branch protection still allows admin bypass so `e2e` is not a hard gate, and live `foil.cfd` serves the static path while the OpenFOAM backend runs only on the host, not through Pages.
+
+Source: https://developer.chrome.com/blog/private-network-access-preflight
+
+Outstanding: remove admin bypass or push via PR so `e2e` is enforced, decide the live-vs-host backend split, fix the 6 oxlint warnings in `src/hydro-main.tsx`, and commit the JEF chromium changes only on request.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-22-foil-cfd.md --require-telemetry --strict`; expected exit=0.

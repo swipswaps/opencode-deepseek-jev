@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# maint — maintenance suite dispatcher for ws24 (SMR + USB SSD layout).
+#
+#   maint help
+#   maint status            # usb3 link, DB-on-SSD, invariants (read-only)
+#   maint usb3              # verify M.2 link speed + data on /mnt/nvme
+#   maint preflight         # host state: failed units, docker/containerd, mount/UUID, symlink, DB
+#   maint lint FILE         # gate a draft: answer-audit + path/placeholder/actionable/portability + host
+#   maint lint-script FILE  # telemetry gate: silent waits / rsync without progress / blocking start
+#   maint invariants        # run the invariants gate
+#   maint containers ...    # stop/start mothballed containers
+#   maint firefox-cache ... # toggle Firefox disk cache
+#   maint db ...            # opencode-db-move (status/copy/verify/cutover/rollback)
+#   maint disconnect [--poweroff]   # stop all /mnt/nvme users, umount, safe to unplug
+#   maint reconnect                 # mount /mnt/nvme and start services
+#   maint recover [--boot]          # reset docker start-limit, start docker + web (root)
+#   maint pre-update-guard [--apply]  # verify ESP/boot mounted + prebuild akmods before a kernel update
+#   maint boot-guard --plan|--apply|--remove  # boot-time retry-after-mount recovery
+#   maint wizard [--check]  # ONE guided walkthrough (self-elevates); --check = state + steps
+#   maint firewalld --plan|--status|--deep|--disable|--after-docker|--revert  # durable boot-timeout fix
+#   maint tmux              # run the wizard in tmux (survives SSH drop); reattach: maint attach
+#   maint migrate --new-device /dev/sdX [--new-mount /mnt/new] [--format --yes] [--apply]
+#   maint migrate --rollback        # restore the previous fstab
+#   maint pivot [--verify|--status|--rollback]  # guided USB-3 SSD pivot
+#   maint boot-report       # systemd-analyze summary + critical-chain + top units (verbatim)
+#   maint boot-tune [--apply] [--journal=volatile]  # disable makecache timer; prune docker cache/networks
+#   maint reclaim [--apply] [--docker] [--relocate=cache|repo|all] [--guard] [--force] [--rollback DIR]
+#   maint verify-reclaim            # read-only proof the reclaim/cleanup landed
+#   maint docker-rebuild-audit      # read-only: compose images missing after the prune
+#   maint selfcheck         # compare repo suite vs /usr/local/lib/maint-suite (drift)
+#   maint install-suite     # sync the suite to /usr/local (self-elevates)
+#
+# Run maint <cmd> WITHOUT sudo: privileged subcommands self-elevate (one password).
+# User services run under the owner's user manager (runuser).
+set -u
+
+SUITE_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+REPO=$(cd "$SUITE_DIR/../.." && pwd)
+M=/mnt/nvme
+OWNER=owner
+UID_O=$(id -u "$OWNER")
+NOTES=/home/owner/Documents/840026c2-bec5-4327-a39c-5cfe2cad92d2/notes
+INV="$SUITE_DIR/check-invariants.sh"; [ -f "$INV" ] || INV="$NOTES/check-invariants.sh"
+
+log() { printf '%s\n' "$*"; }
+die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
+
+user_systemctl() {
+    runuser -u "$OWNER" -- env XDG_RUNTIME_DIR="/run/user/$UID_O" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_O/bus" \
+        systemctl --user "$@"
+}
+
+holders() { fuser -vm "$M" 2>&1; }
+holders_pids() { fuser -m "$M" 2>&1 | tr -s ' \t' '\n' | grep -E '^[0-9]+$' | sort -u | tr '\n' ' '; }
+
+stop_users() {
+    log "stopping web/dashboard + syswatch (user units)..."
+    user_systemctl stop opencode-web.service syswatch.timer 2>&1 || log "warn: user unit stop failed"
+    log "stopping docker + containerd + postgresql (data on $M)..."
+    systemctl stop docker.socket docker 2>&1 || log "warn: docker stop failed"
+    systemctl stop containerd 2>&1 || log "warn: containerd stop failed"
+    systemctl stop postgresql 2>&1 || log "warn: postgres stop failed"
+    local i pids
+    for i in $(seq 1 20); do
+        pids="$(holders_pids)"
+        [ -z "$pids" ] && { log "no /mnt/nvme holders remain"; return 0; }
+        log "still held by: $pids (close Firefox, quit the opencode TUI)"
+        sleep 2
+    done
+    holders
+    die "still busy; close Firefox and quit the opencode TUI, then retry"
+}
+
+start_services() {
+    systemctl start postgresql 2>&1 || log "warn: postgres start failed"
+    systemctl start containerd 2>&1 || log "warn: containerd start failed"
+    systemctl start docker 2>&1 || log "warn: docker start failed"
+    user_systemctl start opencode-web.service syswatch.timer 2>&1 || log "warn: user unit start failed"
+}
+
+umount_pgdata() {
+    mountpoint -q /var/lib/pgsql/data || return 0
+    umount /var/lib/pgsql/data 2>&1 || die "umount /var/lib/pgsql/data failed (busy)"
+    log "unmounted /var/lib/pgsql/data bind"
+}
+
+umount_nvme() {
+    mountpoint -q "$M" || { log "$M already unmounted"; return 0; }
+    umount_pgdata
+    findmnt -R -o TARGET,SOURCE,FSTYPE "$M" 2>&1 || true
+    umount -R "$M" 2>&1 || { holders; die "umount -R $M failed (busy submount); see findmnt -R above"; }
+    log "unmounted $M"
+}
+
+mount_nvme() {
+    mountpoint -q "$M" && { log "$M already mounted"; return 0; }
+    mount "$M" 2>&1 || die "mount $M failed (check the USB cable/port, then retry)"
+    findmnt -no SOURCE,FSTYPE,TARGET -T "$M" 2>&1
+}
+
+mount_pgdata() {
+    mountpoint -q /var/lib/pgsql/data && { log "/var/lib/pgsql/data already mounted"; return 0; }
+    mount /var/lib/pgsql/data 2>&1 || die "mount /var/lib/pgsql/data failed (bind target on $M?)"
+    log "mounted /var/lib/pgsql/data bind"
+}
+
+cmd="${1:-help}"; [ $# -gt 0 ] && shift
+
+case "$cmd" in
+    help|-h|--help)
+        awk 'NR==1 || /^#/ {print; next} {exit}' "$0"
+        ;;
+    status)
+        bash "$REPO/scripts/usb3-verify.sh"
+        bash "$REPO/scripts/move-opencode-db.sh" --status
+        bash "$INV"
+        ;;
+    usb3)
+        bash "$REPO/scripts/usb3-verify.sh"
+        ;;
+    preflight)
+        bash "$REPO/scripts/host-preflight.sh"
+        ;;
+    lint)
+        exec bash "$REPO/scripts/response-gate.sh" "$@"
+        ;;
+    lint-script)
+        exec python3 "$REPO/scripts/check-script-telemetry.py" "$@"
+        ;;
+    invariants)
+        bash "$INV"
+        ;;
+    containers)
+        bash "$REPO/scripts/stop-mothballed-containers.sh" "$@"
+        ;;
+    firefox-cache)
+        bash "$REPO/scripts/firefox-cache-off.sh" "$@"
+        ;;
+    db)
+        bash "$REPO/scripts/move-opencode-db.sh" "$@"
+        ;;
+    disconnect)
+        [ "$(id -u)" -eq 0 ] || exec sudo bash "$(readlink -f "$0")" "$cmd" "$@"
+        POWER=0
+        for a in "$@"; do [ "$a" = "--poweroff" ] && POWER=1; done
+        stop_users
+        umount_nvme
+        if [ "$POWER" = "1" ]; then
+            log "powering off (safe to unplug after it halts)"; systemctl poweroff
+        else
+            log "SAFE TO UNPLUG now (archive the old SSD). Reconnect with: sudo maint reconnect"
+        fi
+        ;;
+    reconnect)
+        [ "$(id -u)" -eq 0 ] || exec sudo bash "$(readlink -f "$0")" "$cmd" "$@"
+        systemctl daemon-reload 2>&1 || true
+        mount_nvme
+        mount_pgdata
+        start_services
+        bash "$REPO/scripts/usb3-verify.sh" || true
+        ;;
+    recover)
+        exec bash "$SUITE_DIR/recover.sh" "$@"
+        ;;
+    pre-update-guard)
+        exec bash "$SUITE_DIR/pre-update-guard.sh" "$@"
+        ;;
+    boot-guard)
+        exec bash "$SUITE_DIR/boot-guard.sh" "$@"
+        ;;
+    wizard)
+        exec bash "$SUITE_DIR/wizard-v8.sh" "$@"
+        ;;
+    firewalld)
+        exec bash "$SUITE_DIR/firewalld-fix.sh" "$@"
+        ;;
+    tmux)
+        command -v tmux >/dev/null || { printf 'tmux not installed: sudo dnf install tmux\n' >&2; exit 1; }
+        if tmux has-session -t maint; then exec tmux attach -t maint; fi
+        exec tmux new-session -s maint "sudo bash $SUITE_DIR/wizard-v8.sh"
+        ;;
+    attach)
+        command -v tmux >/dev/null || exit 1
+        exec tmux attach -t maint
+        ;;
+    migrate)
+        exec bash "$SUITE_DIR/migrate-storage.sh" "$@"
+        ;;
+    pivot)
+        exec bash "$SUITE_DIR/pivot-usb3ssd.sh" "$@"
+        ;;
+    boot-report)
+        exec bash "$SUITE_DIR/boot-report.sh" "$@"
+        ;;
+    boot-tune)
+        exec bash "$SUITE_DIR/boot-tune.sh" "$@"
+        ;;
+    reclaim)
+        exec bash "$SUITE_DIR/reclaim-relocate.sh" "$@"
+        ;;
+    verify-reclaim)
+        exec bash "$SUITE_DIR/verify-reclaim.sh" "$@"
+        ;;
+    docker-rebuild-audit)
+        exec bash "$SUITE_DIR/docker-rebuild-audit.sh" "$@"
+        ;;
+    selfcheck)
+        if [ ! -f "$SUITE_DIR/pre-update-guard.sh" ]; then
+            printf 'selfcheck must run from the repo copy: use `maint selfcheck` without sudo\n' >&2
+            exit 2
+        fi
+        inst=/usr/local/lib/maint-suite
+        rc=0
+        ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+        printf '=== maint selfcheck %s host=%s src=%s dst=%s ===\n' "$(ts)" "$(hostname)" "$SUITE_DIR" "$inst"
+        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh verify-reclaim.sh docker-rebuild-audit.sh; do
+            printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$SUITE_DIR/$f" "$inst/$f"
+            cmp -s "$SUITE_DIR/$f" "$inst/$f"; crc=$?
+            printf '[%s]   exit=%s\n' "$(ts)" "$crc"
+            if [ ! -f "$inst/$f" ]; then printf 'MISSING %s\n' "$inst/$f"; rc=2; elif [ "$crc" -ne 0 ]; then printf 'DRIFT %s\n' "$f"; rc=2; fi
+        done
+        printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh"
+        cmp -s "$REPO/scripts/usb3-verify.sh" "$inst/usb3-verify.sh"; crc=$?
+        printf '[%s]   exit=%s\n' "$(ts)" "$crc"
+        if [ ! -f "$inst/usb3-verify.sh" ]; then printf 'MISSING %s\n' "$inst/usb3-verify.sh"; rc=2; elif [ "$crc" -ne 0 ]; then printf 'DRIFT usb3-verify.sh\n'; rc=2; fi
+        if [ "$rc" -eq 0 ]; then printf '[%s] suite in sync with %s\n' "$(ts)" "$inst"; else printf '[%s] fix with: maint install-suite\n' "$(ts)"; fi
+        exit "$rc"
+        ;;
+    install-suite)
+        exec bash "$SUITE_DIR/install-maint-suite.sh" "$@"
+        ;;
+    *)
+        die "unknown command: $cmd (try: maint help)"
+        ;;
+esac

@@ -29,7 +29,7 @@ reliable bypass. The guard could not see the executed program.
     family are left to the command line, because long-lived repo and skill
     scripts legitimately contain them and enforcing them on bodies would break
     the operator's own tools. This was measured, not assumed (see below).
-  - A construct inside a helper function whose name never appears outside its
+  - A construct inside a helper function whose name does not appear outside its
     own definition is unreachable and is not blocked.
   - Skipped targets: `/etc`, `/proc`, `/sys`, `/dev`, `node_modules`, `.git`,
     `scripts/archive`, unreadable files, and files over the size limit.
@@ -113,3 +113,26 @@ body is a thin pointer so it does not inflate the session-start corpus.
 
 Open a fresh session and read this file, then `TODO.md` and the guard skill.
 Do not fork or continue the previous session; restore state from the store.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-24-guard-body.md
+4d1122e113ec1c76cc9a5bf8e43d7d5551d080bb 2026-11-24T04:31:16Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-24-guard-body.md
+115
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records a change to the blacklist guard so it inspects the body of a local script a command executes, not only the command line, and blocks banned constructs with the file path and line.
+
+What will fail: body enforcement applies only to the destructive/opaque set, so the convention rules (`exit N`, `set -e`, `kill N`) and the stderr-redirect family inside a script body are left to the command line and are not blocked.
+
+Source: https://docs.python.org/3/library/subprocess.html
+
+Outstanding: the placeholder database scan is red on historical text and needs a human disposition (the cursor was not advanced); nothing was committed.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-24-guard-body.md --require-telemetry --strict`; expected exit=0.

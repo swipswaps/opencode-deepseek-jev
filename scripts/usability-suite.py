@@ -20,6 +20,7 @@ Modes:
   --watch SEC     run forever (lock-protected); --runs N bounds it.
   --sus-file F    10 SUS responses (1..5) -> satisfaction score.
   --axe           run axe-core if node_modules/axe-core/axe.min.js exists.
+  --headed        show a visible browser (headless=false; needs DISPLAY/WAYLAND_DISPLAY).
 
 Never edits the app or the session store. Writes observability DB rows +
 data/observability/usability.json. No model calls.
@@ -452,7 +453,7 @@ def run_task(page, base: str, path: str, timeout_s: float = 20.0) -> tuple[bool,
     return bool(ok), time.monotonic() - t0, note
 
 
-def browser_layer(s: Suite, use_axe: bool) -> bool:
+def browser_layer(s: Suite, use_axe: bool, headed: bool = False) -> bool:
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -464,7 +465,7 @@ def browser_layer(s: Suite, use_axe: bool) -> bool:
     task_success = 0
     task_times: list[float] = []
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(headless=not headed)
         for path in PAGES:
             page = browser.new_page(viewport=DESKTOP)
             errors: list[str] = []
@@ -752,7 +753,7 @@ def self_test() -> int:
 def run_once(args, mode: str, sus: float | None) -> int:
     s = Suite(args.base, mode)
     static_layer(s)
-    if mode == "browser" and not browser_layer(s, args.axe):
+    if mode == "browser" and not browser_layer(s, args.axe, args.headed):
         print(
             "usability-suite: --browser requires playwright; run "
             "python3 -m pip install playwright && python3 -m playwright install chromium",
@@ -811,6 +812,7 @@ def main() -> int:
     ap.add_argument("--base", default=os.environ.get("USABILITY_BASE", "http://127.0.0.1:5099"))
     ap.add_argument("--static-only", action="store_true")
     ap.add_argument("--browser", action="store_true", help="force browser mode")
+    ap.add_argument("--headed", action="store_true", help="show a visible browser (headless=false; needs DISPLAY/WAYLAND_DISPLAY)")
     ap.add_argument("--axe", action="store_true", help="run axe-core when installed")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--watch", type=int, default=0, help="repeat every N seconds")

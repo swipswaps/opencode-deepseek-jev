@@ -30,6 +30,7 @@ import { apiSignalsFresh as signalsFresh, apiPatternsFresh as patternsFresh, api
          loadJsonCache, saveJsonCache } from "./query-lib.mjs";
 import { buildLineage, lineageRev } from "./lineage.mjs";
 import { redact } from "./redact.mjs";
+import { cleanupHtml, apiCleanup, apiCleanupPlan } from "./cleanup-page.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -133,7 +134,7 @@ const CMDK_CSS =
   ".cmdk-empty{padding:12px 10px;color:#8b949e;font-size:13px}";
 const NAV_ITEMS = [["/", "dashboard"], ["/recovery", "recovery"], ["/usability", "usability"], ["/graph", "graph"], ["/explore", "explore"], ["/app/", "app"], ["/models", "models"],
                    ["/settings", "settings"], ["/runbooks", "runbooks"], ["/manage", "manage"], ["/docs", "docs"],
-                   ["/api/export", "csv"]];
+                   ["/cleanup", "cleanup"], ["/api/export", "csv"]];
 
 // Design tokens (DESIGN.md): one accent, 8px grid, Material elevation. Injected
 // on every page via nav(); overrides page CSS on equal specificity because it
@@ -182,6 +183,7 @@ function nav(active) {
   h += "function items(){var it=[";
   h += "{label:'dashboard',hint:'home · stats · sessions',href:'/'},";
   h += "{label:'explore',hint:'sessions · charts · signals',href:'/explore'},";
+  h += "{label:'cleanup',hint:'docker reclaim · snapshot · plan',href:'/cleanup'},";
   h += "{label:'models',hint:'catalog · policy',href:'/models'},";
   h += "{label:'settings',hint:'providers · pause/resume',href:'/settings'},";
   h += "{label:'runbooks',hint:'procedures · filter',href:'/runbooks'},";
@@ -2274,30 +2276,42 @@ async function doSearch(){
   var el=document.getElementById('searchres');
   if(!q){el.innerHTML='';return;}
   el.innerHTML='<span class="muted" data-loading>searching…</span>';
-  var h='',why='';
-  var r=await jr('/api/semantic?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-  if(r.ok&&r.data&&r.data.mode==='fts'){
-    var d=r.data;
+  var qEnc=encodeURIComponent(q), shown=false, why='';
+  function paint(h){if(h){el.innerHTML=h;shown=true;}}
+  function fastHtml(fd){
+    var h='';
+    if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
+      h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
+    if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
+      h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
+    return h;
+  }
+  function semHtml(d){
+    var h='';
     if(d.sessions&&d.sessions.length){h+='<div class="muted" style="font-size:11px">sessions</div>';
       for(var i=0;i<d.sessions.length;i++){var s=d.sessions[i];
         h+='<div class="item" data-go="'+esc(s.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(s.title)+' <span class="muted">$'+(+s.cost).toFixed(4)+'</span></div>';}}
     if(d.results&&d.results.length){h+='<div class="muted" style="font-size:11px">ranked matches</div>';
       for(var k=0;k<d.results.length;k++){var x=d.results[k];
         h+='<div class="item"'+(x.ocr?'':' data-go="'+esc(x.session)+'" style="cursor:pointer"')+'><span class="tag STEP">'+esc(x.ocr?'screenshot':(x.type||'part'))+'</span><span class="muted">'+esc(x.title||x.session)+'</span> — '+esc(x.snippet||'')+'</div>';}}
-  } else {
-    if(!r.ok){why=r.err||('http '+(r.status||'?'));}
-    var f=await jr('/api/search?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-    if(f.ok&&f.data){
-      var fd=f.data;
-      if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
-        h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
-      if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
-        h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
-    } else if(!f.ok){why=why||f.err||('http '+(f.status||'?'));}
+    return h;
   }
-  if(h){el.innerHTML=h;}
-  else if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
-  else {el.innerHTML='<span class="muted">no matches</span>';}
+  // Paint the fast keyword result first; the FTS/semantic worker upgrades it
+  // when it finishes. Waiting for a cold worker build made a successful search
+  // take 16 s (time_home failed at >10 s) even though /api/search answers in ms.
+  var fastP=jr('/api/search?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  var semP=jr('/api/semantic?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  fastP.then(function(r){
+    if(r.ok&&r.data){paint(fastHtml(r.data));}
+    else{why=r.err||('http '+(r.status||'?'));}
+  });
+  semP.then(function(r){
+    if(r.ok&&r.data&&r.data.mode==='fts'){paint(semHtml(r.data));}
+    else if(!r.ok){why=why||r.err||('http '+(r.status||'?'));}
+    if(shown)return;
+    if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
+    else{el.innerHTML='<span class="muted">no matches</span>';}
+  });
 }
 document.getElementById('q').addEventListener('keydown',function(ev){if(ev.key==='Enter'){doSearch();}});
 document.getElementById('searchres').addEventListener('click',function(ev){
@@ -4500,6 +4514,19 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
     }
+  } else if (req.method === "POST" && url === "/api/cleanup/plan") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req);
+      const doc = JSON.parse(raw || "{}");
+      const result = apiCleanupPlan(doc);
+      send(res, result.ok ? 200 : 400, JSON.stringify(result), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
   } else if (url === "/favicon.ico") {
     res.writeHead(204, { "Cache-Control": "max-age=86400" });
     res.end();
@@ -4610,6 +4637,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, renderModelsHtml(), "text/html; charset=utf-8");
   } else if (url === "/settings") {
     send(res, 200, settingsHtml, "text/html; charset=utf-8");
+  } else if (url === "/cleanup") {
+    send(res, 200, cleanupHtml(nav("cleanup")), "text/html; charset=utf-8");
   } else if (url === "/api/models") {
     send(res, 200, JSON.stringify(apiModels()), "application/json");
   } else if (url === "/api/settings") {
@@ -4749,6 +4778,8 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/export") {
     res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=opencode-sessions.csv" });
     res.end(apiExport());
+  } else if (url === "/api/cleanup") {
+    send(res, 200, JSON.stringify(apiCleanup()), "application/json");
   } else if (url === "/api/resources") {
     send(res, 200, JSON.stringify(apiResources()), "application/json");
   } else {

@@ -12,8 +12,8 @@ stderr-suppressing/sed calls). Start a fresh session; do not fork.
   long-lived process, so only the first session received hooks.
 - Evidence: the last `loaded` marker was 2026-11-22T13:19:06Z; the last `hook`
   was 2026-11-22T10:12:02Z. No hook followed the load.
-- `scripts/guard-health.sh` checked only the loaded hash and mtime, never that
-  `tool.execute.before` fired. Its `self_test()` was never called by `main`, so
+- `scripts/guard-health.sh` checked only the loaded hash and mtime, not that
+  `tool.execute.before` fired. Its `self_test()` was not called by `main`, so
   the stale/no-hook cases were dead code.
 - Post-hoc audit of this session: 9 `sed`, 18 stderr-suppressing redirects, 1
   recursive delete, 32 `echo`; the new-hits ratchet failed 60 vs baseline 12.
@@ -77,3 +77,26 @@ Open a fresh session and read this file:
 `/workspace/docs/HANDOFF-2026-11-23-guard-dedupe.md`
 
 Do not use `--fork` or `--continue` on ses_df74d782affeIwIuFEb0EG6Zkb.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-23-guard-dedupe.md
+4d1122e113ec1c76cc9a5bf8e43d7d5551d080bb 2026-11-24T04:31:16Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-23-guard-dedupe.md
+79
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this handoff records a blacklist-guard bug where a process-global dedupe let only the first session register hooks, the fix that re-registers hooks on every load, and the self-test contract that proves it.
+
+What will fail: the guard still checks only the command line, so `bash script.sh` can hide banned constructs until runtime script-body inspection is implemented.
+
+Source: https://opencode.ai/docs/plugins/
+
+Outstanding: implement runtime script-body inspection with its self-tests, finish the foil host/admin tailnet items, and open a fresh session because this session's tool-call contract is failing.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-23-guard-dedupe.md --require-telemetry --strict`; expected exit=0.

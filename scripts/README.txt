@@ -350,14 +350,28 @@ lint.sh
 scan-constraints.py
     Classifier-backed scan of shell scripts for the blacklist (sed,
     2>/dev/null, rm -rf, set -e, exit 1, subprocess.run, bare kill), reporting
-    each match as code/string/comment and failing only on code. lint.sh runs it
-    on scripts/*.sh (archive excluded).
+    each match as code/string/comment and failing only on code. A tracked
+    baseline (scripts/scan-constraints.baseline, "file|pattern|count") keeps
+    known legacy `exit 1` sites from failing while any NEW hit still fails;
+    --no-baseline shows the raw set. lint.sh runs it on scripts/**/*.sh
+    (archive excluded).
 
 answer-audit.py
     Audits an operator-facing answer for the delivery rules: measure-before-
     assert, source citation, "what will fail", plain language, and a
     verification line. --self-test proves the detectors; --json for machines.
+    --require-telemetry additionally fails a report that lacks a verbatim
+    evidence block (a `$ <command>` line, an ISO timestamp, and an `exit=<code>`
+    line together) — this is the check the 2026-12-09 corpus kept asking for.
     Companion to response-gate.py (which enforces the final message contract).
+
+check-script-telemetry.py
+    Flags scripts that can stall with zero telemetry (silent wait loops,
+    rsync without progress, blocking systemctl start, long ops) and prose-only
+    state lines. `--report FILE` applies the same evidence rule to a report:
+    it fails unless the report shows a `$ <command>` + ISO timestamp +
+    `exit=<code>` block. `--self-test` proves both modes; response-gate.sh runs
+    --report on any command-bearing draft.
 
 audit-tool-calls.py
     Audits the agent's own runtime tool calls (read-only from opencode.db) for
@@ -549,7 +563,7 @@ usability-suite.py
     320px (WCAG 1.4.10), reduced motion, optional axe-core. SUS is recorded
     only when supplied (--sus/--sus-file); SKIP is never PASS. Writes
     usability_run/usability_result + data/observability/usability.json.
-    --static-only/--browser/--axe/--json/--check/--watch/--runs/--self-test.
+    --static-only/--browser/--headed/--axe/--json/--check/--watch/--runs/--self-test.
     Method and references: docs/USABILITY-TESTING.md.
 
 usability-browser.sh
@@ -557,7 +571,8 @@ usability-browser.sh
     throwaway fixture DB, starts dashboard.mjs with DASH_AUTH=off, waits for
     HTTP 200 instead of a blind sleep, runs usability-suite.py --browser --axe,
     writes data/observability/usability-browser.json, prints the failures, and
-    cleans up. --static; USABILITY_PORT/USABILITY_REPORT overrides. Exit 2 on a
+    cleans up. --static/--headed; USABILITY_PORT/USABILITY_REPORT overrides.
+    --headed opens a visible browser (headless=false) and needs a display. Exit 2 on a
     missing Playwright or an unreachable dashboard, because SKIP is not PASS.
 
 usability-guided.py
@@ -1672,15 +1687,9 @@ audit-config.sh
 gate-all.sh
     Every assert in one command (implements the agents contract): lint, hygiene,
     patterns, self-tests, yaml contract, backup freshness, cert coverage, secret
-    scan, opencode.json, review-diff, recall smoke, pages export. Host-only
+    scan, opencode.json, recall smoke, pages export. Host-only
     asserts print SKIP with the exact host command instead of failing (RULES #37).
     Exit 0 no FAIL, 2 otherwise.
-
-review-diff.sh
-    Pre-push semantic review gate over the working-tree diff (deterministic file
-    selection plus an LLM pass). Degrades to SKIP when the reviewer is not
-    installed — never FAIL, because a missing optional tool must not block a
-    push (RULES #37). Exit 0 clean or SKIP, 2 findings.
 
 review-gate.py
     Independent adversarial review of the redacted working-tree diff by a separate
@@ -2110,3 +2119,10 @@ PATCH_EOF, WATCH_EOF), on a line of its own with no leading whitespace.
   Bash here-documents:
     https://www.gnu.org/software/bash/manual/html_node/Here-Documents.html
   Raymond, "The Art of Unix Programming", AW, 2003, §1.6.2 "Rule of Clarity".
+
+remote-run.sh
+    RULES #105 deploy-and-execute: `--host H --script PATH [--dest D] [--log-dir D] [--timeout S]
+    [--dry-run] [-- args]`. BatchMode reachability probe, stream the script over
+    SSH, run it, save data/observability/remote/<host>-<ts>.log, print the
+    `$ command` + exit. Unreachable -> prints BLOCKER=unreachable and the one user
+    command, exit 3. `--self-test` proves the dry-run path.

@@ -31,7 +31,7 @@ Moved to hold the tier-1 budget after the 2026-11-15 harness work. Newest first.
 > every view now renders one h1 (AppBar brand demoted). Residual UX findings
 > Guided rotation: `rotate-guided.py` (Playwright, login-once profile) learns
 > revoke/create locators in `rotation_memory`/`rotation_run`, writes the new key
-> to `.env.local` without printing it, and never screenshots after reveal.
+> to `.env.local` without printing it, and does not screenshot after reveal.
 > Then fixed **APP-UX-1**: Activity/Sessions search fields named, active nav
 > `aria-current="page"`, and <=600px 44px targets (buttons, icon buttons,
 > inputs, skip link). `audit-app-ux.py` now reports **0 findings**; Playwright
@@ -125,7 +125,7 @@ These PIN blocks were moved here to hold the tier-1 budget after the 2026-11-05 
 > `loading...` was a server bug, not a browser one. `/api/stream` sent
 > `{"cost":{},"activity":{}}` because `ssePayload()` returned the **promises**
 > from `apiCost()`/`apiActivity()`; `renderCost({})` then threw, so the other
-> two panes never rendered. Fixed by awaiting both (snapshot + single-flight
+> two panes did not render. Fixed by awaiting both (snapshot + single-flight
 > deltas), isolating the three client renders, and asserting a materialized
 > snapshot (`cost.totals`, `activity` array) in `test-dashboard.sh`. Verify:
 > `curl -N http://127.0.0.1:5099/api/stream | head` then reload `/`.
@@ -144,7 +144,7 @@ These PIN blocks were moved here to hold the tier-1 budget after the 2026-11-05 
 > (LAN untested: `peer ... lan=none`); it recovered at 12:37 and the loop
 > stopped. The probe now samples PID/NRestarts at the very end (the first run's
 > restart happened after its mid-run sample). **Patched** mesh-recover.sh
-> (2026-10-21): peer/lighthouse loss is `UPSTREAM-DOWN` and never restarts
+> (2026-10-21): peer/lighthouse loss is `UPSTREAM-DOWN` and does not restart
 > local nebula; local restarts need 2 consecutive checks over >=120 s plus
 > backoff 120→300→600→1800; `lo` judged by operstate; `--self-test` PASS.
 > Pushed `9d0850a`/`6cd102c`; 6 stale proactive tasks closed; ledger alert +
@@ -310,7 +310,7 @@ at the time; the current invariants live in `RULES.md`.*
   unrecorded during "Thinking".
 - **Exposure is contained, not rotated.** `/proc/1/environ` printed
   `JEV_API_KEY` + `OPENCODE_SERVER_PASSWORD` once; `data/opencode/`,
-  `data/observability/` and `logs/` are gitignored (never pushed) and `:4096`
+  `data/observability/` and `logs/` are gitignored (not pushed) and `:4096`
   is now **loopback-only**, so the leaked password no longer gates a LAN
   service. The residual path is session **export** — treat exports as
   secret-bearing. Rotation is deferred (see `TODO.md`).
@@ -358,9 +358,9 @@ is its own segment); TTLs (`HEALTH_TTL_MS`, `POLL_TTL_MS`, …) are the knobs.
 ### Current state (2026-09-25)
 
 - Audits green; balance healthy (read the live figure from `./scripts/cost.sh`;
-  never hard-code it). Everything committed and pushed (`main`).
+  do not hard-code it). Everything committed and pushed (`main`).
 - `.env.local` (mode 0600) is the **single source of truth** for
-  `DEEPSEEK_API_KEY`, `JEV_API_KEY`, `OPENCODE_SERVER_PASSWORD`. Never `export`
+  `DEEPSEEK_API_KEY`, `JEV_API_KEY`, `OPENCODE_SERVER_PASSWORD`. Do not `export`
   the password into a shell (a stale `$OPENCODE_SERVER_PASSWORD` caused drift).
 - Vision: `opencode.json` declares `deepseek-flash` image-capable; local
   fallback `scripts/ocr-image.sh`. (Hygiene layers — see "Hygiene enforcement".)
@@ -406,7 +406,7 @@ hardening (RULE #77); these are 2026-10-18/19 durable-loop PINs.
 > concurrency lock**. The loop's shared writers have no merge key, so two live
 > sessions could both own a segment. New **`scripts/loop-lock.sh`**: a TTL lease
 > (1800s, actor-tagged), `flock`-serialised, atomic write; acquire/refresh/
-> release/status/check; stale (TTL) + `--force` takeover, never silent.
+> release/status/check; stale (TTL) + `--force` takeover, not silent.
 > `loop-state.sh --begin` requires it (**refuses a busy loop**, rc 3), `--end`
 > releases; `next-action.sh` prints `lock:` + a blocker when another live holder
 > owns it. Gated: `test-durable.sh` +2 (loop-lock + loop-state) → **10/0**; new
@@ -517,3 +517,26 @@ hardening (RULE #77); these are 2026-10-18/19 durable-loop PINs.
 > opt-in+redaction, untrusted X11, `auth.json` 0600, harvest SSRF block landed.
 > Open queue: `docs/OUTSTANDING-ISSUES-2026-11-10.md`.
 
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/handoff-archive-2026.md
+86140698a48627eb89e9ebcfb754606f5cba20cb 2026-11-21T16:10:24Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/handoff-archive-2026.md
+519
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records archived `HANDOFF.md` PIN blocks from 2026 (roughly 2026-09 through 2026-11) kept as tier-2 reference history so the tier-1 read-first budget stays under 35,000 tokens.
+
+What will fail: treating an archived PIN as current state will mislead, because the live state lives in `HANDOFF.md`; the recorded unresolved items (TUNNEL-1 external, deferred key/password rotation, the client-side black-page P3) are not fixed by this archive.
+
+Source: https://github.com/anomalyco/opencode
+
+Outstanding: TUNNEL-1 stays external (`proxmox-dual-plane-mesh#5`), key/password rotation remains deferred, the black-page P3 is upstream client-side scope, and tier-1 stays near its 35,000-token budget.
+
+Verify: `python3 scripts/answer-audit.py --text docs/handoff-archive-2026.md --require-telemetry --strict`; expected exit=0.

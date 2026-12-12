@@ -92,3 +92,16 @@ names why it is the right tool for this turn.
 When a decision is open, present 3-5 options (RULES #83) and attach a
 copy-paste command or heredoc to EVERY option, with a verification line.
 An option the operator cannot paste is prose, not a choice (RULES #88).
+
+## Reachability ladder (RULES #105)
+
+If the agent can reach the target, it executes rather than handing over:
+
+1. Same host -> run directly.
+2. SSH reachable -> `scripts/remote-run.sh --host H --script PATH ...` (BatchMode, log, verify).
+3. Container -> `docker exec`/`podman exec`; browser -> `scripts/cdp-tab.mjs`.
+4. Blocked (unreachable, sudo/password, physical, approval) -> name the blocker and
+   give ONE runnable script with a log path and a verification line.
+
+The `remote-deploy-run` skill carries the full loop; `answer-audit.py --require-deploy`
+and `response-gate.*` enforce it.
