@@ -8,6 +8,14 @@
 # the same script on the client (10.100.0.1) over SSH, then verifies both.
 set -u
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# Elevate BEFORE parsing so the re-exec keeps --apply/--rollback-*.
+case "${1:-}" in
+    --apply|--rollback-local|--rollback-client)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo bash "$(readlink -f "$0")" "$@"
+        fi
+        ;;
+esac
 CLIENT=10.100.0.1
 MODE=plan
 RB_LOCAL=""
@@ -23,9 +31,6 @@ while [ $# -gt 0 ]; do
         *) shift ;;
     esac
 done
-if [ "$MODE" = apply ] && [ "$(id -u)" -ne 0 ]; then
-    exec sudo bash "$(readlink -f "$0")" "$@"
-fi
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 say() { printf '[%s] %s\n' "$(ts)" "$*"; }
 die() { printf '[%s] FATAL: %s\n' "$(ts)" "$*" >&2; exit 2; }
