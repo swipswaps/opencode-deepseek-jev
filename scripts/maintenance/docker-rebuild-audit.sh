@@ -35,4 +35,4 @@ for f in "${files[@]}"; do
 done
 printf '[%s] missing images: %d\n' "$(ts)" "$missing"
 printf 'hint: for each MISSING line, run "docker compose -f <file> pull" (or "build" if it has a build: section)\n'
-[ "$missing" -eq 0 ] || exit 1
+[ "$missing" -eq 0 ] || exit 2
