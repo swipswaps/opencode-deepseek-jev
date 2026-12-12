@@ -37,8 +37,10 @@ if grep -q 'device-timeout=120' /etc/fstab; then pass "/mnt/nvme device-timeout=
 if grep -q '/mnt/nvme/pgsql-data /var/lib/pgsql/data none bind' /etc/fstab; then pass "PGDATA bind line present"; else fail "PGDATA bind line missing in /etc/fstab"; fi
 
 # 5. terminal mouse/focus reset installed for this user
-if grep -q 'tui-guard:v2' "$HOME/.bashrc" 2>&1 && grep -q '1049l' "$HOME/.bashrc" 2>&1; then
-    pass "terminal guard v2 (alt-screen reset) in ~/.bashrc"
+if grep -q 'tui-guard:v3' "$HOME/.bashrc" 2>&1 && grep -q '3J' "$HOME/.bashrc" 2>&1; then
+    pass "terminal guard v3 (alt-screen reset + screen clear) in ~/.bashrc"
+elif grep -q 'tui-guard:v2' "$HOME/.bashrc" 2>&1; then
+    fail "terminal guard v2 lacks the screen clear; run scripts/terminal-guard-install.sh"
 elif grep -q 'tui-guard:v1' "$HOME/.bashrc" 2>&1; then
     fail "terminal guard v1 lacks alt-screen reset; run scripts/terminal-guard-install.sh"
 else
