@@ -18,7 +18,7 @@ PLAN=0
 if [ "$PLAN" = 0 ] && [ "$(id -u)" -ne 0 ]; then
     exec sudo bash "$(readlink -f "$0")" "$@"
 fi
-FILES="maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh"
+FILES="maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh verify-reclaim.sh docker-rebuild-audit.sh"
 fails=0
 [ "$PLAN" = 1 ] || mkdir -p "$DST" || { printf 'cannot mkdir %s\n' "$DST" >&2; exit 2; }
 for f in $FILES; do

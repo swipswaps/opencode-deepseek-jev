@@ -42,6 +42,8 @@ maint pre-update-guard        # before a kernel/GRUB update: ESP + /boot mounted
 maint selfcheck               # compare repo suite vs /usr/local/lib/maint-suite (drift)
 maint install-suite           # sync the suite to /usr/local (run WITHOUT sudo; it self-elevates)
 maint reclaim                 # audit contention; --apply --docker/--relocate=cache|repo with manifests+rollback
+maint verify-reclaim          # read-only proof: partials absent, sources present, no failed units, docker/disk/git clean
+maint docker-rebuild-audit    # read-only: compose images missing after the prune, with rebuild/pull hint
 maint pivot                   # guided migration to the USB-3 SSD (prompts for the physical swap)
 maint pivot --status          # pending / mount / USB / recent log
 maint pivot --verify          # after boot: sdc on USB-3, /mnt/nvme, data, services

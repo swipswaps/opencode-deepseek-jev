@@ -35,4 +35,4 @@ jobs:
             scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh \
             scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh \
             scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh \
-            scripts/remote-run.sh scripts/maintenance/reclaim-relocate.sh
+            scripts/remote-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh
