@@ -133,6 +133,7 @@ fi
     docker ps -a --format '{{.ID}} {{.Names}} {{.Image}} {{.Status}}' 2>&1
     docker images --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.Size}}' 2>&1
     docker system df 2>&1
+    docker volume ls 2>&1
     systemctl --failed --no-pager 2>&1
     git -C "$REPO" status --short 2>&1
     timeout 20 du -sh "$REPO" "$HOME/.cache" "$HOME/.npm" 2>&1 || echo "du timed out"
