@@ -15,6 +15,14 @@
 #   - ignore ""|tun*|tailscale0|nebula0|ygg0|wg*; keep the 60s timer as backstop
 set -u
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# Elevate BEFORE parsing: the re-exec must keep its arguments.
+case "${1:-}" in
+    --apply|--rollback)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo bash "$(readlink -f "$0")" "$@"
+        fi
+        ;;
+esac
 MODE=plan
 ROLLBACK=""
 while [ $# -gt 0 ]; do
@@ -34,9 +42,6 @@ if [ "$MODE" = selftest ]; then
     bash -n "$0" || exit 2
     say "net-fix: self-test PASS"
     exit 0
-fi
-if [ "$MODE" = apply ] && [ "$(id -u)" -ne 0 ]; then
-    exec sudo bash "$(readlink -f "$0")" "$@"
 fi
 
 OHOME="$(getent passwd owner 2>&1 | cut -d: -f6)"
