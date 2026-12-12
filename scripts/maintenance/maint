@@ -29,6 +29,7 @@
 #   maint reboot-verify [--install|--reboot|--report]  # post-boot report unit; scripted reboot
 #   maint net-fix [--apply|--rollback DIR]  # monitor hysteresis + IPv6 off + shred off; dispatcher filter
 #   maint net-fix-fleet [--apply|--plan]    # one command: apply/verify server + client (remote-run)
+#   maint wifi-prefer [--plan|--auto|--install]  # keep best WiFi primary; auto-revert on telemetry
 #   maint docker-rebuild-audit      # read-only: compose images missing after the prune
 #   maint selfcheck         # compare repo suite vs /usr/local/lib/maint-suite (drift)
 #   maint install-suite     # sync the suite to /usr/local (self-elevates)
@@ -214,6 +215,9 @@ case "$cmd" in
     net-fix-fleet)
         exec bash "$SUITE_DIR/net-fix-fleet.sh" "$@"
         ;;
+    wifi-prefer)
+        exec bash "$SUITE_DIR/wifi-prefer.sh" "$@"
+        ;;
     docker-rebuild-audit)
         exec bash "$SUITE_DIR/docker-rebuild-audit.sh" "$@"
         ;;
@@ -226,7 +230,7 @@ case "$cmd" in
         rc=0
         ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
         printf '=== maint selfcheck %s host=%s src=%s dst=%s ===\n' "$(ts)" "$(hostname)" "$SUITE_DIR" "$inst"
-        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh verify-reclaim.sh docker-rebuild-audit.sh reboot-verify.sh net-fix.sh net-fix-fleet.sh; do
+        for f in maint recover.sh pre-update-guard.sh boot-guard.sh wizard-v8.sh firewalld-fix.sh migrate-storage.sh pivot-usb3ssd.sh check-invariants.sh install-maint-suite.sh boot-report.sh boot-tune.sh reclaim-relocate.sh verify-reclaim.sh docker-rebuild-audit.sh reboot-verify.sh net-fix.sh net-fix-fleet.sh wifi-prefer.sh; do
             printf '[%s] $ cmp -s %s %s\n' "$(ts)" "$SUITE_DIR/$f" "$inst/$f"
             cmp -s "$SUITE_DIR/$f" "$inst/$f"; crc=$?
             printf '[%s]   exit=%s\n' "$(ts)" "$crc"

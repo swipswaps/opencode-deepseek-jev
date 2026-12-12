@@ -1993,6 +1993,18 @@ wifi-link-forensics.sh
     --json machine contract; --self-test offline. Exit 0 healthy, 2 link-layer
     cause proven, 3 cannot run. Gated in test-hygiene.sh.
 
+wifi-prefer.sh
+    Keep the better wireless link primary and revert automatically from
+    telemetry, so the monitor stops re-healing a dead link and a recovered USB
+    can be re-preferred. Reads unit args, iw link/station stats, gateway loss,
+    and wifi-monitor FAILOVER/MON:OK events. Plans/actions: revert-int on USB
+    loss >=20%, missing route/link, or "failed over from USB"; probe-usb while
+    b43 is primary, then prefer-usb only after STREAK healthy probes and
+    RECOVER_HOLD. Every swap backs up the unit and rolls back unless MON:OK
+    names the new primary in 30 s. --install enables wifi-prefer.timer every 2
+    minutes. --plan read-only; --rollback DIR; --self-test offline. Exit 0
+    ok/noop, 1 failed, 2 usage.
+
 terminal-guard-install.sh
     Install/upgrade the ~/.bashrc TUI guard. v6 preserves the cursor with
     DECSC/DECRC around the scroll-region/origin reset and exits the alternate
