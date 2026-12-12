@@ -32,10 +32,12 @@ cp -a "$BRC" "$BRC.bak.$(date +%Y%m%d-%H%M%S)" || exit 2
 cat >> "$BRC" <<'BLOCK'
 
 # tui-guard:v4 — managed by terminal-guard-install.sh; delete this block to remove
-# v3 keeps the v2 mouse/focus/alternate-screen reset and adds a display+scrollback
-# clear at interactive start and after TUIs, so old text does not stay at the top.
+# v4 adds tty/scroll-region recovery: stty sane plus full-screen DECSTBM, origin,
+# insert, autowrap, cursor, keypad, application-cursor, and bracketed-paste resets
+# at each prompt, so Enter advances and typed text does not stay stuck in the line.
 __reset_term_modes() {
-    printf '\033[?9l\033[?1000l\033[?1001l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1015l\033[?1016l\033[?1004l\033[?1049l\033[?47l\033[?1047l'
+    printf '\033[?9l\033[?1000l\033[?1001l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1015l\033[?1016l\033[?1004l\033[?1049l\033[?47l\033[?1047l\033[r\033[?6l\033[4l\033[?7h\033[?25h\033>\033[?1l\033[?2004l'
+    stty sane 2>&1
 }
 __clear_screen() { printf '\033[3J\033[2J\033[H'; }
 case $- in *i*) __reset_term_modes; __clear_screen ;; esac
