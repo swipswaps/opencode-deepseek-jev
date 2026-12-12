@@ -22,6 +22,7 @@ LOG="$REPO/data/observability/reclaim/$TS.log"
 MODE=plan
 DOCKER=0
 VOLUMES=0
+VOLUMES_ALL=0
 GUARD=0
 FORCE=0
 RELOCATE=""
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
         --docker) DOCKER=1; shift ;;
         --docker-all) DOCKER=2; shift ;;
         --volumes) VOLUMES=1; shift ;;
+        --volumes-all) VOLUMES_ALL=1; shift ;;
         --guard) GUARD=1; shift ;;
         --force) FORCE=1; shift ;;
         --relocate=*) RELOCATE="${1#--relocate=}"; shift ;;
@@ -81,8 +83,8 @@ if [ "$GUARD" = "1" ]; then
     fi
 fi
 
-printf '=== reclaim-relocate %s mode=%s docker=%s volumes=%s guard=%s relocate=%s ===\n' \
-    "$(ts)" "$MODE" "$DOCKER" "$VOLUMES" "$GUARD" "${RELOCATE:-none}"
+printf '=== reclaim-relocate %s mode=%s docker=%s volumes=%s volumes_all=%s guard=%s relocate=%s ===\n' \
+    "$(ts)" "$MODE" "$DOCKER" "$VOLUMES" "$VOLUMES_ALL" "$GUARD" "${RELOCATE:-none}"
 printf 'backup: %s\n' "$BK"
 
 printf '\n# host\n'
@@ -160,6 +162,10 @@ fi
 if [ "$VOLUMES" = "1" ]; then
     have docker || { log "docker missing"; exit 2; }
     run docker volume prune -f
+fi
+if [ "$VOLUMES_ALL" = "1" ]; then
+    have docker || { log "docker missing"; exit 2; }
+    run docker volume prune -a -f
 fi
 
 relocate_one() {
