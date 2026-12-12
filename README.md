@@ -28,6 +28,49 @@ return under context pressure, so the harness enforces a replacement path
 instead of accepting another apology. The chart, JSON, and Markdown table are
 committed under `docs/evidence/`.
 
+## Terminal guard v6 — 2026-12-12
+
+**Feature.** `scripts/terminal-guard-install.sh` installs a v6 `~/.bashrc` guard.
+It self-heals the tty after TUIs and at each prompt **without moving the
+cursor**. The v4/v5 guards sent `ESC[r`, `ESC[?6l`, and `ESC[?1049l` before every
+prompt; those sequences home the cursor or restore a stale saved cursor
+(DECSTBM/DECOM and the alternate screen), so the prompt redrew at the top of the
+screen while older output stayed below, and the first character after a newline
+could be lost.
+
+v6:
+
+- wraps `ESC[r`/`ESC[?6l` in DECSC/DECRC (`ESC 7`/`ESC 8`) so the cursor is
+  preserved;
+- leaves the alternate screen alone in the prompt path and exits it only after a
+  wrapped TUI (`opencode`, `htop`, `vim`, `less`, `top`, `watch`);
+- still disables leaked mouse/focus/bracketed-paste modes and runs `stty sane`.
+
+Install/check (a timestamped backup is written alongside):
+
+    bash scripts/terminal-guard-install.sh
+    bash scripts/terminal-guard-install.sh --check   # exit 0 when v6 is present
+    bash scripts/terminal-guard-install.sh --uninstall
+
+`scripts/maintenance/check-invariants.sh` now fails on v1–v5 and passes only on
+v6.
+
+**Reset procedure when a terminal is already wedged.** The guard cannot repair a
+shell that already loaded v4/v5; reload it or start a clean one:
+
+1. In the affected shell run `source ~/.bashrc` (loads v6), then `reset`.
+2. If the screen still lies, close the tab and open a new SSH tab
+   (`ssh -Y 10.100.0.24`); a new shell loads v6 automatically.
+3. For a non-shell/TUI tty, `bash scripts/terminal-reset.sh` clears leaked
+   mouse/alt modes and runs `reset`; add `--soft` to emit only the invisible
+   resets.
+4. Verify with `echo A; echo B; echo C`: each must land on its own line and the
+   next prompt must appear **below** `C`.
+
+The 2026-12-12 verification ran v6 in a fresh `xfce4-terminal` window over SSH to
+ws24 and observed exactly that ordering. Both ws24 and the client
+(`10.100.0.1`) now carry one v6 block.
+
 ## State of the system — 2026-11-24
 
 This section is the evidence-first index for the current cycle (2026-11-20 to
@@ -594,6 +637,11 @@ Data lives under `data/` (`opencode/` store, `observability/` logs and DBs).
 | use the RAG engine | `cd ../2282af3557819803/repo/production-local-rag && ./scripts/04-retrieval-only.sh --query "..."` |
 
 ## If something is wrong
+
+- **Prompt jumps to the top / a new command does not advance below the old
+  text:** the shell loaded terminal guard v1–v5, which homes the cursor before
+  every prompt. Run `source ~/.bashrc` then `reset`, or open a new SSH tab; see
+  **Terminal guard v6** above for the full procedure.
 
 - **`opencode-web` / dashboard fails to open or keeps restarting:** both
   `:4096` and `:5099` require Basic auth. Authenticate with

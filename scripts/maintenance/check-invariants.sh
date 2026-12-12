@@ -36,11 +36,11 @@ if [ -n "$src" ] && [ "$tran" = usb ]; then pass "PGDATA on USB SSD: $src"; else
 if grep -q 'device-timeout=120' /etc/fstab; then pass "/mnt/nvme device-timeout=120"; else fail "/mnt/nvme device-timeout not 120"; fi
 if grep -q '/mnt/nvme/pgsql-data /var/lib/pgsql/data none bind' /etc/fstab; then pass "PGDATA bind line present"; else fail "PGDATA bind line missing in /etc/fstab"; fi
 
-# 5. terminal mouse/focus reset installed for this user
-if grep -q 'tui-guard:v4' "$HOME/.bashrc" 2>&1 && grep -q 'stty sane' "$HOME/.bashrc" 2>&1; then
-    pass "terminal guard v4 (stty/scroll reset + clear) in ~/.bashrc"
-elif grep -q 'tui-guard:v2' "$HOME/.bashrc" 2>&1; then
-    fail "terminal guard v2/v3 lacks tty/scroll reset; run scripts/terminal-guard-install.sh"
+# 5. terminal mouse/focus/scroll reset installed for this user
+if grep -q 'tui-guard:v6' "$HOME/.bashrc" 2>&1 && grep -q '0337' "$HOME/.bashrc" 2>&1 && grep -q '0338' "$HOME/.bashrc" 2>&1; then
+    pass "terminal guard v6 (DECSC/DECRC around scroll reset; alt-screen only after TUI) in ~/.bashrc"
+elif grep -q 'tui-guard:v2\|tui-guard:v3\|tui-guard:v4\|tui-guard:v5' "$HOME/.bashrc" 2>&1; then
+    fail "terminal guard v2/v3/v4/v5 homes the cursor or restores a stale alt cursor; run scripts/terminal-guard-install.sh"
 elif grep -q 'tui-guard:v1' "$HOME/.bashrc" 2>&1; then
     fail "terminal guard v1 lacks alt-screen reset; run scripts/terminal-guard-install.sh"
 else

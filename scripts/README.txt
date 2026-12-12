@@ -1993,6 +1993,15 @@ wifi-link-forensics.sh
     --json machine contract; --self-test offline. Exit 0 healthy, 2 link-layer
     cause proven, 3 cannot run. Gated in test-hygiene.sh.
 
+terminal-guard-install.sh
+    Install/upgrade the ~/.bashrc TUI guard. v6 preserves the cursor with
+    DECSC/DECRC around the scroll-region/origin reset and exits the alternate
+    screen only after a wrapped TUI, so a prompt advances below existing output
+    instead of redrawing at the top and losing the first character. --check
+    exits 0 only for v6; --uninstall removes the managed block. Replaces older
+    v1-v5 blocks so exactly one guard remains, and writes a timestamped backup.
+    check-invariants.sh fails on v1-v5 and passes only on v6.
+
 terminal-reset.sh
     Clear leaked SGR mouse reports (the ESC[<b;x;yM tail shows as
     `35;55;16M35;55;16M...`) and a leftover alt-screen after a crashed or
