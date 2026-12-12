@@ -4,13 +4,23 @@
 #
 #   maint docker-rebuild-audit [ROOT]
 set -u
-ROOT="${1:-$HOME/Documents}"
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+ROOT="${1:-$REPO}"
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 printf '=== docker-rebuild-audit %s root=%s ===\n' "$(ts)" "$ROOT"
 [ -d "$ROOT" ] || { printf 'no such root: %s\n' "$ROOT" >&2; exit 2; }
-mapfile -t files < <(timeout 60 find "$ROOT" -maxdepth 5 -type f \
-    \( -name 'docker-compose.yml' -o -name 'docker-compose.yaml' \
-       -o -name 'compose.yml' -o -name 'compose.yaml' \) 2>&1 | sort -u)
+if command -v rg >/dev/null; then
+    tmp="$(mktemp)" || exit 2
+    timeout 60 rg --files "$ROOT" -g 'docker-compose*.y*ml' -g 'compose*.y*ml' > "$tmp" 2>&1
+    scan_rc=$?
+    mapfile -t files < <(sort -u "$tmp")
+    rm -f "$tmp"
+    [ "$scan_rc" -eq 124 ] && printf '[%s] WARN scan timed out; partial results\n' "$(ts)"
+else
+    mapfile -t files < <(timeout 60 find "$ROOT" -maxdepth 6 -type f \
+        \( -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' \
+           -o -name 'compose*.yml' -o -name 'compose*.yaml' \) 2>&1 | sort -u)
+fi
 printf '[%s] compose files: %d\n' "$(ts)" "${#files[@]}"
 missing=0
 for f in "${files[@]}"; do
