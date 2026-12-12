@@ -90,7 +90,7 @@ usable() { le "$1" "$MAX_LOSS_USABLE"; }
 
 # ---------- interface telemetry ----------
 iface_connected() { iw dev "$1" link | grep -q 'Connected to'; }
-iface_signal() { iw dev "$1" station dump | awk '/signal:/ { print $NF; exit }'; }
+iface_signal() { iw dev "$1" station dump | awk '/signal:/ { print $2; exit }'; }
 iface_ip() { ip -4 -o addr show dev "$1" | awk '/inet / { print $4; exit }'; }
 iface_default() { ip route show default dev "$1" | awk '/default via/ { print $3; exit }'; }
 iface_stat() { iw dev "$1" station dump | awk -v k="$2" '$0 ~ k { print $NF; exit }'; }
