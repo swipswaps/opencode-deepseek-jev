@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # terminal-guard-install.sh — install/upgrade the ~/.bashrc TUI guard.
 #
-# v3 keeps v2's alternate-screen exit and adds a display+scrollback clear at
+# v4 keeps v3's alternate-screen exit and adds a display+scrollback clear at
 # interactive start and after TUIs, so old text does not remain at the top.
 #
 #   bash scripts/terminal-guard-install.sh            # install/upgrade
@@ -11,19 +11,19 @@ set -u
 MODE=install
 for a in "$@"; do [ "$a" = "--check" ] && MODE=check; done
 BRC="${BASHRC:-$HOME/.bashrc}"
-MARK='tui-guard:v3'
+MARK='tui-guard:v4'
 
 if [ "$MODE" = check ]; then
-    if grep -q "$MARK" "$BRC" 2>&1 && grep -q '3J' "$BRC" 2>&1; then
-        printf 'tui-guard v3 present in %s\n' "$BRC"
+    if grep -q "$MARK" "$BRC" 2>&1 && grep -q 'stty sane' "$BRC" 2>&1; then
+        printf 'tui-guard v4 present in %s\n' "$BRC"
         exit 0
     fi
-    printf 'tui-guard v3 missing (or no 3J) in %s; run this installer\n' "$BRC" >&2
+    printf 'tui-guard v4 missing (or no stty sane) in %s; run this installer\n' "$BRC" >&2
     exit 2
 fi
 
 [ -f "$BRC" ] || { printf 'no %s\n' "$BRC" >&2; exit 2; }
-if grep -q "$MARK" "$BRC" && grep -q '3J' "$BRC"; then
+if grep -q "$MARK" "$BRC" && grep -q 'stty sane' "$BRC"; then
     printf 'already installed in %s\n' "$BRC"
     exit 0
 fi
@@ -31,7 +31,7 @@ fi
 cp -a "$BRC" "$BRC.bak.$(date +%Y%m%d-%H%M%S)" || exit 2
 cat >> "$BRC" <<'BLOCK'
 
-# tui-guard:v3 — managed by terminal-guard-install.sh; delete this block to remove
+# tui-guard:v4 — managed by terminal-guard-install.sh; delete this block to remove
 # v3 keeps the v2 mouse/focus/alternate-screen reset and adds a display+scrollback
 # clear at interactive start and after TUIs, so old text does not stay at the top.
 __reset_term_modes() {
