@@ -638,6 +638,16 @@ Data lives under `data/` (`opencode/` store, `observability/` logs and DBs).
 
 ## If something is wrong
 
+- **WiFi primary flapped / USB link vanished:** on the client
+  (`10.100.0.1`) run `/usr/local/sbin/wifi-prefer --plan` to print the unit,
+  route, signal, loss, monitor counters, and the decision. The
+  `wifi-prefer.timer` runs `--auto` every 2 minutes: it reverts USB→b43 on loss
+  ≥20%, a missing link/route, or a monitor `failed over from USB`, and
+  re-prefers USB only after healthy probes plus a 10-minute hold. Logs:
+  `/var/log/wifi-prefer.log`; state: `/var/lib/wifi-prefer/state`. Deploy or
+  upgrade from ws24 with
+  `scripts/remote-run.sh --host 10.100.0.1 --script scripts/maintenance/wifi-prefer.sh -- --install`.
+
 - **Prompt jumps to the top / a new command does not advance below the old
   text:** the shell loaded terminal guard v1–v5, which homes the cursor before
   every prompt. Run `source ~/.bashrc` then `reset`, or open a new SSH tab; see
