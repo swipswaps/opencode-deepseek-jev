@@ -112,7 +112,7 @@ fi
 
 if [ "$JOURNAL" = volatile ] || [ "$JOURNAL" = cap ]; then
     confdir=/etc/systemd/journald.conf.d
-    conf="$confdir/10-boot-tune.conf"
+    conf="$confdir/zz-boot-tune.conf"
     mkdir -p "$confdir"
     [ -f "$conf" ] && cp -a "$conf" "$conf.bak.$(date +%Y%m%d-%H%M%S)"
     if [ "$JOURNAL" = volatile ]; then
