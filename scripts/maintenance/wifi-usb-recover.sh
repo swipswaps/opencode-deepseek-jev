@@ -30,11 +30,16 @@ DRIVER="${WIFI_USB_DRIVER:-rtl8xxxu}"
 VENDOR="${WIFI_USB_VENDOR:-0bda}"
 PRODUCT="${WIFI_USB_PRODUCT:-0179}"
 LOG="${WIFI_USB_RECOVER_LOG:-/var/log/wifi-usb-recover.log}"
+FW40="${WIFI_FW40:-/sys/module/cfg80211/parameters/cfg80211_disable_40mhz_24ghz}"
+MODPROBE_FILE="${WIFI_RTL8_MODPROBE:-/etc/modprobe.d/rtl8xxxu-test.conf}"
+FW_SECS="${WIFI_FW_SECS:-300}"
 MODE=plan
+KEEP=0
+ORIG_ARGS=("$@")
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log() { say "[$(ts)] $*"; }
-need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "$@"; }
+need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
 
 sysfs_dev() {
     local d
@@ -83,6 +88,72 @@ activate_usb() {
     sleep 2
     [ "$(iface_state "$USB_IF")" = connected ]
 }
+run_soak() {
+    local secs="$1" rf
+    rf=/usr/local/sbin/wifi-role-fix
+    [ -x "$rf" ] || rf="$(dirname "$SELF")/wifi-role-fix.sh"
+    [ -f "$rf" ] || { log "soak: wifi-role-fix not found"; return 1; }
+    bash "$rf" --soak-usb "$secs"
+}
+dma_content() { printf 'options rtl8xxxu dma_aggregation=0\n'; }
+test_20mhz() {
+    need_root "$@"
+    local secs="${1:-$FW_SECS}" orig rc
+    [ -w "$FW40" ] || { log "cannot write $FW40 (need root or module parameter absent)"; return 1; }
+    orig=$(cat "$FW40")
+    log "40MHz test: $FW40 $orig -> Y; soak=${secs}s"
+    echo Y > "$FW40" || return 1
+    run_soak "$secs"; rc=$?
+    if [ "$KEEP" -eq 0 ]; then echo "$orig" > "$FW40" || log "WARN could not restore $FW40"; fi
+    log "40MHz test: $([ "$rc" -eq 0 ] && echo PASS || echo FAIL) secs=$secs keep=$KEEP"
+    return "$rc"
+}
+test_dma() {
+    need_root "$@"
+    local secs="${1:-$FW_SECS}" rc was=0
+    if systemctl is-active --quiet wifi-selfheal.service; then
+        was=1
+        systemctl stop wifi-selfheal.service || log "WARN could not stop wifi-selfheal"
+    fi
+    nmcli device disconnect "$USB_IF" || true
+    dma_content > "$MODPROBE_FILE" || {
+        log "cannot write $MODPROBE_FILE"
+        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
+        return 1
+    }
+    if ! modprobe -r "$DRIVER"; then
+        log "modprobe -r $DRIVER failed (in use); removing test file"
+        rm -f "$MODPROBE_FILE"
+        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
+        return 1
+    fi
+    if ! modprobe "$DRIVER"; then
+        log "modprobe $DRIVER failed; removing test file"
+        rm -f "$MODPROBE_FILE"
+        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
+        return 1
+    fi
+    log "dma test: dma_aggregation=0; soak=${secs}s"
+    run_soak "$secs"; rc=$?
+    if [ "$KEEP" -eq 0 ]; then
+        rm -f "$MODPROBE_FILE"
+        modprobe -r "$DRIVER" || true
+        modprobe "$DRIVER" || true
+        log "dma test: reverted to module defaults"
+    fi
+    [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
+    log "dma test: $([ "$rc" -eq 0 ] && echo PASS || echo FAIL) secs=$secs keep=$KEEP"
+    return "$rc"
+}
+revert_fw() {
+    need_root "$@"
+    rm -f "$MODPROBE_FILE" || true
+    modprobe -r "$DRIVER" || true
+    modprobe "$DRIVER" || true
+    if [ -w "$FW40" ]; then echo N > "$FW40" || true; fi
+    systemctl start wifi-selfheal.service 2>&1 || true
+    log "reverted firmware/driver test settings"
+}
 recover() {
     need_root "$@"
     log "=== wifi-usb-recover (recover) state=$(iface_state "$USB_IF") primary=$(unit_primary) ==="
@@ -119,7 +190,11 @@ plan() {
     say "sysfs=${d:-absent} dev=${dev:-none} authorized=$([ -n "$d" ] && cat "$d/authorized" 2>&1 || echo na)"
     say "driver=$(lsmod 2>&1 | awk -v m="$DRIVER" '$1==m { print $1" "$3; exit }')"
     say "monitor_primary=${primary:-unknown}"
-    say "commands: --reset-usb | --reload-driver | --recover | --install"
+    say "fw40=$FW40 value=$(cat "$FW40" 2>&1)"
+    say "rtl8_modprobe=$MODPROBE_FILE exists=$([ -f "$MODPROBE_FILE" ] && echo yes || echo no)"
+    say "rtl8_parms=$(modinfo "$DRIVER" 2>&1 | grep '^parm:' | tr '\n' ' ')"
+    say "firmware=$(find /lib/firmware -iname '*8188*' 2>&1 | tr '\n' ' ')"
+    say "commands: --reset-usb | --reload-driver | --recover | --test-20mhz SECS | --test-dma SECS | --revert-fw | --install"
 }
 install_timer() {
     need_root "$@"
@@ -159,6 +234,8 @@ self_test() {
     d=$(sysfs_dev) || d=""
     if [ -n "$d" ]; then say "  PASS found ${VENDOR}:${PRODUCT} at $d"; else say "  SKIP ${VENDOR}:${PRODUCT} not present"; fi
     if command -v usbreset >/dev/null 2>&1; then say "  PASS usbreset present"; else say "  SKIP usbreset not installed"; fi
+    if dma_content | grep -q 'dma_aggregation=0'; then say "  PASS dma test file"; else say "  FAIL dma test file"; fail=1; fi
+    if [ -e "$FW40" ]; then say "  PASS fw40 parameter present ($(cat "$FW40" 2>&1))"; else say "  SKIP fw40 parameter absent"; fi
     if [ "$fail" -eq 0 ]; then say "result: PASS"; else say "result: FAIL"; fi
     return "$fail"
 }
@@ -171,8 +248,12 @@ main() {
             --recover) MODE=recover ;;
             --check) MODE=check ;;
             --install) MODE=install ;;
+            --test-20mhz) MODE=fw20; shift; FW_SECS="${1:-$FW_SECS}" ;;
+            --test-dma) MODE=fwdma; shift; FW_SECS="${1:-$FW_SECS}" ;;
+            --revert-fw) MODE=fwrevert ;;
+            --keep) KEEP=1 ;;
             --self-test) MODE=self-test ;;
-            -h|--help) say "usage: $SELF [--plan|--reset-usb|--reload-driver|--recover|--check|--install|--self-test]"; return 0 ;;
+            -h|--help) say "usage: $SELF [--plan|--reset-usb|--reload-driver|--recover|--check|--test-20mhz SECS|--test-dma SECS|--revert-fw|--keep|--install|--self-test]"; return 0 ;;
             *) say "wifi-usb-recover: unknown option $1"; return 2 ;;
         esac
         shift
@@ -184,6 +265,9 @@ main() {
         recover) recover "$@" ;;
         check) check "$@" ;;
         install) install_timer "$@" ;;
+        fw20) test_20mhz "$FW_SECS" ;;
+        fwdma) test_dma "$FW_SECS" ;;
+        fwrevert) revert_fw "$@" ;;
         self-test) self_test ;;
     esac
 }

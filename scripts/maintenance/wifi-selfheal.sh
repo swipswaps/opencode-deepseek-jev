@@ -36,6 +36,7 @@ MAX_SWITCHES="${WIFI_SELFHEAL_MAX_SWITCHES:-4}"
 BACKOFF_SEC="${WIFI_SELFHEAL_BACKOFF:-1800}"
 MODE=plan
 DRY=0
+ORIG_ARGS=("$@")
 
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
@@ -47,7 +48,7 @@ log() {
         printf '%s\n' "$m" >> "$LOG"
     fi
 }
-need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "$@"; }
+need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
 lock_take() {
     command -v flock >/dev/null 2>&1 || return 0
     exec 9>"$LOCK" || return 0
@@ -256,6 +257,21 @@ plan() {
     say "decision=$(decide)"
 }
 once() { need_root "$@"; lock_take; cycle; }
+install_tools() {
+    need_root "$@"
+    local dir s
+    dir=$(dirname "$SELF")
+    install -m 0755 "$SELF" /usr/local/sbin/wifi-selfheal || return 1
+    say "installed /usr/local/sbin/wifi-selfheal"
+    for s in wifi-role-fix.sh wifi-usb-recover.sh wifi-prefer.sh; do
+        [ -f "$dir/$s" ] || continue
+        install -m 0755 "$dir/$s" "/usr/local/sbin/${s%.sh}" || return 1
+        say "installed /usr/local/sbin/${s%.sh}"
+    done
+    if systemctl is-active --quiet wifi-selfheal.service; then
+        systemctl restart wifi-selfheal.service || say "WARN could not restart wifi-selfheal"
+    fi
+}
 install_self() {
     need_root "$@"
     local svc=/etc/systemd/system/wifi-selfheal.service
@@ -321,9 +337,10 @@ main() {
             --once) MODE=once ;;
             --daemon) MODE=daemon ;;
             --install) MODE=install ;;
+            --install-tools) MODE=install-tools ;;
             --uninstall) MODE=uninstall ;;
             --self-test) MODE=self-test ;;
-            -h|--help) say "usage: $SELF [--plan|--dry-run|--once|--daemon|--install|--uninstall|--self-test]"; return 0 ;;
+            -h|--help) say "usage: $SELF [--plan|--dry-run|--once|--daemon|--install|--install-tools|--uninstall|--self-test]"; return 0 ;;
             *) say "wifi-selfheal: unknown option $1"; return 2 ;;
         esac
         shift
@@ -333,6 +350,7 @@ main() {
         once) once "$@" ;;
         daemon) daemon "$@" ;;
         install) install_self "$@" ;;
+        install-tools) install_tools "$@" ;;
         uninstall) uninstall_self "$@" ;;
         self-test) self_test ;;
     esac

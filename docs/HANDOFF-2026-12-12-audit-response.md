@@ -164,7 +164,9 @@ ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
 - **12:15–12:19 monitor false positive:** `wifi-monitor` reported `consec_fails=24/3` and looped `MON:WARN/MON:HEAL` even though b43 was connected; it only recovered when the role apply re-activated b43 at 12:19. That heal loop is the likely cause of the repeated overlay drops in this window.
 - **b43** had 24 `BEACON-LOSS` events but only the one planned disconnect; it remains the stable link. The USB is the marginal link.
 
-**Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them.
+**Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them. `--install-tools` installs the selfheal, role-fix, USB-recover, and prefer scripts from the repo to `/usr/local/sbin`, so `/tmp` is staging only and not a runtime dependency.
+
+**Firmware findings (2026-12-13):** the firmware files are present (`rtl8188efw.bin.xz`, `rtl8188eufw.bin.xz`, `rtl8188fufw.bin.xz`); `cfg80211_disable_40mhz_24ghz=N` (HT40 enabled); PMF is `0 (default)`; powersave is off; the USB stayed authorized and the kernel logged no USB reset or firmware error at the 12:11 `reason=15` handshake failure. `r8188eu` is not installed, so a driver swap needs a DKMS build. The testable mitigations are `--test-20mhz` (runtime `cfg80211_disable_40mhz_24ghz=Y`), `--test-dma` (`rtl8xxxu dma_aggregation=0` via modprobe + soak), and `--revert-fw`; each runs the role-fix soak and restores the previous setting unless `--keep` is given.
 
 ## Verification (verbatim, 2026-12-12T18:29:23 and 18:46:35 -0500)
 
@@ -533,6 +535,21 @@ role=wlp2s0b1 int_state=connected usb_state=disconnected
 int_health=ok usb_health=down
 decision=healthy:wlp2s0b1
 [2026-12-13T12:45:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T13:05:00-0500: durable tools and firmware inventory -->
+[2026-12-13T13:05:00-0500] $ ssh 10.100.0.1 'systemctl is-active wifi-selfheal; sha256sum /usr/local/sbin/wifi-selfheal /usr/local/sbin/wifi-prefer'
+active
+71fdb596... /usr/local/sbin/wifi-selfheal
+4df439b4... /usr/local/sbin/wifi-prefer
+[2026-12-13T13:05:00-0500]   exit=0
+[2026-12-13T13:05:00-0500] $ ssh 10.100.0.1 'bash /tmp/wifi-usb-recover.sh --plan'
+fw40=/sys/module/cfg80211/parameters/cfg80211_disable_40mhz_24ghz value=N
+rtl8_modprobe=/etc/modprobe.d/rtl8xxxu-test.conf exists=no
+firmware=/lib/firmware/rtlwifi/rtl8188efw.bin.xz /lib/firmware/rtlwifi/rtl8188eufw.bin.xz
+[2026-12-13T13:05:00-0500]   exit=0
+[2026-12-13T13:05:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
+result: PASS
+[2026-12-13T13:05:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

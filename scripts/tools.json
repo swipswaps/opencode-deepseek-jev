@@ -490,6 +490,7 @@
       "sudo bash scripts/maintenance/wifi-selfheal.sh --dry-run",
       "sudo bash scripts/maintenance/wifi-selfheal.sh --once",
       "sudo bash scripts/maintenance/wifi-selfheal.sh --install",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --install-tools",
       "bash scripts/maintenance/wifi-selfheal.sh --self-test"
     ]
   },

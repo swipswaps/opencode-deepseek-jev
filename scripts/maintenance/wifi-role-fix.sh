@@ -34,10 +34,12 @@ ALLOW_PROBE=0
 SOAK_ARG=""
 SOAK_ACTIVE=0
 TIMER_WAS_ACTIVE=0
+SELFHEAL_WAS_ACTIVE=0
+ORIG_ARGS=("$@")
 
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
-need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "$@"; }
+need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
 
 active_conn() {
     nmcli -t -f DEVICE,CONNECTION device status 2>&1 | awk -F: -v d="$1" '$1==d { print $2; exit }'
@@ -163,8 +165,12 @@ cleanup_soak() {
     nmcli device disconnect "$USB_IF" || true
     nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || true
     nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no ipv4.route-metric 50 || true
-    rewrite_unit_primary "$INT_IF" "$USB_IF"
     nmcli connection up "$INT_CONN" ifname "$INT_IF" || say "WARN could not restore $INT_IF"
+    if [ "$SELFHEAL_WAS_ACTIVE" -eq 1 ]; then
+        systemctl start wifi-selfheal.service || say "WARN could not restart wifi-selfheal"
+    else
+        rewrite_unit_primary "$INT_IF" "$USB_IF"
+    fi
     if [ "$TIMER_WAS_ACTIVE" -eq 1 ]; then systemctl start wifi-prefer.timer || true; fi
     SOAK_ACTIVE=0
     say "soak cleanup: done"
@@ -183,6 +189,10 @@ revert() {
 soak_usb() {
     need_root "$@"
     local secs="${1:-$SOAK_SEC}" log start now ble state
+    if [ "$(systemctl is-active wifi-selfheal.service 2>&1)" = active ]; then
+        SELFHEAL_WAS_ACTIVE=1
+        systemctl stop wifi-selfheal.service || say "WARN could not stop wifi-selfheal"
+    fi
     if [ "$(systemctl is-active wifi-prefer.timer 2>&1)" = active ]; then
         TIMER_WAS_ACTIVE=1
         systemctl stop wifi-prefer.timer || say "WARN could not stop wifi-prefer.timer"
