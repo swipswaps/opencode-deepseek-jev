@@ -439,7 +439,11 @@ ensure_monitor_standby_off() {
 }
 do_install() {
     need_root "$@"
-    install -m 0755 "$SELF" /usr/local/sbin/wifi-prefer || { die "install script failed"; return 1; }
+    if [ -e /usr/local/sbin/wifi-prefer ] && [ "$SELF" -ef /usr/local/sbin/wifi-prefer ]; then
+        log "install: $SELF already is /usr/local/sbin/wifi-prefer; skipping copy"
+    else
+        install -m 0755 "$SELF" /usr/local/sbin/wifi-prefer || { die "install script failed"; return 1; }
+    fi
     printf '%s\n' \
         '[Unit]' \
         'Description=WiFi prefer/revert guard (USB primary, b43 fallback)' \
