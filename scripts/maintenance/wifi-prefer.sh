@@ -244,7 +244,10 @@ PY
 ensure_iface() {
     local if="$1" conn="$2" i
     log "connect $if ($conn)"
-    nmcli device connect "$if"
+    # Name the profile explicitly: `nmcli device connect IFACE` can fail with
+    # "A 'wireless' setting is required if no AP path was given" when the
+    # interface is disconnected and no AP path is supplied.
+    nmcli connection up "$conn" ifname "$if" || nmcli device connect "$if" || true
     for i in $(seq 1 20); do
         if iface_connected "$if" && [ -n "$(iface_ip "$if")" ]; then
             log "$if connected ip=$(iface_ip "$if")"
