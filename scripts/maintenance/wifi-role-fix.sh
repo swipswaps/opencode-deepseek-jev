@@ -40,6 +40,19 @@ ORIG_ARGS=("$@")
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
+preflight() {
+    local need_usb="${1:-0}" missing=0
+    command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; missing=1; }
+    ip link show "$INT_IF" >/dev/null 2>&1 || { say "preflight: interface $INT_IF not found"; missing=1; }
+    if [ "$need_usb" -eq 1 ]; then
+        ip link show "$USB_IF" >/dev/null 2>&1 || { say "preflight: interface $USB_IF not found"; missing=1; }
+    fi
+    [ "$missing" -eq 0 ] || {
+        say "preflight: wrong host for this tool; run it on the client (10.100.0.1)"
+        return 1
+    }
+    return 0
+}
 
 active_conn() {
     nmcli -t -f DEVICE,CONNECTION device status 2>&1 | awk -F: -v d="$1" '$1==d { print $2; exit }'
@@ -79,6 +92,7 @@ current_primary() {
 plan() {
     local prim
     prim=$(current_primary)
+    preflight 1 || say "WARNING: wrong host or missing radio; values below are for this machine"
     say "=== wifi-role-fix (plan) $(ts) ==="
     say "primary_by_config=${prim:-unknown} usb=$USB_IF int=$INT_IF"
     say "usb_state=$(dev_state "$USB_IF") usb_conn=$(active_conn "$USB_IF")"
@@ -120,6 +134,7 @@ install_auto_probe_off() {
 }
 apply() {
     need_root "$@"
+    preflight 0 || return 1
     local prim prim_conn sec_if sec_conn
     prim=$(current_primary)
     if [ "$prim" = "$USB_IF" ]; then
@@ -177,6 +192,7 @@ cleanup_soak() {
 }
 revert() {
     need_root "$@"
+    preflight 0 || return 1
     say "=== wifi-role-fix (revert) $(ts) ==="
     rm -f "$ARP_FILE" || true
     rm -f "$AUTO_DROPIN" || true
@@ -188,6 +204,7 @@ revert() {
 }
 soak_usb() {
     need_root "$@"
+    preflight 1 || return 1
     local secs="${1:-$SOAK_SEC}" log start now ble state
     if [ "$(systemctl is-active wifi-selfheal.service 2>&1)" = active ]; then
         SELFHEAL_WAS_ACTIVE=1

@@ -40,6 +40,16 @@ say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log() { say "[$(ts)] $*"; }
 need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
+preflight() {
+    local missing=0
+    command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; missing=1; }
+    ip link show "$INT_IF" >/dev/null 2>&1 || { say "preflight: $INT_IF not found"; missing=1; }
+    [ "$missing" -eq 0 ] || {
+        say "preflight: wrong host for this tool; run it on the client (10.100.0.1)"
+        return 1
+    }
+    return 0
+}
 
 sysfs_dev() {
     local d
@@ -98,6 +108,7 @@ run_soak() {
 dma_content() { printf 'options rtl8xxxu dma_aggregation=0\n'; }
 test_20mhz() {
     need_root "$@"
+    preflight || return 1
     local secs="${1:-$FW_SECS}" orig rc
     [ -w "$FW40" ] || { log "cannot write $FW40 (need root or module parameter absent)"; return 1; }
     orig=$(cat "$FW40")
@@ -110,6 +121,7 @@ test_20mhz() {
 }
 test_dma() {
     need_root "$@"
+    preflight || return 1
     local secs="${1:-$FW_SECS}" rc was=0
     if systemctl is-active --quiet wifi-selfheal.service; then
         was=1
@@ -151,11 +163,14 @@ revert_fw() {
     modprobe -r "$DRIVER" || true
     modprobe "$DRIVER" || true
     if [ -w "$FW40" ]; then echo N > "$FW40" || true; fi
-    systemctl start wifi-selfheal.service 2>&1 || true
+    if [ -f /etc/systemd/system/wifi-selfheal.service ]; then
+        systemctl start wifi-selfheal.service 2>&1 || true
+    fi
     log "reverted firmware/driver test settings"
 }
 recover() {
     need_root "$@"
+    preflight || return 1
     log "=== wifi-usb-recover (recover) state=$(iface_state "$USB_IF") primary=$(unit_primary) ==="
     if reset_usb; then
         if m="$(nmcli -t -f DEVICE,STATE device status 2>&1)" && printf '%s\n' "$m" | grep -q "^${USB_IF}:"; then
@@ -185,6 +200,7 @@ plan() {
     dev=""
     [ -n "$d" ] && dev=$(dev_path_from_sysfs "$d")
     primary=$(unit_primary)
+    preflight || say "WARNING: wrong host or missing radio; values below are for this machine"
     say "=== wifi-usb-recover (plan) $(ts) ==="
     say "usb_if=$USB_IF conn=$USB_CONN state=$(iface_state "$USB_IF") active_conn=$(active_conn "$USB_IF")"
     say "sysfs=${d:-absent} dev=${dev:-none} authorized=$([ -n "$d" ] && cat "$d/authorized" 2>&1 || echo na)"
@@ -198,6 +214,7 @@ plan() {
 }
 install_timer() {
     need_root "$@"
+    preflight || return 1
     local svc=/etc/systemd/system/wifi-usb-recover.service
     local tim=/etc/systemd/system/wifi-usb-recover.timer
     install -m 0755 "$SELF" /usr/local/sbin/wifi-usb-recover || return 1
@@ -260,8 +277,8 @@ main() {
     done
     case "$MODE" in
         plan) plan ;;
-        reset) need_root "$@"; require_usb && reset_usb && activate_usb ;;
-        reload) need_root "$@"; reload_driver && activate_usb ;;
+        reset) need_root "$@"; preflight || return 1; require_usb && reset_usb && activate_usb ;;
+        reload) need_root "$@"; preflight || return 1; reload_driver && activate_usb ;;
         recover) recover "$@" ;;
         check) check "$@" ;;
         install) install_timer "$@" ;;

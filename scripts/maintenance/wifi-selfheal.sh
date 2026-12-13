@@ -54,6 +54,21 @@ lock_take() {
     exec 9>"$LOCK" || return 0
     flock -n 9 || { log "another wifi-selfheal is running"; exit 0; }
 }
+preflight() {
+    local missing=0 i
+    command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; missing=1; }
+    for i in "$INT_IF" "$USB_IF"; do
+        if ! ip link show "$i" >/dev/null 2>&1; then
+            say "preflight: interface $i not found on this host"
+            missing=1
+        fi
+    done
+    [ "$missing" -eq 0 ] || {
+        say "preflight: wrong host for this tool; run it on the client (10.100.0.1)"
+        return 1
+    }
+    return 0
+}
 fget() { [ -f "$STATE_DIR/$1" ] && { cat "$STATE_DIR/$1"; return; }; printf '0'; }
 fset() { mkdir -p "$STATE_DIR" || return 1; printf '%s' "$2" > "$STATE_DIR/$1"; }
 now() { date +%s; }
@@ -239,6 +254,7 @@ cycle() {
 daemon() {
     need_root "$@"
     lock_take
+    preflight || return 1
     trap 'log "daemon: stopping"; exit 0' INT TERM
     log "daemon: start interval=${CHECK_INTERVAL}s prefer=$PREFER primary=$INT_IF standby=$USB_IF"
     while :; do
@@ -249,6 +265,7 @@ daemon() {
 plan() {
     local primary
     primary=$(role_if)
+    preflight || say "WARNING: wrong host; the values below are for this machine"
     say "=== wifi-selfheal plan $(ts) ==="
     say "prefer=$PREFER primary=$INT_IF standby=$USB_IF"
     say "role=$(role_if) int_state=$(dev_state "$INT_IF") usb_state=$(dev_state "$USB_IF")"
@@ -256,10 +273,11 @@ plan() {
     say "state: fails=$(fget fails) switches=$(fget switches) window_start=$(fget window_start) backoff_until=$(fget backoff_until) last_role=$(fget last_role)"
     say "decision=$(decide)"
 }
-once() { need_root "$@"; lock_take; cycle; }
+once() { need_root "$@"; lock_take; preflight || return 1; cycle; }
 install_tools() {
     need_root "$@"
     local dir s
+    preflight || return 1
     dir=$(dirname "$SELF")
     install -m 0755 "$SELF" /usr/local/sbin/wifi-selfheal || return 1
     say "installed /usr/local/sbin/wifi-selfheal"
@@ -275,6 +293,7 @@ install_tools() {
 install_self() {
     need_root "$@"
     local svc=/etc/systemd/system/wifi-selfheal.service
+    preflight || return 1
     install -m 0755 "$SELF" /usr/local/sbin/wifi-selfheal || return 1
     cat > "$svc" <<EOF
 [Unit]
