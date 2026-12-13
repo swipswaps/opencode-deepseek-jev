@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# install-opencode-jev.sh — one-shot OpenCode + opencode-deepseek-jev install
+# from the payload on the Crucial Fedora 45 disk (/mnt/nvme/opencode-install).
+#
+#   bash /mnt/nvme/opencode-install/install-opencode-jev.sh --plan
+#   bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
+#
+# The payload contains the same opencode binary, global config/plugin
+# node_modules, a git bundle of this repo, and the referenced RAG tree.
+# The OpenCode data is the existing /mnt/nvme/opencode-data (same SQLite DB).
+# Do not run Fedora 43 and Fedora 45 against that DB at the same time.
+set -u
+set -o pipefail
+
+SELF=$(readlink -f "$0")
+PAYLOAD=$(cd "$(dirname "$SELF")" && pwd)
+BRANCH="${JEV_BRANCH:-chore/remove-opencodereview-fast-search}"
+REPO_DIR="${JEV_REPO_DIR:-$HOME/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo}"
+RAG_DIR="${JEV_RAG_DIR:-$HOME/Documents/2282af3557819803/repo/production-local-rag}"
+DATA_DIR="${JEV_DATA_DIR:-/mnt/nvme/opencode-data}"
+DATA_UUID="${JEV_DATA_UUID:-b481d3f6-a121-491b-a19e-fb6d31b78c9b}"
+CONFIG_DIR="$HOME/.config/opencode"
+BIN_DIR="$HOME/.opencode/bin"
+MODE=plan
+ORIG_ARGS=("$@")
+
+say() { printf '%s\n' "$*"; }
+ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+log() { say "[$(ts)] $*"; }
+fail() { log "FAIL: $*"; return 1; }
+
+backup() {
+    local p="$1" b
+    { [ -e "$p" ] || [ -L "$p" ]; } || return 0
+    b="$p.bak.$(date +%Y%m%d-%H%M%S)"
+    mv "$p" "$b" || return 1
+    log "backup: $p -> $b"
+}
+verify_payload() {
+    local p
+    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules rag/production-local-rag; do
+        [ -e "$PAYLOAD/$p" ] || fail "payload missing $p"
+    done
+}
+plan() {
+    say "=== install-opencode-jev plan $(ts) ==="
+    say "payload=$PAYLOAD"
+    say "repo=$REPO_DIR branch=$BRANCH"
+    say "rag=$RAG_DIR"
+    say "data=$DATA_DIR (current db: $([ -f "$DATA_DIR/opencode.db" ] && echo yes || echo no))"
+    say "binary: $(ls -lh "$PAYLOAD/opencode" 2>&1 | awk '{print $5}')"
+    say "payload files:"; ls -1 "$PAYLOAD" 2>&1
+    say "apply: bash $SELF --apply"
+}
+apply() {
+    verify_payload || return 1
+    if ! command -v git >/dev/null 2>&1; then
+        fail "git is required: sudo dnf install -y git"; return 1
+    fi
+    if ! command -v node >/dev/null 2>&1; then
+        log "WARN: node is missing; repo-tools MCP needs it: sudo dnf install -y nodejs"
+    fi
+    if [ ! -f "$DATA_DIR/opencode.db" ]; then
+        fail "$DATA_DIR/opencode.db not found. Is $DATA_DIR mounted?"
+        say "mount: sudo mount -o subvol=@opencode /dev/disk/by-uuid/$DATA_UUID /mnt/nvme"
+        return 1
+    fi
+
+    log "install binary -> $BIN_DIR/opencode"
+    mkdir -p "$BIN_DIR" || return 1
+    backup "$BIN_DIR/opencode" || return 1
+    install -m 0755 "$PAYLOAD/opencode" "$BIN_DIR/opencode" || return 1
+
+    log "install global config/plugin -> $CONFIG_DIR"
+    mkdir -p "$(dirname "$CONFIG_DIR")" || return 1
+    backup "$CONFIG_DIR" || return 1
+    mkdir -p "$CONFIG_DIR" || return 1
+    cp -a "$PAYLOAD/config/opencode.jsonc" "$CONFIG_DIR/" || return 1
+    cp -a "$PAYLOAD/config/package.json" "$CONFIG_DIR/" || return 1
+    [ -f "$PAYLOAD/config/bun.lock" ] && cp -a "$PAYLOAD/config/bun.lock" "$CONFIG_DIR/"
+    cp -a "$PAYLOAD/config/node_modules" "$CONFIG_DIR/" || return 1
+
+    log "clone repo -> $REPO_DIR"
+    mkdir -p "$(dirname "$REPO_DIR")" || return 1
+    backup "$REPO_DIR" || return 1
+    git clone -b "$BRANCH" "$PAYLOAD/opencode-jev.bundle" "$REPO_DIR" || return 1
+
+    log "install RAG reference -> $RAG_DIR"
+    mkdir -p "$(dirname "$RAG_DIR")" || return 1
+    backup "$RAG_DIR" || return 1
+    cp -a "$PAYLOAD/rag/production-local-rag" "$RAG_DIR" || return 1
+
+    log "link OpenCode data -> $DATA_DIR"
+    mkdir -p "$HOME/.local/share" || return 1
+    backup "$HOME/.local/share/opencode" || return 1
+    ln -sfn "$DATA_DIR" "$HOME/.local/share/opencode" || return 1
+
+    if ! grep -q 'opencode/bin' "$HOME/.bashrc" 2>/dev/null; then
+        printf 'export PATH="$HOME/.opencode/bin:$PATH"\n' >> "$HOME/.bashrc"
+        log "added $BIN_DIR to ~/.bashrc"
+    fi
+
+    log "verify"
+    [ -x "$BIN_DIR/opencode" ] || fail "binary not executable"
+    [ -f "$REPO_DIR/opencode.json" ] || fail "repo opencode.json missing"
+    [ -f "$DATA_DIR/opencode.db" ] || fail "database missing"
+    timeout 15 "$BIN_DIR/opencode" --version 2>&1 || say "version check timed out (binary is installed)"
+    say "READY: cd $REPO_DIR && $BIN_DIR/opencode"
+    say "WARNING: do not run Fedora 43 and Fedora 45 against this database simultaneously."
+    return 0
+}
+main() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --plan|--status) MODE=plan ;;
+            --apply) MODE=apply ;;
+            -h|--help) say "usage: $SELF [--plan|--apply]"; return 0 ;;
+            *) say "install-opencode-jev: unknown option $1"; return 2 ;;
+        esac
+        shift
+    done
+    case "$MODE" in
+        plan) plan ;;
+        apply) apply ;;
+    esac
+}
+main "$@"
