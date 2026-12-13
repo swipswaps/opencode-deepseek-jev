@@ -43,58 +43,60 @@ plan() {
     say "apply: sudo bash $SELF --apply"
     say "This writes only to the Fedora 45 home on the Crucial disk."
 }
-find_f45_homes() {
-    local base h
-    while IFS= read -r base; do
-        for h in "$base"/*; do
-            case "$h" in */lost+found) continue ;; esac
-            [ -d "$h" ] && printf '%s\n' "$h"
-        done
-    done < <(find "$TOP" -maxdepth 3 -type d -name home 2>&1)
+place_in_home() {
+    local h="$1" dest=""
+    [ -d "$h" ] || return 1
+    if [ -f "$h/.config/user-dirs.dirs" ]; then
+        dest=$(grep '^XDG_DESKTOP_DIR=' "$h/.config/user-dirs.dirs" 2>&1 | head -1 | cut -d= -f2- | tr -d '"')
+        dest=${dest/\$HOME/$h}
+    fi
+    [ -n "$dest" ] || dest="$h/Desktop"
+    mkdir -p "$dest" || return 1
+    if [ -f "$dest/OPENCODE-INSTALL.txt" ]; then
+        cp -a "$dest/OPENCODE-INSTALL.txt" "$dest/OPENCODE-INSTALL.txt.bak.$(date +%Y%m%d-%H%M%S)" 2>&1 || true
+    fi
+    cp -a "$SRC_GUIDE" "$dest/OPENCODE-INSTALL.txt" || return 1
+    launcher > "$dest/Install-OpenCode.desktop" || true
+    chmod 0755 "$dest/Install-OpenCode.desktop" 2>&1 || true
+    log "placed guide + launcher on $dest"
+    return 0
 }
 apply() {
     need_root "$@"
     [ -f "$SRC_GUIDE" ] || fail "guide missing: $SRC_GUIDE"
     mkdir -p "$TOP" || return 1
-    if ! mountpoint -q "$TOP"; then
-        mount -o rw,subvolid=5 "/dev/disk/by-uuid/$UUID" "$TOP" || fail "cannot mount $UUID at $TOP"
-    fi
-    local os root= unsure=1 homes h dest
-    while IFS= read -r os; do
-        if grep -q '^VERSION_ID=45' "$os" 2>&1; then
-            root=$(dirname "$(dirname "$os")")
-            unsure=0
-            log "Found Fedora 45 root: $root ($os)"
-            break
+    if mountpoint -q "$TOP"; then umount "$TOP" || fail "cannot clear $TOP"; fi
+    local dev paths p copied=0 h
+    dev="/dev/disk/by-uuid/$UUID"
+    [ -e "$dev" ] || fail "device not found: $dev"
+    paths=$(btrfs subvolume list /mnt/nvme 2>&1 | awk '{ for (i=1;i<=NF;i++) if ($i=="path") { print $(i+1) } }')
+    paths="$paths home @home root @"
+    for p in $paths; do
+        [ -n "$p" ] || continue
+        if ! mount -o rw,subvol="$p" "$dev" "$TOP"; then
+            continue
         fi
-    done < <(find "$TOP" -maxdepth 3 -path '*/etc/os-release' -type f 2>&1)
-    if [ "$unsure" -ne 0 ]; then
-        log "WARN: could not find VERSION_ID=45 under $TOP; placing in homes anyway"
-    fi
-    homes=$(find_f45_homes)
-    if [ -z "$homes" ]; then
-        fail "no /home/* found under the Fedora 45 filesystem"
-        umount "$TOP" 2>&1 || true
+        if [ -f "$TOP/etc/os-release" ] && grep -q '^VERSION_ID=45' "$TOP/etc/os-release" 2>&1; then
+            log "Found Fedora 45 root subvolume: $p"
+        fi
+        if [ -d "$TOP/owner" ]; then
+            place_in_home "$TOP/owner" && copied=1
+        fi
+        if [ -d "$TOP/home" ]; then
+            for h in "$TOP/home"/*; do
+                case "$h" in */lost+found) continue ;; esac
+                [ -d "$h" ] && place_in_home "$h" && copied=1
+            done
+        fi
+        umount "$TOP" 2>&1 || log "WARN: could not unmount $TOP"
+        [ "$copied" -gt 0 ] && break
+    done
+    if [ "$copied" -eq 0 ]; then
+        say "subvolumes found:"
+        btrfs subvolume list /mnt/nvme 2>&1 | head -30
+        fail "no Fedora 45 home found; see subvolumes above"
         return 1
     fi
-    while IFS= read -r h; do
-        [ -n "$h" ] || continue
-        dest=""
-        if [ -f "$h/.config/user-dirs.dirs" ]; then
-            dest=$(grep '^XDG_DESKTOP_DIR=' "$h/.config/user-dirs.dirs" 2>&1 | head -1 | cut -d= -f2- | tr -d '"')
-            dest=${dest/\$HOME/$h}
-        fi
-        [ -n "$dest" ] || dest="$h/Desktop"
-        mkdir -p "$dest" || continue
-        if [ -f "$dest/OPENCODE-INSTALL.txt" ]; then
-            cp -a "$dest/OPENCODE-INSTALL.txt" "$dest/OPENCODE-INSTALL.txt.bak.$(date +%Y%m%d-%H%M%S)" 2>&1 || true
-        fi
-        cp -a "$SRC_GUIDE" "$dest/OPENCODE-INSTALL.txt" || { log "WARN: copy failed to $dest"; continue; }
-        launcher > "$dest/Install-OpenCode.desktop" || true
-        chmod 0755 "$dest/Install-OpenCode.desktop" 2>&1 || true
-        log "placed guide + launcher on $dest"
-    done <<< "$homes"
-    umount "$TOP" 2>&1 || log "WARN: could not unmount $TOP"
     say "Done. Boot Fedora 45; the guide and 'Install OpenCode (Fedora 45)' are on its desktop."
     return 0
 }
