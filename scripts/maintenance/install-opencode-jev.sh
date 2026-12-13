@@ -22,6 +22,7 @@ DATA_UUID="${JEV_DATA_UUID:-b481d3f6-a121-491b-a19e-fb6d31b78c9b}"
 CONFIG_DIR="$HOME/.config/opencode"
 BIN_DIR="$HOME/.opencode/bin"
 MODE=plan
+DEPS=1
 ORIG_ARGS=("$@")
 
 say() { printf '%s\n' "$*"; }
@@ -75,11 +76,23 @@ apply() {
             return 1
         fi
     fi
-    if ! command -v git >/dev/null 2>&1; then
-        fail "git is required: sudo dnf install -y git"; return 1
+    if [ "$DEPS" -eq 1 ]; then
+        if ! command -v git >/dev/null 2>&1; then
+            log "installing git (required)"
+            sudo dnf install -y git || { fail "git install failed"; return 1; }
+        fi
+        if ! command -v node >/dev/null 2>&1; then
+            log "installing nodejs (repo-tools MCP)"
+            sudo dnf install -y nodejs || log "WARN: nodejs install failed; OpenCode still runs without MCP"
+        fi
+    else
+        command -v git >/dev/null 2>&1 || { fail "git is required: sudo dnf install -y git"; return 1; }
+        command -v node >/dev/null 2>&1 || log "WARN: node is missing; repo-tools MCP needs it"
     fi
-    if ! command -v node >/dev/null 2>&1; then
-        log "WARN: node is missing; repo-tools MCP needs it: sudo dnf install -y nodejs"
+    if [ ! -f "$DATA_DIR/opencode.db" ] && [ -e "/dev/disk/by-uuid/$DATA_UUID" ]; then
+        log "mounting $DATA_DIR"
+        sudo mkdir -p /mnt/nvme || true
+        sudo mount -o subvol=@opencode "/dev/disk/by-uuid/$DATA_UUID" /mnt/nvme || log "WARN: mount failed"
     fi
     if [ ! -f "$DATA_DIR/opencode.db" ]; then
         fail "$DATA_DIR/opencode.db not found. Is $DATA_DIR mounted?"
@@ -146,6 +159,14 @@ apply() {
 }
 guide_only() {
     verify_payload || return 1
+    if [ -r /etc/os-release ]; then
+        . /etc/os-release
+        if [ "${VERSION_ID:-}" = "43" ] && [ "${JEV_ALLOW_F43:-0}" != "1" ]; then
+            fail "--guide is for Fedora 45; current OS is ${PRETTY_NAME:-Fedora 43}"
+            say "from Fedora 43 use: sudo bash scripts/maintenance/put-guide-on-fedora45-desktop.sh --apply"
+            return 1
+        fi
+    fi
     copy_guide || return 1
     say "next: bash $SELF --plan; bash $SELF --apply"
 }
@@ -155,7 +176,8 @@ main() {
             --plan|--status) MODE=plan ;;
             --apply) MODE=apply ;;
             --guide) MODE=guide ;;
-            -h|--help) say "usage: $SELF [--plan|--apply|--guide]"; return 0 ;;
+            --no-deps) DEPS=0 ;;
+            -h|--help) say "usage: $SELF [--plan|--apply [--no-deps]|--guide]"; return 0 ;;
             *) say "install-opencode-jev: unknown option $1"; return 2 ;;
         esac
         shift

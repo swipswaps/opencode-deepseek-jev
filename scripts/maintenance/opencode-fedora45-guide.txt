@@ -24,14 +24,19 @@ Existing files are backed up by the installer.
    If the database is listed, continue. If not, stop and check the mount.
 
 2. PREREQUISITES
-   git is required. nodejs is required for the repo-tools MCP server
-   (OpenCode still runs without it).
-
+   The installer installs git and nodejs if they are missing (it uses sudo).
+   If dnf is unavailable, install them yourself:
      sudo dnf install -y git nodejs
 
 3. INSPECT AND INSTALL
+   Either double-click "Install OpenCode (Fedora 45)" on this desktop,
+   or run:
      bash /mnt/nvme/opencode-install/install-opencode-jev.sh --plan
      bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
+
+   --apply mounts /mnt/nvme if needed, installs missing git/nodejs,
+   installs OpenCode, the plugin cache, the repo, and the RAG tree, and
+   links the existing database. Use --no-deps to skip the dnf step.
 
    The installer:
      - backs up existing config/cache/binary/repo/RAG/data link;
@@ -88,3 +93,6 @@ Existing files are backed up by the installer.
    - The payload is on the @opencode subvol of the same Crucial disk.
    - This guide is at /mnt/nvme/opencode-install/GUIDE.txt and is copied
      to the Fedora 45 desktop by the installer.
+   - From Fedora 43, place this guide and the launcher on the Fedora 45
+     desktop with:
+       sudo bash scripts/maintenance/put-guide-on-fedora45-desktop.sh --apply
