@@ -458,6 +458,28 @@
     ]
   },
   {
+    "id": "check-json",
+    "title": "JSON config contracts",
+    "where": "container",
+    "purpose": "Parse every tracked JSON file (JSONC examples tolerated) and check opencode.json, models.policy.json, and tools.json shapes.",
+    "commands": [
+      "python3 scripts/check-json.py",
+      "python3 scripts/check-json.py --json",
+      "python3 scripts/check-json.py --self-test"
+    ]
+  },
+  {
+    "id": "first-run",
+    "title": "First-run readiness",
+    "where": "host",
+    "purpose": "Read-only checklist of DeepSeek key presence, config parse, proxy variables, and backend reachability; prints the first tool-call command.",
+    "commands": [
+      "bash scripts/first-run.sh",
+      "bash scripts/first-run.sh --json",
+      "bash scripts/first-run.sh --self-test"
+    ]
+  },
+  {
     "id": "contracts",
     "title": "Tool contract tests",
     "where": "container",

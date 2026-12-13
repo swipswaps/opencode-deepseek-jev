@@ -2147,3 +2147,31 @@ remote-run.sh
     SSH, run it, save data/observability/remote/<host>-<ts>.log, print the
     `$ command` + exit. Unreachable -> prints BLOCKER=unreachable and the one user
     command, exit 3. `--self-test` proves the dry-run path.
+
+Catalog backfill — 2026-12-12
+-----------------------------
+
+Entries that were tracked but missing from this reference. Each is a real tool;
+run `--help` or read its header for the current flags.
+
+  backfill-report-telemetry.sh   append a genuine timestamped evidence block to a report.
+  check-command-portability.py   flag commands that fail when pasted (sudo path, cwd, background).
+  cleanup-page.mjs               read-only Docker cleanup panel for :5099.
+  cleanup-partial-cache.sh       remove only aborted relocation copies under /mnt/nvme/active.
+  cleanup-recovery.py            rebuild-recovery map + repo hygiene findings for Docker inventory.
+  diagnose-client-scroll.sh      diagnose and reset a stuck terminal scrollback.
+  docker-cleanup-inventory.sh    read-only reclaimable-Docker inventory for the cleanup panel.
+  docker-cleanup-runner.sh       snapshot, plan, apply, restore for Docker cleanup.
+  documents-id-list.py           list token-named ~/Documents folders; writes id-folders.json.
+  documents-inventory.py         classify ~/Documents folders and attribute provider from notes.
+  firefox-cache-off.sh           disable Firefox disk cache on the shared SSD; reversible.
+  firefox-history-map.py         map folder tokens to providers from Firefox history.
+  guard-evidence.py              turn the :5099 guard API into JSON, Markdown, and an SVG chart.
+  host-preflight.sh              measure host state read-only before asserting health.
+  install-git-hooks.sh           activate the repo pre-commit gates.
+  install-local-bin.sh           symlink operator scripts into ~/bin.
+  lifecycle-watch.sh             record unit/container/timer timings and flag delays.
+  link-comments.py               link near-identical code comments to captured chat history.
+  move-opencode-db.sh            move the session DB off the SMR disk to the SSD, with verify/cutover.
+  stop-mothballed-containers.sh  reversible control of project stubs that should not run at boot.
+  usb3-verify.sh                 verbatim telemetry check of the USB-3 SSD link and data.

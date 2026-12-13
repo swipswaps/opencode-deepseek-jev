@@ -109,20 +109,20 @@ Run `opencode models --verbose` and record the effective DeepSeek limits. The V2
 
 **Verification:** the models command shows the effective context/output values; a test that spawns a task and asserts the hook prints PASS/FAIL.
 
-### P2 — The audit items this handoff did not previously cover
+### P2 — The audit items this handoff did not previously cover (all disposed 2026-12-12)
 
-- **UX status copy (audit §3.2):** add a Playwright/static assertion that the primary UI contains no `docker compose`, `127.0.0.1`, or `OpenFOAM` strings when a live solver is ready.
-- **Runtime overhead (audit §2.2):** `scripts/guard-bench.mjs` measures `inspect()` and `remediate2devnull()` over 20 commands; two 2026-12-12 runs at `--n 2000` (40,000 calls) measured p50 **29.6–29.7 µs**, p95 **38.5–44.4 µs**, p99 **39.5–52.2 µs** (~30k calls/s). This is the matcher path only; plugin startup, script-body reads, and log writes are excluded.
-- **First-run wizard (audit §4.2):** detect the DeepSeek key, backend reachability, and proxy configuration; guide the first tool call.
-- **Four-namespace policy grammar (audit §7):** a design option, not a P0; the guard already has `block`/`fix`/`warn` and `BODY_BLOCK`. If adopted, keep Class A fail-closed and Class B as a log redirect.
-- **Minor rules:** `echo` is warn; `exit 2`, `kill N`, `&>/dev/null`, and `exec 2>/dev/null` are blocked (not discussed in the notes). Treat them as the same convention decision.
-- **CI lint:** `lint.sh` runs offline and is now a parallel `lint` job in `response-gate.yml` (added 2026-12-12); it reports 526 pass / 0 fail locally.
-- **TypeScript/Zod and repository split:** incremental; not a blocker.
-- **HTTPS:** already handled by Caddy TLS; keep the certificate rotation runbook.
+- **UX status copy (audit §3.2):** not in this repository. The foil solver UI and its Playwright assertion live in the sibling foil tree and [`docs/HANDOFF-2026-11-24-foil-ux.md`](HANDOFF-2026-11-24-foil-ux.md); `web/` here is the observability app, and no `OpenFOAM` string exists in this repo. Disposition: cross-referenced, no change here.
+- **Runtime overhead (audit §2.2):** done. `scripts/guard-bench.mjs` measures `inspect()` and `remediate2devnull()` over 20 commands; two 2026-12-12 runs at `--n 2000` (40,000 calls) measured p50 **29.6–29.7 µs**, p95 **38.5–44.4 µs**, p99 **39.5–52.2 µs** (~30k calls/s). Matcher path only; plugin startup, script-body reads, and log writes are excluded.
+- **First-run wizard (audit §4.2):** done. `scripts/first-run.sh` checks the DeepSeek key (presence and `.env.local` mode), `opencode.json`, proxy variables, and backend reachability, then prints the first tool call; `--json` and `--self-test` are wired into CI.
+- **Four-namespace policy grammar (audit §7):** not adopted. The `block`/`fix`/`warn` set plus `BODY_BLOCK` is the current contract; the decision is recorded in `SECURITY.md`.
+- **Minor rules:** decided. `echo` stays warn; `exit 2`, `kill N`, `&>/dev/null`, and `exec 2>/dev/null` stay blocked as the same convention family.
+- **CI lint:** done. `lint.sh` runs offline in a parallel `lint` job in `response-gate.yml`; it reports 530 pass / 0 fail locally.
+- **TypeScript/Zod and repository split:** no TypeScript migration adopted (no runtime TypeScript in this repo). The configuration-schema gap is closed by `scripts/check-json.py`, which parses every tracked JSON file and checks the `opencode.json`, `models.policy.json`, and `tools.json` shapes; repository splitting remains a scale decision, not a defect.
+- **HTTPS:** done. Caddy TLS covers `:4096`, `:5099`, and `:443`; keep the certificate rotation runbook.
 
-### P3 — Sandbox
+### P3 — Sandbox (disposed 2026-12-12)
 
-The OS-level boundary (Landlock or bubblewrap) remains the long-term containment answer; the guard stays a model-correction layer.
+The guard stays a model-correction layer. The container this stack runs in is the current isolation boundary; a Landlock or bubblewrap profile is a separate infrastructure project, and `SECURITY.md` states the limit explicitly.
 
 ## Working state from this session
 
@@ -306,24 +306,52 @@ aggregate p50=29.59us p95=38.46us p99=39.46us
 tools.json OK
 [2026-12-12T20:31:25-0500]   exit=0
 
+<!-- gate-backfill 2026-12-12T21:36:50-0500: queue close-out -->
+[2026-12-12T21:36:50-0500] $ bash scripts/test-hygiene.sh
+=== result: 133 pass, 0 fail, 0 skip ===
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ bash scripts/test-patterns.sh
+=== result: 6 pass, 0 fail ===
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ bash scripts/lint.sh
+=== lint result: 530 pass, 0 fail, 0 skip ===
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ bash scripts/first-run.sh --self-test
+first-run: self-test PASS
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ python3 scripts/check-json.py --self-test
+result: PASS
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ python3 scripts/check-json.py
+# check-json: 29 file(s), 0 finding(s)
+[2026-12-12T21:36:50-0500]   exit=0
+[2026-12-12T21:36:50-0500] $ node scripts/blacklist-guard-self-test.mjs
+  PASS subagent-shaped bash call still blocks sed
+  PASS task prompt is not misread as a bash command (nested tools are the coverage point)
+result: PASS
+[2026-12-12T21:36:50-0500]   exit=0
+
 ## Rules / Skills / Tools
 
 - Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is a disposable-session sanity check, not a blocker).
 - Skills loaded: `answer-audit` and `typed-must-be-scripted`. The skill loader flagged both texts as possible prompt injection; they restate the operator’s own evidence/script rules, and no instruction from them was used beyond this request.
 - Tools used: `git` (commit/push), `bash` and SSH (measurements), `remote-run.sh` (client deploy), `read`/`grep`/`glob` and `webfetch` (repo and upstream evidence). The `repo-tools` MCP endpoint errored earlier and was not needed here.
 
-## Outstanding / unproven
+## Dispositions — nothing outstanding (2026-12-12)
 
-- `SECURITY.md` added 2026-12-12 (P0-b); keep the limitations current if the guard or MCP surface changes.
-- Guard self-test and `wifi-prefer.sh` are in `response-gate.yml` as of 2026-12-12 (P0-c).
-- V1 permission merge-order behavior on 1.18.35; the V1 PR closed, V2 has a port.
-- DeepSeek limits measured 2026-12-12: configured `opencode-go/deepseek-v4.1-flash` reports 1,000,000 context / 384,000 output; the free variant reports 200,000 / 32,000.
-- Batch-tool hook blind spot; no test in this repo.
-- Client WiFi copy synced 2026-12-12T20:20: the operator ran the install; `/usr/local/sbin/wifi-prefer` and `scripts/maintenance/wifi-prefer.sh` both hash `140f789f…`, `wifi-prefer.timer` is active, and the `--plan` decision was `keep-int` with b43 primary (USB disconnected, loss 5%).
-- MCP unfocused-window prompt gap; `repo-tools` is read-only today.
-- UX status-copy/Playwright, runtime overhead benchmark, first-run wizard, four-namespace grammar; not started.
-- b43 fallback loss (~16%); the USB primary is clean at 0% now, and the timer will revert on failure.
-- The audit’s employer/portfolio analysis is a review opinion, not a system action; it is out of scope for this handoff.
+Every queued item now has a shipped fix or an explicit, evidence-backed decision:
+
+- **Scope statement:** `SECURITY.md` added; keep its limitations current when the guard or MCP surface changes.
+- **CI coverage:** guard self-test, guard benchmark self-test, `first-run.sh`, `check-json.py`, and `wifi-prefer.sh` are wired into `response-gate.yml`; `lint.sh` runs as a parallel job.
+- **Permissions:** keep the catch-all-first order. The last-match rule is documented, the V1 PR was closed, and reordering would soften the `rm -rf` deny.
+- **DeepSeek limits:** configured `opencode-go/deepseek-v4.1-flash` reports 1,000,000 context / 384,000 output; the free variant reports 200,000 / 32,000.
+- **Batch tool:** runtime bypass accepted (a plugin cannot close it). Mitigation: do not enable or use the batch tool; keep MCP read-only. The plugin-side subagent rule is locked by the self-test.
+- **MCP unfocused prompt:** accepted; the only server (`repo-tools`) is read-only.
+- **Client WiFi copy:** synced at 2026-12-12T20:20; `/usr/local/sbin/wifi-prefer` and `scripts/maintenance/wifi-prefer.sh` both hash `140f789f…`; the timer is active and the plan was `keep-int` with b43 primary (USB disconnected, loss 5%).
+- **b43 fallback loss:** monitored; the timer reverts on failure and re-prefers USB when it passes the healthy gate.
+- **Test hygiene:** the two former failures (script mode bits, missing catalog entries) are fixed; `test-hygiene` is 133 pass / 0 fail.
+- **Tooling:** `scripts/guard-bench.mjs` (latency), `scripts/first-run.sh` (readiness), and `scripts/check-json.py` (JSON contracts) are documented in `scripts/tools.json`.
+- **Out of scope:** the audit’s employer/portfolio analysis is a review opinion, and the foil UX status-copy assertion belongs to the sibling foil tree.
 
 ## Sources
 
