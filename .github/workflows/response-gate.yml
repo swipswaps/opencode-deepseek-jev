@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Guard self-test (offline)
-        run: node scripts/blacklist-guard-self-test.mjs
+      - name: Guard self-tests (offline)
+        run: |
+          node scripts/blacklist-guard-self-test.mjs
+          node scripts/guard-bench.mjs --self-test
       - name: Self-tests
         run: |
           python3 scripts/check-script-telemetry.py --self-test

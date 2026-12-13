@@ -110,7 +110,7 @@ Run `opencode models --verbose` and record the effective DeepSeek limits. The V2
 ### P2 — The audit items this handoff did not previously cover
 
 - **UX status copy (audit §3.2):** add a Playwright/static assertion that the primary UI contains no `docker compose`, `127.0.0.1`, or `OpenFOAM` strings when a live solver is ready.
-- **Runtime overhead (audit §2.2):** benchmark the guard hook over N calls and record p50/p95; the repo has no latency numbers.
+- **Runtime overhead (audit §2.2):** `scripts/guard-bench.mjs` measures `inspect()` and `remediate2devnull()` over 20 commands; two 2026-12-12 runs at `--n 2000` (40,000 calls) measured p50 **29.6–29.7 µs**, p95 **38.5–44.4 µs**, p99 **39.5–52.2 µs** (~30k calls/s). This is the matcher path only; plugin startup, script-body reads, and log writes are excluded.
 - **First-run wizard (audit §4.2):** detect the DeepSeek key, backend reachability, and proxy configuration; guide the first tool call.
 - **Four-namespace policy grammar (audit §7):** a design option, not a P0; the guard already has `block`/`fix`/`warn` and `BODY_BLOCK`. If adopted, keep Class A fail-closed and Class B as a log redirect.
 - **Minor rules:** `echo` is warn; `exit 2`, `kill N`, `&>/dev/null`, and `exec 2>/dev/null` are blocked (not discussed in the notes). Treat them as the same convention decision.
@@ -292,6 +292,17 @@ completed success usability push 49050001172
 [2026-12-12T20:21:26-0500] $ bash scripts/lint.sh
 === lint result: 526 pass, 0 fail, 0 skip ===
 [2026-12-12T20:21:26-0500]   exit=0
+
+<!-- gate-backfill 2026-12-12T20:31:25-0500: guard latency benchmark -->
+[2026-12-12T20:31:25-0500] $ node scripts/guard-bench.mjs --self-test
+result: PASS
+[2026-12-12T20:31:25-0500]   exit=0
+[2026-12-12T20:31:25-0500] $ node scripts/guard-bench.mjs --n 2000
+aggregate p50=29.59us p95=38.46us p99=39.46us
+[2026-12-12T20:31:25-0500]   exit=0
+[2026-12-12T20:31:25-0500] $ python3 -c 'import json; json.load(open("scripts/tools.json")); print("tools.json OK")'
+tools.json OK
+[2026-12-12T20:31:25-0500]   exit=0
 
 ## Rules / Skills / Tools
 

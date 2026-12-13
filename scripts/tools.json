@@ -447,6 +447,17 @@
     ]
   },
   {
+    "id": "guard-bench",
+    "title": "Blacklist guard latency",
+    "where": "container",
+    "purpose": "Measures inspect()/remediate2devnull() matcher p50/p95/p99 over a command corpus; --self-test is deterministic.",
+    "commands": [
+      "node scripts/guard-bench.mjs",
+      "node scripts/guard-bench.mjs --json",
+      "node scripts/guard-bench.mjs --self-test"
+    ]
+  },
+  {
     "id": "contracts",
     "title": "Tool contract tests",
     "where": "container",
