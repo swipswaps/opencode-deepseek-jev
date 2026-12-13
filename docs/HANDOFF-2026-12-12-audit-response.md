@@ -156,6 +156,16 @@ ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
 
 **Verification after apply:** `journalctl -u wifi-monitor --since '-2 min' | grep -c STANDBY` stays at 0 new; `systemctl show -p Environment wifi-monitor` contains `WIFI_MON_KEEP_SECONDARY_STANDBY=0`; the USB `supplicant-timeout` count stops increasing over a 15-minute soak. If USB still drops with the flap gone, the next suspect is the RTL8188ETV driver or AP client handling, not the monitor loop.
 
+## Disconnect forensics — 2026-12-13 10:40–12:43
+
+- **11:08:09 USB disconnect** was `user-requested` (`audit: op="device-disconnect" uid=0`): the `wifi-prefer` probe cleanup, not a link failure.
+- **12:11:57–12:11:59 USB** logged three `BEACON-LOSS`, then `CTRL-EVENT-DISCONNECTED reason=15` (4-way handshake timeout); NM retried and connected at 12:12:02. This is a real USB/driver association failure, followed by another `user-requested` probe cleanup at 12:12:22.
+- **12:19:11 b43** `DEAUTH_LEAVING reason=3` was the planned `wifi-role-fix --apply` re-activation, not a fault.
+- **12:15–12:19 monitor false positive:** `wifi-monitor` reported `consec_fails=24/3` and looped `MON:WARN/MON:HEAL` even though b43 was connected; it only recovered when the role apply re-activated b43 at 12:19. That heal loop is the likely cause of the repeated overlay drops in this window.
+- **b43** had 24 `BEACON-LOSS` events but only the one planned disconnect; it remains the stable link. The USB is the marginal link.
+
+**Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them.
+
 ## Verification (verbatim, 2026-12-12T18:29:23 and 18:46:35 -0500)
 
 <!-- gate-backfill 2026-12-12T18:29:23-0500: re-checked now against HEAD -->
@@ -503,6 +513,26 @@ result: PASS
   PASS auto-probe drop-in
 result: PASS
 [2026-12-13T10:40:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T12:45:00-0500: selfheal and disconnect forensics -->
+[2026-12-13T12:45:00-0500] $ ssh 10.100.0.1 'journalctl -t wpa_supplicant --since "10:40" | grep -E "wlp[0-9a-z]+: .*(DISCONNECTED|BEACON-LOSS)" | tail'
+12:11:59 wlp0s20u2: CTRL-EVENT-DISCONNECTED reason=15
+12:12:23 wlp0s20u2: CTRL-EVENT-DISCONNECTED reason=3 locally_generated=1
+12:19:11 wlp2s0b1: CTRL-EVENT-DISCONNECTED reason=3 locally_generated=1
+[2026-12-13T12:45:00-0500]   exit=0
+[2026-12-13T12:45:00-0500] $ ssh 10.100.0.1 'journalctl -u wifi-monitor --since "12:15" | grep -E "MON:WARN|MON:HEAL" | tail'
+12:18:51 [MON:WARN] cycle=23 consec_fails=23/3 primary=wlp2s0b1 auth_hits=0
+12:19:09 [MON:WARN] cycle=24 consec_fails=24/3 primary=wlp2s0b1 auth_hits=0
+12:19:14 [MON:HEAL] cycle=24 primary=wlp2s0b1 healed
+[2026-12-13T12:45:00-0500]   exit=0
+[2026-12-13T12:45:00-0500] $ bash scripts/maintenance/wifi-selfheal.sh --self-test
+result: PASS
+[2026-12-13T12:45:00-0500]   exit=0
+[2026-12-13T12:45:00-0500] $ ssh 10.100.0.1 'bash /tmp/wifi-selfheal.sh --plan'
+role=wlp2s0b1 int_state=connected usb_state=disconnected
+int_health=ok usb_health=down
+decision=healthy:wlp2s0b1
+[2026-12-13T12:45:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

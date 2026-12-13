@@ -481,6 +481,19 @@
     ]
   },
   {
+    "id": "wifi-selfheal",
+    "title": "Self-healing WiFi failover",
+    "where": "host",
+    "purpose": "Daemon: two-failure threshold, in-place heal, usbreset, failover to the other radio with role/no-default updates, and 30-minute backoff after repeated switches.",
+    "commands": [
+      "bash scripts/maintenance/wifi-selfheal.sh --plan",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --dry-run",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --once",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --install",
+      "bash scripts/maintenance/wifi-selfheal.sh --self-test"
+    ]
+  },
+  {
     "id": "wifi-usb-recover",
     "title": "USB WiFi recovery",
     "where": "host",
