@@ -18,11 +18,11 @@ The guard is a traffic cop for the agent’s own commands. When it blocks `sed` 
 ## What the audit got right in this checkout
 
 - **Fail-open is explicit** and the guard says so at `.opencode/plugins/blacklist-guard.js:32`; the scope concern is valid.
-- **`SECURITY.md` is absent** (measured below); the lack of a scope statement is a real documentation gap.
-- **No subagent regression test exists in this repo** (0 matches for `subagent` under `scripts/`); the upstream behavior was not reproduced, but a test would lock it.
-- **DeepSeek metadata is 1,000,000 context / 384,000 output** (`opencode.json:15-18`); the effective limits on the installed V1 CLI are unverified.
-- **No TypeScript or schema validation** (`package.json` has only `pngjs` and `tesseract.js`); the TypeScript item is accurate.
-- **`sed` is blocked inline** and labelled destructive/opaque; the taxonomy label is a fair critique of the header, even though the substitute is a routing action.
+- **`SECURITY.md` was absent** at audit time; the scope statement is now added (see **Dispositions**).
+- **No subagent regression test existed** (0 matches for `subagent` under `scripts/`); the guard-side test now locks a child-session bash call, though the runtime trigger remains unproven.
+- **DeepSeek metadata is 1,000,000 context / 384,000 output** (`opencode.json:15-18`); the installed V1 CLI reports the same for the configured model, while the free variant reports 32,000 output.
+- **No TypeScript** (`package.json` has only `pngjs` and `tesseract.js`); a JSON config-schema gate (`scripts/check-json.py`) now covers the runtime configs, and no TypeScript migration was adopted.
+- **`sed` is blocked inline** and the header labels the group destructive/opaque; the taxonomy critique is addressed in `SECURITY.md` (`sed` is routing, not data loss).
 
 ## What the audit got wrong or outdated here (measured)
 
