@@ -481,6 +481,19 @@
     ]
   },
   {
+    "id": "fix-touchpad-psmouse",
+    "title": "PS/2 touchpad protocol",
+    "where": "host",
+    "purpose": "Re-probes the Elan/Synaptics PS/2 touchpad with psmouse.proto and installs a libinput two-finger config; no reboot.",
+    "commands": [
+      "bash scripts/maintenance/fix-touchpad-psmouse.sh --plan",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --apply elantech",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --apply synaptics",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --rollback",
+      "bash scripts/maintenance/fix-touchpad-psmouse.sh --self-test"
+    ]
+  },
+  {
     "id": "wifi-dual-active",
     "title": "Dual-active split-second failover",
     "where": "host",
