@@ -43,9 +43,14 @@ verify_payload() {
     done
 }
 copy_guide() {
-    mkdir -p "$HOME/Desktop" || return 1
-    cp "$PAYLOAD/GUIDE.txt" "$HOME/Desktop/OPENCODE-INSTALL.txt" || return 1
-    log "guide: $HOME/Desktop/OPENCODE-INSTALL.txt"
+    local desk=""
+    if command -v xdg-user-dir > /dev/null; then
+        desk=$(xdg-user-dir DESKTOP 2>&1)
+    fi
+    [ -n "$desk" ] || desk="$HOME/Desktop"
+    mkdir -p "$desk" || return 1
+    cp "$PAYLOAD/GUIDE.txt" "$desk/OPENCODE-INSTALL.txt" || return 1
+    log "guide: $desk/OPENCODE-INSTALL.txt"
 }
 plan() {
     say "=== install-opencode-jev plan $(ts) ==="
@@ -86,6 +91,7 @@ apply() {
         say "if intended: sudo chown -R $(id -u):$(id -g) $DATA_DIR"
         return 1
     fi
+    [ -w "$DATA_DIR/opencode.db" ] || { fail "$DATA_DIR/opencode.db is not writable"; return 1; }
 
     log "install binary -> $BIN_DIR/opencode"
     mkdir -p "$BIN_DIR" || return 1
@@ -122,7 +128,7 @@ apply() {
     backup "$HOME/.local/share/opencode" || return 1
     ln -sfn "$DATA_DIR" "$HOME/.local/share/opencode" || return 1
 
-    if ! grep -q 'opencode/bin' "$HOME/.bashrc" 2>/dev/null; then
+    if [ ! -f "$HOME/.bashrc" ] || ! grep -q 'opencode/bin' "$HOME/.bashrc"; then
         printf 'export PATH="$HOME/.opencode/bin:$PATH"\n' >> "$HOME/.bashrc"
         log "added $BIN_DIR to ~/.bashrc"
     fi
@@ -134,7 +140,7 @@ apply() {
     copy_guide || log "WARN: could not copy the desktop guide"
     timeout 15 "$BIN_DIR/opencode" --version 2>&1 || say "version check timed out (binary is installed)"
     say "READY: cd $REPO_DIR && $BIN_DIR/opencode"
-    say "GUIDE: $HOME/Desktop/OPENCODE-INSTALL.txt"
+    say "GUIDE: the installer copied OPENCODE-INSTALL.txt to your desktop"
     say "WARNING: do not run Fedora 43 and Fedora 45 against this database simultaneously."
     return 0
 }

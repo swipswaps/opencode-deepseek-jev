@@ -41,7 +41,9 @@ Existing files are backed up by the installer.
        chore/remove-opencodereview-fast-search;
      - copies the RAG reference tree;
      - links ~/.local/share/opencode to /mnt/nvme/opencode-data;
-     - copies this guide to ~/Desktop/OPENCODE-INSTALL.txt.
+     - copies this guide to the XDG desktop (usually
+       ~/Desktop/OPENCODE-INSTALL.txt). To place only the guide first:
+       bash /mnt/nvme/opencode-install/install-opencode-jev.sh --guide
 
 4. VERIFY
      ls -l ~/.opencode/bin/opencode
@@ -66,6 +68,9 @@ Existing files are backed up by the installer.
    - plugin/guard missing:
        the cache is under ~/.cache/opencode; keep network access so
        OpenCode can re-fetch jev-guard@0.3.1 if needed.
+   - permission denied despite correct ownership (SELinux):
+       sudo restorecon -Rv /mnt/nvme/opencode-data \
+         ~/.opencode ~/.config/opencode ~/.cache/opencode
 
 6. ROLLBACK
    The installer wrote *.bak.<timestamp> next to each replaced path:
