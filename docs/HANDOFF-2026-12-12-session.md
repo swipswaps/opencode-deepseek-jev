@@ -37,11 +37,14 @@ The terminal was drawing the next prompt at the top because the old guard moved 
 - `docs/HANDOFF-2026-12-12-audit-response.md` (commits `cefd3f2`, then `30adc8e` after the upstream follow-up) records the verified corrections: #39674 retracted; #51504 and #5894 not reproduced; #14070 and #58463 V1/V2-specific; CI and Caddy TLS already exist; the guard is 983 lines; no `set -d`; keep the catch-all-first permission order.
 - P0 queue: guard discovery (guard-health PASS), `SECURITY.md`, CI guard self-test plus `wifi-prefer.sh`, MCP-minimal. P1: V1 permission merge bug, V1 effective DeepSeek limit, batch-tool hook test, MCP unfocused-prompt UX, policy decisions. P2: UX status copy, runtime overhead, first-run wizard, four-namespace grammar, TypeScript/schema, split.
 
-## Current state (measured 2026-12-12T18:57:36-0500)
+## Current state (re-measured 2026-12-12T19:45:42-0500)
 
-- Working tree clean; HEAD includes `30adc8e` before this session handoff commit.
+- Working tree clean; HEAD `873e73d` (the re-check commit follows this block).
 - Terminal guard v6 present; `guard-health: PASS` including “loaded instance is current and its hook fired”.
-- WiFi timer `active`; last run `keep-usb: usb loss=0 signal=-55 failover_usb=0`; USB `belkin2` at 2462 MHz, signal −56 dBm; default route via `wlp0s20u2` at 192.168.4.27 metric 50; b43 quiesced.
+- WiFi timer `active` and `enabled`; last run 19:45:14, next 19:47:14; log `keep-usb: usb loss=0 signal=-53 failover_usb=0` at 19:45:20.
+- State: `usb_good_streak=0`, `last_revert_epoch=0`, `last_probe_epoch=0`, `last_action=keep-usb`.
+- Installed `/usr/local/sbin/wifi-prefer` SHA-256 `4cd2c576…` matches `scripts/maintenance/wifi-prefer.sh`.
+- USB `belkin2` at 2462 MHz, signal −54 dBm; 20/20 pings, 0% loss; route via `wlp0s20u2` 192.168.4.27 metric 50; b43 `Not connected` (quiesced); monitor cycles 758–759 `MON:OK primary=wlp0s20u2`.
 
 ## What will fail
 
@@ -95,6 +98,54 @@ active
 	signal: -56 dBm
 default via 192.168.4.1 dev wlp0s20u2 proto dhcp src 192.168.4.27 metric 50
 [2026-12-12T18:57:36-0500]   exit=0
+
+## Operational re-check (verbatim, 2026-12-12T19:45:42-0500)
+
+<!-- operational re-check 2026-12-12T19:45:42-0500 -->
+[2026-12-12T19:45:42-0500] $ git log -1 --format='%h %cI'
+873e73d 2026-12-12T18:58:34-05:00
+[2026-12-12T19:45:42-0500]   exit=0
+[2026-12-12T19:45:42-0500] $ git status --porcelain
+[2026-12-12T19:45:42-0500]   exit=0
+[2026-12-12T19:45:42-0500] $ bash scripts/terminal-guard-install.sh --check
+tui-guard v6 present in /home/owner/.bashrc
+[2026-12-12T19:45:42-0500]   exit=0
+[2026-12-12T19:45:42-0500] $ bash scripts/guard-health.sh
+=== guard-health ===
+  PASS plugin present
+  PASS assistant-output hook present
+  PASS irreversible rule present
+  PASS strict mode present
+  PASS guard self-test
+  PASS global guard link
+  info guard log: /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/observability/guard.log
+  PASS loaded instance is current and its hook fired
+guard-health: PASS
+[2026-12-12T19:45:42-0500]   exit=0
+[2026-12-12T19:45:42-0500] $ sha256sum scripts/maintenance/wifi-prefer.sh
+4cd2c576549f99371354c58c409380d989a6a46f4368b9862baa105f91927a39  scripts/maintenance/wifi-prefer.sh
+[2026-12-12T19:45:42-0500]   exit=0
+[2026-12-12T19:45:42-0500] $ ssh -o BatchMode=yes -o ConnectTimeout=6 10.100.0.1 'systemctl is-active wifi-prefer.timer; systemctl list-timers wifi-prefer.timer --no-pager | head -3; tail -1 /var/log/wifi-prefer.log; cat /var/lib/wifi-prefer/state; sha256sum /usr/local/sbin/wifi-prefer; iw dev wlp0s20u2 link | grep -E "SSID|freq|signal"; iw dev wlp2s0b1 link | head -3; ip route show default; ping -I wlp0s20u2 -c 20 -i 0.2 192.168.4.1 | tail -2; journalctl -u wifi-monitor --since "-2 min" --no-pager | tail -2'
+active
+NEXT                            LEFT LAST                         PASSED UNIT              ACTIVATES
+Sat 2026-12-12 19:47:14 EST 1min 26s Sat 2026-12-12 19:45:14 EST 33s ago wifi-prefer.timer wifi-prefer.service
+
+[2026-12-12T19:45:20-0500] keep-usb: usb loss=0 signal=-53 failover_usb=0
+usb_good_streak=0
+last_revert_epoch=0
+last_probe_epoch=0
+last_action=keep-usb
+4cd2c576549f99371354c58c409380d989a6a46f4368b9862baa105f91927a39  /usr/local/sbin/wifi-prefer
+	SSID: belkin2
+	freq: 2462.0
+	signal: -54 dBm
+Not connected.
+default via 192.168.4.1 dev wlp0s20u2 proto dhcp src 192.168.4.27 metric 50
+20 packets transmitted, 20 received, 0% packet loss, time 3814ms
+rtt min/avg/max/mdev = 1.706/2.237/5.558/0.886 ms
+Dec 12 19:45:36 006d0e027e46 bash[175376]: [2026-12-12T19:45:36-0500] [MON:OK] cycle=758 primary=wlp0s20u2 healthy
+Dec 12 19:45:47 006d0e027e46 bash[175376]: [2026-12-12T19:45:47-0500] [MON:OK] cycle=759 primary=wlp0s20u2 healthy
+[2026-12-12T19:45:42-0500]   exit=0
 
 ## Rules / Skills / Tools
 
