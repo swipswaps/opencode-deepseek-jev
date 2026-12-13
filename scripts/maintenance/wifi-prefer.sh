@@ -466,6 +466,9 @@ do_install() {
         > "$TIMER" || { die "write timer failed"; return 1; }
     install_monitor_standby_off || { die "standby drop-in failed"; return 1; }
     systemctl daemon-reload || { die "daemon-reload failed"; return 1; }
+    if [ -f "$UNIT" ]; then
+        systemctl restart "$UNIT" || log "install: cannot restart $UNIT"
+    fi
     systemctl enable --now wifi-prefer.timer || { die "enable timer failed"; return 1; }
     log "install: /usr/local/sbin/wifi-prefer + wifi-prefer.timer enabled (2 min)"
 }
