@@ -265,6 +265,26 @@ repo-tools  connected
 1 server(s)
 [2026-12-12T19:56:05-0500]   exit=0
 
+<!-- gate-backfill 2026-12-12T20:20:23-0500: client sync + CI green -->
+[2026-12-12T20:20:23-0500] $ sha256sum scripts/maintenance/wifi-prefer.sh
+140f789f53db2ec9db9e555fd5fafc72d7efb80e7932fff5f3aca9eefeaa1fe9  scripts/maintenance/wifi-prefer.sh
+[2026-12-12T20:20:23-0500]   exit=0
+[2026-12-12T20:20:23-0500] $ ssh 10.100.0.1 'sha256sum /usr/local/sbin/wifi-prefer; systemctl is-active wifi-prefer.timer; /usr/local/sbin/wifi-prefer --self-test'
+140f789f53db2ec9db9e555fd5fafc72d7efb80e7932fff5f3aca9eefeaa1fe9  /usr/local/sbin/wifi-prefer
+active
+wifi-prefer: self-test PASS (gates + syntax)
+[2026-12-12T20:20:23-0500]   exit=0
+[2026-12-12T20:20:23-0500] $ ssh 10.100.0.1 '/usr/local/sbin/wifi-prefer --plan'
+unit: primary=wlp2s0b1 secondary=wlp0s20u2
+int wlp2s0b1: conn=1 ip=192.168.4.45/22 route=192.168.4.1 signal=-39 loss=5%
+usb wlp0s20u2: conn=0 ip=none route=none signal=na loss=100%
+decision: keep-int
+[2026-12-12T20:20:23-0500]   exit=0
+[2026-12-12T20:20:23-0500] $ gh run list --branch chore/remove-opencodereview-fast-search --limit 4
+completed success response-gate push 49050001090
+completed success usability push 49050001172
+[2026-12-12T20:20:23-0500]   exit=0
+
 ## Rules / Skills / Tools
 
 - Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is a disposable-session sanity check, not a blocker).
@@ -278,7 +298,7 @@ repo-tools  connected
 - V1 permission merge-order behavior on 1.18.35; the V1 PR closed, V2 has a port.
 - DeepSeek limits measured 2026-12-12: configured `opencode-go/deepseek-v4.1-flash` reports 1,000,000 context / 384,000 output; the free variant reports 200,000 / 32,000.
 - Batch-tool hook blind spot; no test in this repo.
-- Client WiFi copy is one revision behind: the repo `wifi-prefer.sh` now returns instead of `exit 1` in its `die` helper (same exit code) so `scan-constraints` is clean, and `/tmp/wifi-prefer.new` (SHA-256 `140f789f…`) is staged on `10.100.0.1`; the privileged install was blocked by `jev-guard`. When approved, run `ssh 10.100.0.1 'sudo install -m 0755 /tmp/wifi-prefer.new /usr/local/sbin/wifi-prefer'` and re-check `sha256sum`.
+- Client WiFi copy synced 2026-12-12T20:20: the operator ran the install; `/usr/local/sbin/wifi-prefer` and `scripts/maintenance/wifi-prefer.sh` both hash `140f789f…`, `wifi-prefer.timer` is active, and the `--plan` decision was `keep-int` with b43 primary (USB disconnected, loss 5%).
 - MCP unfocused-window prompt gap; `repo-tools` is read-only today.
 - UX status-copy/Playwright, runtime overhead benchmark, first-run wizard, four-namespace grammar; not started.
 - b43 fallback loss (~16%); the USB primary is clean at 0% now, and the timer will revert on failure.

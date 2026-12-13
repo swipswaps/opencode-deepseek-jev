@@ -43,7 +43,7 @@ The terminal was drawing the next prompt at the top because the old guard moved 
 - Terminal guard v6 present; `guard-health: PASS` including “loaded instance is current and its hook fired”.
 - WiFi timer `active` and `enabled`; last run 19:45:14, next 19:47:14; log `keep-usb: usb loss=0 signal=-53 failover_usb=0` at 19:45:20.
 - State: `usb_good_streak=0`, `last_revert_epoch=0`, `last_probe_epoch=0`, `last_action=keep-usb`.
-- Installed `/usr/local/sbin/wifi-prefer` SHA-256 `4cd2c576…` matches `scripts/maintenance/wifi-prefer.sh` at this timestamp. The audit-response follow-up changes the repo script's error path (same exit code) to clear `scan-constraints`; the client copy is one revision behind and the staged replacement is `/tmp/wifi-prefer.new` (see that handoff's outstanding list).
+- Installed `/usr/local/sbin/wifi-prefer` SHA-256 `4cd2c576…` matched `scripts/maintenance/wifi-prefer.sh` at this timestamp. The audit-response follow-up changed the error path (`die` returns instead of `exit 1`, same exit code); the client copy was synced at 2026-12-12T20:20 to SHA-256 `140f789f…`, so both now match.
 - USB `belkin2` at 2462 MHz, signal −54 dBm; 20/20 pings, 0% loss; route via `wlp0s20u2` 192.168.4.27 metric 50; b43 `Not connected` (quiesced); monitor cycles 758–759 `MON:OK primary=wlp0s20u2`.
 
 ## What will fail
