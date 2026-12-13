@@ -33,6 +33,7 @@ jobs:
           bash scripts/maintenance/wifi-role-fix.sh --self-test
           bash scripts/maintenance/wifi-usb-recover.sh --self-test
           bash scripts/maintenance/wifi-selfheal.sh --self-test
+          bash scripts/maintenance/wifi-deploy.sh --self-test
       - name: Gate report docs (verbatim + full contract)
         run: |
           fail=0
@@ -49,7 +50,7 @@ jobs:
             scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh \
             scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh \
             scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh \
-            scripts/remote-run.sh scripts/first-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh scripts/maintenance/reboot-verify.sh scripts/maintenance/net-fix.sh scripts/maintenance/net-fix-fleet.sh scripts/maintenance/wifi-prefer.sh scripts/maintenance/wifi-standby-fix.sh scripts/maintenance/wifi-role-fix.sh scripts/maintenance/wifi-usb-recover.sh scripts/maintenance/wifi-selfheal.sh
+            scripts/remote-run.sh scripts/first-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh scripts/maintenance/reboot-verify.sh scripts/maintenance/net-fix.sh scripts/maintenance/net-fix-fleet.sh scripts/maintenance/wifi-prefer.sh scripts/maintenance/wifi-standby-fix.sh scripts/maintenance/wifi-role-fix.sh scripts/maintenance/wifi-usb-recover.sh scripts/maintenance/wifi-selfheal.sh scripts/maintenance/wifi-deploy.sh
 
   lint:
     runs-on: ubuntu-latest

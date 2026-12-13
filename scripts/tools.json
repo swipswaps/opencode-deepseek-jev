@@ -481,6 +481,17 @@
     ]
   },
   {
+    "id": "wifi-deploy",
+    "title": "One-shot WiFi deploy",
+    "where": "host",
+    "purpose": "Installs the WiFi toolchain from sibling files to /usr/local/sbin, restarts selfheal, and optionally launches both firmware soaks detached.",
+    "commands": [
+      "bash scripts/maintenance/wifi-deploy.sh --dry-run",
+      "sudo bash scripts/maintenance/wifi-deploy.sh --apply --test",
+      "bash scripts/maintenance/wifi-deploy.sh --self-test"
+    ]
+  },
+  {
     "id": "wifi-selfheal",
     "title": "Self-healing WiFi failover",
     "where": "host",
