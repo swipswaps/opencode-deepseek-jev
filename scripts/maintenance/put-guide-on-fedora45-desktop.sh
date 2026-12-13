@@ -79,7 +79,12 @@ apply() {
     fi
     while IFS= read -r h; do
         [ -n "$h" ] || continue
-        dest="$h/Desktop"
+        dest=""
+        if [ -f "$h/.config/user-dirs.dirs" ]; then
+            dest=$(grep '^XDG_DESKTOP_DIR=' "$h/.config/user-dirs.dirs" 2>&1 | head -1 | cut -d= -f2- | tr -d '"')
+            dest=${dest/\$HOME/$h}
+        fi
+        [ -n "$dest" ] || dest="$h/Desktop"
         mkdir -p "$dest" || continue
         if [ -f "$dest/OPENCODE-INSTALL.txt" ]; then
             cp -a "$dest/OPENCODE-INSTALL.txt" "$dest/OPENCODE-INSTALL.txt.bak.$(date +%Y%m%d-%H%M%S)" 2>&1 || true
