@@ -9,6 +9,17 @@ Related evidence: [`docs/HANDOFF-2026-12-12-audit-response.md`](docs/HANDOFF-202
 - **A pre-execution matcher on the agent's command line.** It inspects commands the agent (the model) asks OpenCode to run and returns one of three verdicts: `block` (throw and hand the model a substitute), `fix` (remove an unquoted `2>/dev/null` so error output reaches the tool result), or `warn` (log only). The rules are the table at `.opencode/plugins/blacklist-guard.js:133-181`.
 - **A narrow script-body checker.** For a local script the command executes or sources, it reads the file (up to 256 KiB) and blocks only the destructive/opaque set in `BODY_BLOCK` (`.opencode/plugins/blacklist-guard.js:422-425`): `sed`, `rm -rf`, irreversible operations, secret reads, `subprocess.run`, config dumps, and download-pipe-to-shell. Convention rules (`exit N`, `set -e`) and the stderr-redirect family are deliberately **not** enforced on script bodies, because they appear legitimately in long-lived repository scripts (`.opencode/plugins/blacklist-guard.js:411-418`).
 - **A correction aid, not prevention.** Matching is quote-aware, so `grep 'sed'` is not blocked. The blocked command is replaced by guidance the model can retry with.
+- **`sed` is blocked as routing, not data loss.** The group label "destructive/opaque" is a category, not a claim about every member: `sed` is there because inline edits are opaque and easy to get wrong, and the substitute is python3, then awk, then grep. The guard does not claim `sed` destroys data.
+
+## Policy decisions (2026-12-12)
+
+These are the current choices so a later session does not relitigate them blindly:
+
+- **Inline convention rules stay blocked.** `exit 1`, `set -e`, and `2>/dev/null` are blocked on the command line; script bodies are exempt except for `BODY_BLOCK`. Removing the inline blocks would let opaque one-liners through.
+- **`sed` stays blocked** as a routing rule; the header label is clarified above, not removed.
+- **Permissions stay catch-all-first.** OpenCode version 1 (V1) uses last-match-wins, so the trailing wildcard must not become the last rule; see the permission caveat under **Known limitations**.
+- **The Model Context Protocol (MCP) surface stays read-only.** `repo-tools` exposes only read-only tools; a future server that can execute commands is removed at the MCP layer rather than gated by an unfocused prompt.
+- **No four-namespace grammar yet.** The `block`/`fix`/`warn` set plus `BODY_BLOCK` is the current contract; a new grammar is a design option, not adopted.
 
 ## What the guard is not
 

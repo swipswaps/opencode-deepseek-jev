@@ -99,6 +99,8 @@ In `.github/workflows/response-gate.yml`: add `actions/setup-node@v4` with Node 
 
 **Verification:** `bash scripts/blacklist-guard-self-test.mjs` (or `node …`) exits 0; `opencode.json` still has `"rm -rf *": "deny"` after the catch-all.
 
+**Decided 2026-12-12:** keep the inline blocks, keep `sed` as routing, keep the catch-all-first permission order, keep the MCP surface read-only, and do not adopt a four-namespace grammar yet. The decisions are recorded in `SECURITY.md` "Policy decisions".
+
 ### P1 — Limits and subagent probes
 
 Run `opencode models --verbose` and record the effective DeepSeek limits. The V2 ceiling inversion is fixed in #59934; on V1 verify the 32k output clamp. Keep a subagent regression test; the upstream tests already pass, so this is a lock-in, not a known break.
