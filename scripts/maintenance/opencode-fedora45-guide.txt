@@ -1,0 +1,85 @@
+OPENCODE / OPENCODE-DEEPSEEK-JEV — FEDORA 45 ONE-SHOT INSTALL
+=============================================================
+
+The payload on this Crucial disk contains the same opencode binary, global
+config and plugin cache, the opencode-deepseek-jev repo, and the RAG tree.
+It links the existing OpenCode database at /mnt/nvme/opencode-data.
+Existing files are backed up by the installer.
+
+0. BEFORE BOOTING FEDORA 45
+   Shut down OpenCode on Fedora 43. Do not run Fedora 43 and Fedora 45
+   against the same opencode.db at the same time.
+   The Crucial drive is the firmware USB entry
+   "EFI USB Device (JMicron Tech)" (Boot0004). It is not in BootOrder;
+   press F12 at power-on and select it.
+
+1. BOOT FEDORA 45 AND MOUNT THE DATA SUBVOLUME
+   Open a terminal and run:
+
+     sudo mkdir -p /mnt/nvme
+     sudo mount -o subvol=@opencode \
+       /dev/disk/by-uuid/b481d3f6-a121-491b-a19e-fb6d31b78c9b /mnt/nvme
+     ls /mnt/nvme/opencode-data/opencode.db
+
+   If the database is listed, continue. If not, stop and check the mount.
+
+2. PREREQUISITES
+   git is required. nodejs is required for the repo-tools MCP server
+   (OpenCode still runs without it).
+
+     sudo dnf install -y git nodejs
+
+3. INSPECT AND INSTALL
+     bash /mnt/nvme/opencode-install/install-opencode-jev.sh --plan
+     bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
+
+   The installer:
+     - backs up existing config/cache/binary/repo/RAG/data link;
+     - installs ~/.opencode/bin/opencode (same binary as Fedora 43);
+     - installs ~/.config/opencode and ~/.cache/opencode (jev-guard 0.3.1);
+     - clones the repo at the same path, branch
+       chore/remove-opencodereview-fast-search;
+     - copies the RAG reference tree;
+     - links ~/.local/share/opencode to /mnt/nvme/opencode-data;
+     - copies this guide to ~/Desktop/OPENCODE-INSTALL.txt.
+
+4. VERIFY
+     ls -l ~/.opencode/bin/opencode
+     test -f ~/.local/share/opencode/opencode.db
+     cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+     ~/.opencode/bin/opencode
+
+   The session list should be the same database as Fedora 43.
+
+5. IF THE INSTALLER FAILS
+   - "database not found":
+       /mnt/nvme is not mounted; repeat step 1.
+   - "data owned by UID ...":
+       the data belongs to another user. Only if intended:
+       sudo chown -R $(id -u):$(id -g) /mnt/nvme/opencode-data
+   - "git not found":
+       sudo dnf install -y git
+   - "node is missing":
+       sudo dnf install -y nodejs
+   - "database is locked":
+       Fedora 43 OpenCode is still running; shut it down first.
+   - plugin/guard missing:
+       the cache is under ~/.cache/opencode; keep network access so
+       OpenCode can re-fetch jev-guard@0.3.1 if needed.
+
+6. ROLLBACK
+   The installer wrote *.bak.<timestamp> next to each replaced path:
+     ~/.config/opencode
+     ~/.cache/opencode
+     ~/.opencode/bin/opencode
+     ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+     ~/Documents/2282af3557819803/repo/production-local-rag
+     ~/.local/share/opencode
+   Move them back to roll back. The shared database is not modified.
+
+7. NOTES
+   - The RAG .venv was built on Fedora 43. Rebuild it on Fedora 45 if you
+     use the local RAG engine.
+   - The payload is on the @opencode subvol of the same Crucial disk.
+   - This guide is at /mnt/nvme/opencode-install/GUIDE.txt and is copied
+     to the Fedora 45 desktop by the installer.

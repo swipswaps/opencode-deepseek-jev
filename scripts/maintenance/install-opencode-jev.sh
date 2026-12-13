@@ -38,9 +38,14 @@ backup() {
 }
 verify_payload() {
     local p
-    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag; do
+    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag GUIDE.txt; do
         [ -e "$PAYLOAD/$p" ] || fail "payload missing $p"
     done
+}
+copy_guide() {
+    mkdir -p "$HOME/Desktop" || return 1
+    cp "$PAYLOAD/GUIDE.txt" "$HOME/Desktop/OPENCODE-INSTALL.txt" || return 1
+    log "guide: $HOME/Desktop/OPENCODE-INSTALL.txt"
 }
 plan() {
     say "=== install-opencode-jev plan $(ts) ==="
@@ -50,10 +55,21 @@ plan() {
     say "data=$DATA_DIR (current db: $([ -f "$DATA_DIR/opencode.db" ] && echo yes || echo no))"
     say "binary: $(ls -lh "$PAYLOAD/opencode" 2>&1 | awk '{print $5}')"
     say "payload files:"; ls -1 "$PAYLOAD" 2>&1
-    say "apply: bash $SELF --apply"
+    if [ -r /etc/os-release ]; then . /etc/os-release; say "current OS: ${PRETTY_NAME:-unknown}"; fi
+    say "data owner UID: $(stat -c %u "$DATA_DIR/opencode.db" 2>&1) (current UID $(id -u))"
+    say "guide: bash $SELF --guide   # copy to ~/Desktop/OPENCODE-INSTALL.txt"
+    say "apply: bash $SELF --apply   # Fedora 45 only"
 }
 apply() {
     verify_payload || return 1
+    if [ -r /etc/os-release ]; then
+        . /etc/os-release
+        if [ "${VERSION_ID:-}" = "43" ] && [ "${JEV_ALLOW_F43:-0}" != "1" ]; then
+            fail "this payload is for Fedora 45; current OS is ${PRETTY_NAME:-Fedora 43}"
+            say "use --plan on Fedora 43; run --apply after booting Fedora 45"
+            return 1
+        fi
+    fi
     if ! command -v git >/dev/null 2>&1; then
         fail "git is required: sudo dnf install -y git"; return 1
     fi
@@ -62,7 +78,12 @@ apply() {
     fi
     if [ ! -f "$DATA_DIR/opencode.db" ]; then
         fail "$DATA_DIR/opencode.db not found. Is $DATA_DIR mounted?"
-        say "mount: sudo mount -o subvol=@opencode /dev/disk/by-uuid/$DATA_UUID /mnt/nvme"
+        say "mount: sudo mkdir -p /mnt/nvme && sudo mount -o subvol=@opencode /dev/disk/by-uuid/$DATA_UUID /mnt/nvme"
+        return 1
+    fi
+    if [ "$(stat -c %u "$DATA_DIR/opencode.db" 2>&1)" != "$(id -u)" ]; then
+        fail "$DATA_DIR is owned by UID $(stat -c %u "$DATA_DIR/opencode.db" 2>&1), current UID is $(id -u)"
+        say "if intended: sudo chown -R $(id -u):$(id -g) $DATA_DIR"
         return 1
     fi
 
@@ -110,17 +131,25 @@ apply() {
     [ -x "$BIN_DIR/opencode" ] || fail "binary not executable"
     [ -f "$REPO_DIR/opencode.json" ] || fail "repo opencode.json missing"
     [ -f "$DATA_DIR/opencode.db" ] || fail "database missing"
+    copy_guide || log "WARN: could not copy the desktop guide"
     timeout 15 "$BIN_DIR/opencode" --version 2>&1 || say "version check timed out (binary is installed)"
     say "READY: cd $REPO_DIR && $BIN_DIR/opencode"
+    say "GUIDE: $HOME/Desktop/OPENCODE-INSTALL.txt"
     say "WARNING: do not run Fedora 43 and Fedora 45 against this database simultaneously."
     return 0
+}
+guide_only() {
+    verify_payload || return 1
+    copy_guide || return 1
+    say "next: bash $SELF --plan; bash $SELF --apply"
 }
 main() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --plan|--status) MODE=plan ;;
             --apply) MODE=apply ;;
-            -h|--help) say "usage: $SELF [--plan|--apply]"; return 0 ;;
+            --guide) MODE=guide ;;
+            -h|--help) say "usage: $SELF [--plan|--apply|--guide]"; return 0 ;;
             *) say "install-opencode-jev: unknown option $1"; return 2 ;;
         esac
         shift
@@ -128,6 +157,7 @@ main() {
     case "$MODE" in
         plan) plan ;;
         apply) apply ;;
+        guide) guide_only ;;
     esac
 }
 main "$@"
