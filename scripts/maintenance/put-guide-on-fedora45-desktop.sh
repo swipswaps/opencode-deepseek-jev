@@ -30,7 +30,7 @@ launcher() {
 Type=Application
 Name=Install OpenCode (Fedora 45)
 Comment=Install OpenCode + opencode-deepseek-jev from the Crucial payload
-Exec=bash -c 'bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply; echo; read -r -p "Press Enter to close"'
+Exec=bash -c 'sudo mkdir -p /mnt/nvme; sudo mount -o subvol=@opencode /dev/disk/by-uuid/b481d3f6-a121-491b-a19e-fb6d31b78c9b /mnt/nvme; bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply; echo; read -r -p "Press Enter to close"'
 Terminal=true
 Icon=utilities-terminal
 EOF
