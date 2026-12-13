@@ -146,6 +146,8 @@ The guard stays a model-correction layer. The container this stack runs in is th
 
 **Soak race, not firmware (proved 2026-12-13 08:19):** the first 600 s manual soak dropped the USB at 101 s because the `wifi-prefer.timer` fired concurrently: `08:19:26 Starting wifi-prefer.service`, then `08:19:28 Device 'wlp0s20u2' successfully disconnected` and `probe-usb`. The kernel log has no USB reset or firmware error; `lsusb` still shows `0bda:0179`, and the driver stays loaded. The soak now stops `wifi-prefer.timer`/service, installs an EXIT/INT/TERM trap that restores b43 primary, and `wifi-prefer` now takes a `flock` so timer and manual runs cannot race. `scripts/maintenance/wifi-usb-recover.sh` adds `--reset-usb` (usbreset), `--reload-driver` (rtl8xxxu), `--recover`, and an opt-in 2-minute `--check` timer for real firmware/USB stalls.
 
+**Auto-probe disabled by default (2026-12-13):** the 10:36 probe reproduced the disruption: `probe-usb: connect wlp0s20u2` then `int loss=100` and `did not associate within 20s`. Bringing the USB up on the same channel can drop the primary, so `wifi-role-fix.sh --apply` now writes `/etc/systemd/system/wifi-prefer.service.d/auto-usb.conf` with `WIFI_PREFER_AUTO_USB=0`. The timer keeps the role stable and cannot stop the monitor; use `--allow-probe` to re-enable probing, or run `--soak-usb` explicitly. The USB remains a standby for manual promotion/recovery.
+
 **Apply (one privileged command; `jev-guard` blocks remote sudo):**
 
 ```bash
@@ -488,6 +490,19 @@ result: PASS
 [2026-12-13T08:45:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
 result: PASS
 [2026-12-13T08:45:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T10:40:00-0500: auto-probe disruption -->
+[2026-12-13T10:40:00-0500] $ ssh 10.100.0.1 'tail -5 /var/log/wifi-prefer.log'
+10:36:47 probe-usb: stop monitor, temporary association while int is primary
+10:36:47 connect wlp0s20u2 (belkin2 1)
+10:37:33 wlp0s20u2 did not associate within 20s
+10:37:33 probe-usb: usb did not associate (usb_fail_count=2)
+10:37:33 keep-int: int loss=100 streak=0/2 hold=618s/600s probe=1797176205 usb_fail=2 backoff=1797178053
+[2026-12-13T10:40:00-0500]   exit=0
+[2026-12-13T10:40:00-0500] $ bash scripts/maintenance/wifi-role-fix.sh --self-test
+  PASS auto-probe drop-in
+result: PASS
+[2026-12-13T10:40:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

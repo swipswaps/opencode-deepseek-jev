@@ -26,9 +26,11 @@ USB_CONN="${WIFI_USB_CONN:-belkin2 1}"
 INT_CONN="${WIFI_INT_CONN:-belkin2}"
 UNIT="${WIFI_MONITOR_UNIT:-/etc/systemd/system/wifi-monitor.service}"
 ARP_FILE="${WIFI_ARP_FILE:-/etc/sysctl.d/60-multihome-arp.conf}"
+AUTO_DROPIN="${WIFI_AUTO_PROBE_DROPIN:-/etc/systemd/system/wifi-prefer.service.d/auto-usb.conf}"
 SOAK_SEC="${WIFI_SOAK_SEC:-600}"
 MODE=plan
 UNPIN=0
+ALLOW_PROBE=0
 SOAK_ARG=""
 SOAK_ACTIVE=0
 TIMER_WAS_ACTIVE=0
@@ -52,6 +54,9 @@ route_iface() {
 }
 arp_content() {
     printf 'net.ipv4.conf.all.arp_ignore = 1\nnet.ipv4.conf.all.arp_announce = 2\n'
+}
+auto_probe_content() {
+    printf '[Service]\nEnvironment=WIFI_PREFER_AUTO_USB=0\n'
 }
 show_profile() {
     local conn="$1"
@@ -80,8 +85,10 @@ plan() {
     show_profile "$USB_CONN"
     say "arp_file=$ARP_FILE"
     arp_content
+    say "auto_probe_dropin=$AUTO_DROPIN"
+    auto_probe_content
     say "planned: primary autoconnect=yes never-default=no metric=50; secondary autoconnect=no never-default=yes metric=100 + disconnect"
-    say "apply: sudo bash $SELF --apply"
+    say "apply: sudo bash $SELF --apply (disables auto-probe; add --allow-probe to keep it)"
     say "soak:  sudo bash $SELF --soak-usb $SOAK_SEC"
 }
 apply_role() {
@@ -103,6 +110,12 @@ install_arp() {
     arp_content > "$ARP_FILE" || return 1
     sysctl --system || return 1
 }
+install_auto_probe_off() {
+    mkdir -p "$(dirname "$AUTO_DROPIN")" || return 1
+    auto_probe_content > "$AUTO_DROPIN" || return 1
+    systemctl daemon-reload || return 1
+    say "auto-probe: disabled ($AUTO_DROPIN)"
+}
 apply() {
     need_root "$@"
     local prim prim_conn sec_if sec_conn
@@ -115,6 +128,11 @@ apply() {
     say "=== wifi-role-fix (apply) $(ts) primary=$prim secondary=$sec_if ==="
     apply_role "$prim" "$prim_conn" "$sec_if" "$sec_conn" || { say "FAIL role apply"; return 1; }
     install_arp || { say "FAIL ARP guard"; return 1; }
+    if [ "$ALLOW_PROBE" -eq 0 ]; then
+        install_auto_probe_off || say "WARN could not disable auto-probe"
+    else
+        say "auto-probe: left enabled"
+    fi
     if [ "$UNPIN" -eq 1 ]; then
         nmcli connection modify "$prim_conn" 802-11-wireless.bssid "" || true
         nmcli connection modify "$sec_conn" 802-11-wireless.bssid "" || true
@@ -155,10 +173,12 @@ revert() {
     need_root "$@"
     say "=== wifi-role-fix (revert) $(ts) ==="
     rm -f "$ARP_FILE" || true
+    rm -f "$AUTO_DROPIN" || true
+    systemctl daemon-reload || true
     sysctl --system || true
     nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no || true
     nmcli connection modify "$USB_CONN" connection.autoconnect yes ipv4.never-default no || true
-    say "reverted: both profiles autoconnect=yes never-default=no; ARP drop-in removed"
+    say "reverted: both profiles autoconnect=yes never-default=no; ARP and auto-probe drop-ins removed"
 }
 soak_usb() {
     need_root "$@"
@@ -201,6 +221,7 @@ self_test() {
     tmp=$(mktemp -d) || { say "FAIL mktemp"; return 1; }
     if arp_content | grep -q 'arp_ignore = 1'; then say "  PASS arp_ignore content"; else say "  FAIL arp_ignore"; fail=1; fi
     if arp_content | grep -q 'arp_announce = 2'; then say "  PASS arp_announce content"; else say "  FAIL arp_announce"; fail=1; fi
+    if auto_probe_content | grep -q 'WIFI_PREFER_AUTO_USB=0'; then say "  PASS auto-probe drop-in"; else say "  FAIL auto-probe drop-in"; fail=1; fi
     arp_content > "$tmp/arp.conf"
     if cmp -s "$tmp/arp.conf" "$tmp/arp.conf"; then say "  PASS write/read"; else say "  FAIL write/read"; fail=1; fi
     rm -f "$tmp/arp.conf"; rmdir "$tmp" 2>&1 || true
@@ -215,8 +236,9 @@ main() {
             --revert) MODE=revert ;;
             --soak-usb) MODE=soak; shift; SOAK_ARG="${1:-$SOAK_SEC}" ;;
             --unpin-bssid) UNPIN=1 ;;
+            --allow-probe) ALLOW_PROBE=1 ;;
             --self-test) MODE=self-test ;;
-            -h|--help) say "usage: $SELF [--plan|--apply|--revert|--soak-usb SECS|--unpin-bssid|--self-test]"; return 0 ;;
+            -h|--help) say "usage: $SELF [--plan|--apply|--revert|--soak-usb SECS|--unpin-bssid|--allow-probe|--self-test]"; return 0 ;;
             *) say "wifi-role-fix: unknown option $1"; return 2 ;;
         esac
         shift
