@@ -37,6 +37,7 @@ USB_CONN="${WIFI_USB_CONN:-belkin2 1}"
 INT_CONN="${WIFI_INT_CONN:-belkin2}"
 BSSID="${WIFI_BSSID:-24:F3:E3:52:1A:06}"
 UNIT="${WIFI_MONITOR_UNIT:-/etc/systemd/system/wifi-monitor.service}"
+UNIT_NAME="${WIFI_MONITOR_UNIT_NAME:-$(basename "$UNIT")}"
 STATE_DIR="${WIFI_PREFER_STATE_DIR:-/var/lib/wifi-prefer}"
 STATE="$STATE_DIR/state"
 LOG="${WIFI_PREFER_LOG:-/var/log/wifi-prefer.log}"
@@ -434,7 +435,7 @@ ensure_monitor_standby_off() {
     monitor_standby_active && return 0
     install_monitor_standby_off || return 1
     systemctl daemon-reload || return 1
-    systemctl restart "$UNIT" || return 1
+    systemctl restart "$UNIT_NAME" || return 1
     log "monitor-standby: applied drop-in and restarted $UNIT"
 }
 do_install() {
@@ -471,7 +472,7 @@ do_install() {
     install_monitor_standby_off || { die "standby drop-in failed"; return 1; }
     systemctl daemon-reload || { die "daemon-reload failed"; return 1; }
     if [ -f "$UNIT" ]; then
-        systemctl restart "$UNIT" || log "install: cannot restart $UNIT"
+        systemctl restart "$UNIT_NAME" || log "install: cannot restart $UNIT_NAME"
     fi
     systemctl enable --now wifi-prefer.timer || { die "enable timer failed"; return 1; }
     log "install: /usr/local/sbin/wifi-prefer + wifi-prefer.timer enabled (2 min)"
