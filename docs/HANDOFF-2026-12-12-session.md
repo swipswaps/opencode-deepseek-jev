@@ -43,7 +43,7 @@ The terminal was drawing the next prompt at the top because the old guard moved 
 - Terminal guard v6 present; `guard-health: PASS` including “loaded instance is current and its hook fired”.
 - WiFi timer `active` and `enabled`; last run 19:45:14, next 19:47:14; log `keep-usb: usb loss=0 signal=-53 failover_usb=0` at 19:45:20.
 - State: `usb_good_streak=0`, `last_revert_epoch=0`, `last_probe_epoch=0`, `last_action=keep-usb`.
-- Installed `/usr/local/sbin/wifi-prefer` SHA-256 `4cd2c576…` matches `scripts/maintenance/wifi-prefer.sh`.
+- Installed `/usr/local/sbin/wifi-prefer` SHA-256 `4cd2c576…` matches `scripts/maintenance/wifi-prefer.sh` at this timestamp. The audit-response follow-up changes the repo script's error path (same exit code) to clear `scan-constraints`; the client copy is one revision behind and the staged replacement is `/tmp/wifi-prefer.new` (see that handoff's outstanding list).
 - USB `belkin2` at 2462 MHz, signal −54 dBm; 20/20 pings, 0% loss; route via `wlp0s20u2` 192.168.4.27 metric 50; b43 `Not connected` (quiesced); monitor cycles 758–759 `MON:OK primary=wlp0s20u2`.
 
 ## What will fail
@@ -52,16 +52,16 @@ The terminal was drawing the next prompt at the top because the old guard moved 
 - If the timer is stopped or disabled, the monitor still fails over at runtime but the unit keeps the dead primary, so the heal/failover loop can repeat. Keep `wifi-prefer.timer` enabled.
 - If the USB profile is reset, the permanent MAC/BSSID pin and metric can be lost; the probe and gate may then reject the USB. Re-apply the profile before preferring it.
 - If the USB adapter disconnects at the bus level, a firmware reload or a powered USB path may be needed; the b43 fallback keeps service up in the meantime.
-- `SECURITY.md` is absent and the guard self-test is not in CI; a guard regression can merge unnoticed.
-- The V1 permission merge-order bug and the V1 DeepSeek output clamp are unverified on 1.18.35; the V2 fixes do not automatically apply.
+- `SECURITY.md` was absent and the guard self-test was not in CI at this timestamp; the audit-response follow-up adds both and wires `wifi-prefer.sh` into the syntax check.
+- The V1 permission merge-order bug is unverified on 1.18.35. `opencode models --verbose` reports 1,000,000 context / 384,000 output for the configured `opencode-go/deepseek-v4.1-flash`; the free variant reports 32,000 output, so the clamp is model-specific.
 - The batch-tool hook blind spot and the unfocused MCP prompt UX are open; the subagent report was not reproduced.
 - UX status copy, runtime overhead, first-run wizard, and the four-namespace grammar are not started.
 
 ## Next steps (ranked)
 
 1. Soak the WiFi for 30–60 minutes; if b43 is used, change the Eero 2.4 GHz channel to 1 or 6 and re-measure loss.
-2. Add `SECURITY.md` and wire `node scripts/blacklist-guard-self-test.mjs` plus `scripts/maintenance/wifi-prefer.sh` into `.github/workflows/response-gate.yml`.
-3. Verify the V1 permission merge order and the effective DeepSeek output limit with `opencode models --verbose`; do not reorder the catch-all.
+2. Done in the audit-response follow-up: `SECURITY.md`, the offline guard self-test, and `scripts/maintenance/wifi-prefer.sh` are wired into `.github/workflows/response-gate.yml`.
+3. Done: `opencode models --verbose` reports 1,000,000 context / 384,000 output for the configured model; keep the catch-all-first permission order.
 4. Add a batch-tool hook regression test if the batch tool is exposed.
 5. Add the UX/overhead/wizard items from the audit-response file.
 

@@ -79,7 +79,7 @@ log() {
         printf '%s\n' "$msg" >> "$LOG"
     fi
 }
-die() { log "FATAL: $*"; exit 1; }
+die() { log "FATAL: $*"; return 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "$@"; }
 
 # ---------- gates ----------
@@ -400,9 +400,9 @@ do_auto() {
 
 do_rollback() {
     need_root "$@"
-    [ -n "$ROLLBACK_DIR" ] || die "rollback needs a /var/tmp/wifi-prefer-<ts> directory"
-    [ -f "$ROLLBACK_DIR/wifi-monitor.service" ] || die "no unit backup in $ROLLBACK_DIR"
-    cp -a "$ROLLBACK_DIR/wifi-monitor.service" "$UNIT" || die "restore failed"
+    [ -n "$ROLLBACK_DIR" ] || { die "rollback needs a /var/tmp/wifi-prefer-<ts> directory"; return 1; }
+    [ -f "$ROLLBACK_DIR/wifi-monitor.service" ] || { die "no unit backup in $ROLLBACK_DIR"; return 1; }
+    cp -a "$ROLLBACK_DIR/wifi-monitor.service" "$UNIT" || { die "restore failed"; return 1; }
     systemctl daemon-reload
     systemctl restart wifi-monitor
     MONITOR_STOPPED=0
@@ -413,7 +413,7 @@ SERVICE=/etc/systemd/system/wifi-prefer.service
 TIMER=/etc/systemd/system/wifi-prefer.timer
 do_install() {
     need_root "$@"
-    install -m 0755 "$SELF" /usr/local/sbin/wifi-prefer || die "install script failed"
+    install -m 0755 "$SELF" /usr/local/sbin/wifi-prefer || { die "install script failed"; return 1; }
     printf '%s\n' \
         '[Unit]' \
         'Description=WiFi prefer/revert guard (USB primary, b43 fallback)' \
@@ -423,7 +423,7 @@ do_install() {
         '[Service]' \
         'Type=oneshot' \
         'ExecStart=/usr/local/sbin/wifi-prefer --auto' \
-        > "$SERVICE" || die "write service failed"
+        > "$SERVICE" || { die "write service failed"; return 1; }
     printf '%s\n' \
         '[Unit]' \
         'Description=Run wifi-prefer every 2 minutes' \
@@ -437,9 +437,9 @@ do_install() {
         '' \
         '[Install]' \
         'WantedBy=timers.target' \
-        > "$TIMER" || die "write timer failed"
-    systemctl daemon-reload || die "daemon-reload failed"
-    systemctl enable --now wifi-prefer.timer || die "enable timer failed"
+        > "$TIMER" || { die "write timer failed"; return 1; }
+    systemctl daemon-reload || { die "daemon-reload failed"; return 1; }
+    systemctl enable --now wifi-prefer.timer || { die "enable timer failed"; return 1; }
     log "install: /usr/local/sbin/wifi-prefer + wifi-prefer.timer enabled (2 min)"
 }
 

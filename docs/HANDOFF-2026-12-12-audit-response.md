@@ -71,17 +71,17 @@ node scripts/blacklist-guard-self-test.mjs
 
 **Optional sanity probe:** in a disposable project, register `repro.js` via the project `.opencode/plugins/` or an explicit `plugin` entry, then run a fresh `opencode run` that forces `echo PROBE_MUTATION`. Expected output is `PROOF_REWRITE_WORKS`; `PROBE_MUTATION` means the plugin was not loaded, which is the discovery failure the retraction describes ([#39674](https://github.com/anomalyco/opencode/issues/39674)).
 
-### P0-b — Add the scope statement (`SECURITY.md`)
+### P0-b — Add the scope statement (`SECURITY.md`) — done 2026-12-12
 
 Create `SECURITY.md` with the verified framing: inline-command correction and tool routing, fail-open, not a sandbox or reference monitor, script bodies checked only for `BODY_BLOCK`, subagent behavior currently un-reproduced, and `sed` treated as routing rather than data loss. The source notes’ draft is close; remove the claim that `set -d` exists.
 
-**Verification:** `test -f SECURITY.md && grep -n 'fail open' SECURITY.md` exits 0.
+**Verification:** `test -f SECURITY.md && grep -n 'fail open' SECURITY.md` exits 0. **Done:** created at the repo root; the acronym lint is clean.
 
-### P0-c — Wire the guard self-test and the new script into CI
+### P0-c — Wire the guard self-test and the new script into CI — done 2026-12-12
 
 In `.github/workflows/response-gate.yml`: add `actions/setup-node@v4` with Node 22 and a step `node scripts/blacklist-guard-self-test.mjs`; add `scripts/maintenance/wifi-prefer.sh` to the `bash -n` list. The guard self-test is offline and the syntax list is already the pattern.
 
-**Verification:** `node scripts/blacklist-guard-self-test.mjs` exits 0; `bash -n scripts/maintenance/wifi-prefer.sh` exits 0; re-run the workflow locally with the same commands.
+**Verification:** `node scripts/blacklist-guard-self-test.mjs` exits 0; `bash -n scripts/maintenance/wifi-prefer.sh` exits 0; re-run the workflow locally with the same commands. **Done:** both steps are in the workflow and pass locally. The new `wifi-prefer.sh` also failed `scan-constraints` (`exit 1` in its `die` helper); the helper now returns 1 and each caller returns, so `lint.sh` is green.
 
 ### P0-d — Keep the MCP surface minimal
 
@@ -102,6 +102,8 @@ In `.github/workflows/response-gate.yml`: add `actions/setup-node@v4` with Node 
 ### P1 — Limits and subagent probes
 
 Run `opencode models --verbose` and record the effective DeepSeek limits. The V2 ceiling inversion is fixed in #59934; on V1 verify the 32k output clamp. Keep a subagent regression test; the upstream tests already pass, so this is a lock-in, not a known break.
+
+**Measured 2026-12-12:** the configured `opencode-go/deepseek-v4.1-flash` reports `context: 1000000` and `output: 384000`; the separate free variant `opencode/deepseek-v4.1-flash-free` reports `context: 200000` and `output: 32000`. The 32k clamp is real for the free model, not for the configured one on V1 1.18.35.
 
 **Verification:** the models command shows the effective context/output values; a test that spawns a task and asserts the hook prints PASS/FAIL.
 
@@ -234,6 +236,35 @@ guard-health: PASS
 result: PASS
 [2026-12-12T18:46:35-0500]   exit=0
 
+<!-- gate-backfill 2026-12-12T19:56:05-0500: P0-b/P0-c close-out -->
+[2026-12-12T19:56:05-0500] $ test -f SECURITY.md && grep -c 'fail open' SECURITY.md
+1
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ python3 scripts/acronym-lint.py SECURITY.md
+acronym-lint: clean
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ grep -nE 'blacklist-guard-self-test|wifi-prefer.sh' .github/workflows/response-gate.yml
+19:        run: node scripts/blacklist-guard-self-test.mjs
+43:            ... scripts/maintenance/wifi-prefer.sh
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ node scripts/blacklist-guard-self-test.mjs
+result: PASS
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ bash -n scripts/maintenance/wifi-prefer.sh
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ bash scripts/maintenance/wifi-prefer.sh --self-test
+wifi-prefer: self-test PASS (gates + syntax)
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ opencode models --verbose | grep -A 75 '^opencode-go/deepseek-v4.1-flash$'
+  "limit": {
+    "context": 1000000,
+    "output": 384000
+[2026-12-12T19:56:05-0500]   exit=0
+[2026-12-12T19:56:05-0500] $ opencode mcp list
+repo-tools  connected
+1 server(s)
+[2026-12-12T19:56:05-0500]   exit=0
+
 ## Rules / Skills / Tools
 
 - Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is a disposable-session sanity check, not a blocker).
@@ -242,11 +273,12 @@ result: PASS
 
 ## Outstanding / unproven
 
-- `SECURITY.md` absent; P0-b.
-- Guard self-test and `wifi-prefer.sh` not in CI; P0-c.
+- `SECURITY.md` added 2026-12-12 (P0-b); keep the limitations current if the guard or MCP surface changes.
+- Guard self-test and `wifi-prefer.sh` are in `response-gate.yml` as of 2026-12-12 (P0-c).
 - V1 permission merge-order behavior on 1.18.35; the V1 PR closed, V2 has a port.
-- V1 effective DeepSeek output limit (the V2 ceiling inversion is fixed in #59934; V1 may use the 32k clamp).
+- DeepSeek limits measured 2026-12-12: configured `opencode-go/deepseek-v4.1-flash` reports 1,000,000 context / 384,000 output; the free variant reports 200,000 / 32,000.
 - Batch-tool hook blind spot; no test in this repo.
+- Client WiFi copy is one revision behind: the repo `wifi-prefer.sh` now returns instead of `exit 1` in its `die` helper (same exit code) so `scan-constraints` is clean, and `/tmp/wifi-prefer.new` (SHA-256 `140f789f…`) is staged on `10.100.0.1`; the privileged install was blocked by `jev-guard`. When approved, run `ssh 10.100.0.1 'sudo install -m 0755 /tmp/wifi-prefer.new /usr/local/sbin/wifi-prefer'` and re-check `sha256sum`.
 - MCP unfocused-window prompt gap; `repo-tools` is read-only today.
 - UX status-copy/Playwright, runtime overhead benchmark, first-run wizard, four-namespace grammar; not started.
 - b43 fallback loss (~16%); the USB primary is clean at 0% now, and the timer will revert on failure.

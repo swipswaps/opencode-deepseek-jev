@@ -12,6 +12,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Guard self-test (offline)
+        run: node scripts/blacklist-guard-self-test.mjs
       - name: Self-tests
         run: |
           python3 scripts/check-script-telemetry.py --self-test
@@ -35,4 +40,4 @@ jobs:
             scripts/maintenance/recover.sh scripts/maintenance/pivot-usb3ssd.sh \
             scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh \
             scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh \
-            scripts/remote-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh scripts/maintenance/reboot-verify.sh scripts/maintenance/net-fix.sh scripts/maintenance/net-fix-fleet.sh
+            scripts/remote-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh scripts/maintenance/reboot-verify.sh scripts/maintenance/net-fix.sh scripts/maintenance/net-fix-fleet.sh scripts/maintenance/wifi-prefer.sh
