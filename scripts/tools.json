@@ -458,6 +458,17 @@
     ]
   },
   {
+    "id": "wifi-standby-fix",
+    "title": "WiFi secondary standby fix",
+    "where": "host",
+    "purpose": "Stops the ~52s b43 flap caused by wifi-monitor quiescing a NetworkManager-managed secondary; writes a drop-in and restarts wifi-monitor.",
+    "commands": [
+      "bash scripts/maintenance/wifi-standby-fix.sh --plan",
+      "sudo bash scripts/maintenance/wifi-standby-fix.sh --apply",
+      "bash scripts/maintenance/wifi-standby-fix.sh --self-test"
+    ]
+  },
+  {
     "id": "check-json",
     "title": "JSON config contracts",
     "where": "container",

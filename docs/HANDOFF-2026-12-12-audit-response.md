@@ -130,6 +130,24 @@ The guard stays a model-correction layer. The container this stack runs in is th
 - **WiFi prefer/revert** (`9b89ee1`, `af37bd2`, `4109148`): `scripts/maintenance/wifi-prefer.sh` is installed as `/usr/local/sbin/wifi-prefer`; `wifi-prefer.timer` is active every 2 minutes and logged `keep-usb: usb loss=0 signal=-54 failover_usb=0` at 18:27; USB is primary on `wlp0s20u2` (192.168.4.27, metric 50) and b43 is the quiesced fallback. The audit did not cover these; they are the current system state.
 - `git status --porcelain` is empty at the evidence timestamp; the terminal and WiFi commits are on `origin/chore/remove-opencodereview-fast-search`.
 
+## Client WiFi disconnect audit — 2026-12-12
+
+**Symptom:** repeated disconnects; one SSH probe to `10.100.0.1` timed out. On 2026-12-13 the USB adapter logged **49** `ip-config-unavailable`, **5** `supplicant-timeout`, and **2** `ssid-not-found` failures; the monitor logged **197** `MON:STANDBY` events. At 07:04 the unit's primary was `wlp2s0b1` and secondary `wlp0s20u2`; the USB operstate was `down`, so the flap had moved to the USB side.
+
+**Proof lines:** `07:03:02 [MON:STANDBY] Quiescing secondary wlp0s20u2 while primary wlp2s0b1 is healthy`; `07:02:52 device (wlp0s20u2): ... failed (reason 'ssid-not-found')`; `07:03:48 device (wlp0s20u2): ... failed (reason 'ip-config-unavailable')`. The monitor script does `_cmd="ip link set dev '$SECONDARY_IF' down"` when `KEEP_SECONDARY_STANDBY=1` (default, line 26).
+
+**Root cause:** `wifi-monitor`'s `enforce_secondary_standby` downs the secondary every cycle (interval 10 s) while the primary is healthy. NetworkManager has both profiles bound and set to `connection.autoconnect: yes`, so it brings the secondary back, DHCP/scan fails, and the cycle repeats. That is why the connection survives only a few seconds: the next monitor cycle down the interface after NM activates it. It affects whichever interface is secondary (b43 earlier, USB now), and the repeated re-association on the same AP/channel also produces the USB supplicant timeouts. The earlier "USB disassociation cause unproven" is this loop.
+
+**Fix shipped in code:** `scripts/maintenance/wifi-standby-fix.sh` writes a `wifi-monitor.service` drop-in with `Environment=WIFI_MON_KEEP_SECONDARY_STANDBY=0`, disabling the quiesce step; both interfaces may stay connected (USB metric 50, b43 metric 100), so there is no re-association churn. `scripts/maintenance/wifi-prefer.sh --install` writes the same drop-in, and the `--auto` timer now self-heals it (`ensure_monitor_standby_off`) and restarts the monitor once if it is missing. The script is staged on the client at `/tmp/wifi-standby-fix.sh`.
+
+**Apply (one privileged command; `jev-guard` blocks remote sudo):**
+
+```bash
+ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
+```
+
+**Verification after apply:** `journalctl -u wifi-monitor --since '-2 min' | grep -c STANDBY` stays at 0 new; `systemctl show -p Environment wifi-monitor` contains `WIFI_MON_KEEP_SECONDARY_STANDBY=0`; the USB `supplicant-timeout` count stops increasing over a 15-minute soak. If USB still drops with the flap gone, the next suspect is the RTL8188ETV driver or AP client handling, not the monitor loop.
+
 ## Verification (verbatim, 2026-12-12T18:29:23 and 18:46:35 -0500)
 
 <!-- gate-backfill 2026-12-12T18:29:23-0500: re-checked now against HEAD -->
@@ -345,6 +363,40 @@ guard-health: PASS
 [2026-12-12T21:53:47-0500] $ bash scripts/lint.sh
 === lint result: 530 pass, 0 fail, 0 skip ===
 [2026-12-12T21:53:47-0500]   exit=0
+
+<!-- gate-backfill 2026-12-12T23:10:03-0500: WiFi disconnect audit -->
+[2026-12-12T23:10:03-0500] $ ssh 10.100.0.1 'journalctl -u NetworkManager -u wifi-monitor --since today --no-pager | grep -Ec <pattern>'
+MON:STANDBY: 253
+wlp2s0b1.*ip-config-unavailable: 218
+wlp0s20u2.*supplicant-timeout: 7
+wlp0s20u2.*supplicant interface state: completed -> disconnected: 38
+[2026-12-12T23:10:03-0500]   exit=0
+[2026-12-12T23:10:03-0500] $ bash scripts/maintenance/wifi-standby-fix.sh --self-test
+result: PASS
+[2026-12-12T23:10:03-0500]   exit=0
+[2026-12-12T23:10:03-0500] $ ssh 10.100.0.1 'bash /tmp/wifi-standby-fix.sh --plan'
+current environment: Environment=
+MON:STANDBY events today: 253
+planned drop-in:
+[Service]
+Environment=WIFI_MON_KEEP_SECONDARY_STANDBY=0
+[2026-12-12T23:10:03-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T07:07:47-0500: disconnect proof -->
+[2026-12-13T07:07:47-0500] $ ssh 10.100.0.1 'journalctl -u NetworkManager -u wifi-monitor --since today --no-pager | grep -Ec <pattern>'
+MON:STANDBY: 197
+wlp0s20u2 ip-config-unavailable: 49
+wlp0s20u2 supplicant-timeout: 5
+wlp0s20u2 ssid-not-found: 2
+wlp2s0b1 ip-config-unavailable: 152
+[2026-12-13T07:07:47-0500]   exit=0
+[2026-12-13T07:07:47-0500] $ ssh 10.100.0.1 'systemctl show -p ExecStart wifi-monitor; cat /sys/class/net/wlp0s20u2/operstate'
+primary-if wlp2s0b1 --secondary-if wlp0s20u2
+down
+[2026-12-13T07:07:47-0500]   exit=0
+[2026-12-13T07:07:47-0500] $ ssh 10.100.0.1 'journalctl -u wifi-monitor --since "-10 min" --no-pager | grep STANDBY | tail -1'
+[2026-12-13T07:03:02-0500] [MON:STANDBY] Quiescing secondary wlp0s20u2 while primary wlp2s0b1 is healthy
+[2026-12-13T07:07:47-0500]   exit=0
 
 ## Rules / Skills / Tools
 

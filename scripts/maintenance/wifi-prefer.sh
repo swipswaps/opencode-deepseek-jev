@@ -367,6 +367,7 @@ probe_usb() { # returns 0 if a temporary USB association is healthy
 
 do_auto() {
     need_root "$@"
+    ensure_monitor_standby_off || log "monitor-standby: drop-in not applied"
     gather
     if [ "$UNIT_PRIMARY" = "$USB_IF" ]; then
         if usb_failing; then
@@ -411,6 +412,31 @@ do_rollback() {
 
 SERVICE=/etc/systemd/system/wifi-prefer.service
 TIMER=/etc/systemd/system/wifi-prefer.timer
+install_monitor_standby_off() {
+    [ -f "$UNIT" ] || return 0
+    local d
+    d="$(dirname "$UNIT")/$(basename "$UNIT").d"
+    mkdir -p "$d" || { log "install: cannot create $d"; return 1; }
+    printf '[Service]\nEnvironment=WIFI_MON_KEEP_SECONDARY_STANDBY=0\n' > "$d/standby.conf" || {
+        log "install: cannot write $d/standby.conf"; return 1
+    }
+    log "install: $d/standby.conf (secondary standby quiesce off)"
+}
+monitor_standby_active() {
+    local d f
+    [ -f "$UNIT" ] || return 0
+    d="$(dirname "$UNIT")/$(basename "$UNIT").d"
+    f="$d/standby.conf"
+    [ -f "$f" ] && grep -q 'WIFI_MON_KEEP_SECONDARY_STANDBY=0' "$f"
+}
+ensure_monitor_standby_off() {
+    [ -f "$UNIT" ] || return 0
+    monitor_standby_active && return 0
+    install_monitor_standby_off || return 1
+    systemctl daemon-reload || return 1
+    systemctl restart "$UNIT" || return 1
+    log "monitor-standby: applied drop-in and restarted $UNIT"
+}
 do_install() {
     need_root "$@"
     install -m 0755 "$SELF" /usr/local/sbin/wifi-prefer || { die "install script failed"; return 1; }
@@ -438,6 +464,7 @@ do_install() {
         '[Install]' \
         'WantedBy=timers.target' \
         > "$TIMER" || { die "write timer failed"; return 1; }
+    install_monitor_standby_off || { die "standby drop-in failed"; return 1; }
     systemctl daemon-reload || { die "daemon-reload failed"; return 1; }
     systemctl enable --now wifi-prefer.timer || { die "enable timer failed"; return 1; }
     log "install: /usr/local/sbin/wifi-prefer + wifi-prefer.timer enabled (2 min)"
