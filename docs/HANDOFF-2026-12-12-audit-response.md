@@ -331,6 +331,21 @@ result: PASS
 result: PASS
 [2026-12-12T21:36:50-0500]   exit=0
 
+<!-- gate-backfill 2026-12-12T21:53:47-0500: guard-health ordering fix -->
+[2026-12-12T21:53:47-0500] $ node scripts/blacklist-guard-self-test.mjs
+result: PASS
+[2026-12-12T21:53:47-0500]   exit=0
+[2026-12-12T21:53:47-0500] $ bash scripts/guard-health.sh
+  PASS loaded instance is current and its hook fired
+guard-health: PASS
+[2026-12-12T21:53:47-0500]   exit=0
+[2026-12-12T21:53:47-0500] $ bash scripts/test-hygiene.sh
+=== result: 133 pass, 0 fail, 0 skip ===
+[2026-12-12T21:53:47-0500]   exit=0
+[2026-12-12T21:53:47-0500] $ bash scripts/lint.sh
+=== lint result: 530 pass, 0 fail, 0 skip ===
+[2026-12-12T21:53:47-0500]   exit=0
+
 ## Rules / Skills / Tools
 
 - Rules honored: #7 (no `sed` in commands), #8 (no stderr suppression in commands), #88 (command-plus-verification), #104 (skill-to-tool triage), #105 (reachability: the WiFi and guard checks ran over SSH; the mutation probe is a disposable-session sanity check, not a blocker).
@@ -350,6 +365,7 @@ Every queued item now has a shipped fix or an explicit, evidence-backed decision
 - **Client WiFi copy:** synced at 2026-12-12T20:20; `/usr/local/sbin/wifi-prefer` and `scripts/maintenance/wifi-prefer.sh` both hash `140f789f…`; the timer is active and the plan was `keep-int` with b43 primary (USB disconnected, loss 5%).
 - **b43 fallback loss:** monitored; the timer reverts on failure and re-prefers USB when it passes the healthy gate.
 - **Test hygiene:** the two former failures (script mode bits, missing catalog entries) are fixed; `test-hygiene` is 133 pass / 0 fail.
+- **Guard-health ordering:** `guard-health.sh` now selects the newest loaded marker that has a matching hook, so running the guard self-test no longer leaves an orphaned loaded marker that fails the check. Verified self-test then guard-health PASS.
 - **Tooling:** `scripts/guard-bench.mjs` (latency), `scripts/first-run.sh` (readiness), and `scripts/check-json.py` (JSON contracts) are documented in `scripts/tools.json`.
 - **Out of scope:** the audit’s employer/portfolio analysis is a review opinion, and the foil UX status-copy assertion belongs to the sibling foil tree.
 
