@@ -41,3 +41,16 @@ jobs:
             scripts/maintenance/pre-update-guard.sh scripts/maintenance/install-maint-suite.sh \
             scripts/maintenance/boot-report.sh scripts/maintenance/boot-tune.sh \
             scripts/remote-run.sh scripts/maintenance/reclaim-relocate.sh scripts/maintenance/verify-reclaim.sh scripts/maintenance/docker-rebuild-audit.sh scripts/maintenance/reboot-verify.sh scripts/maintenance/net-fix.sh scripts/maintenance/net-fix-fleet.sh scripts/maintenance/wifi-prefer.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Repo lint (offline)
+        run: bash scripts/lint.sh

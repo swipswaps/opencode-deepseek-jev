@@ -114,7 +114,7 @@ Run `opencode models --verbose` and record the effective DeepSeek limits. The V2
 - **First-run wizard (audit §4.2):** detect the DeepSeek key, backend reachability, and proxy configuration; guide the first tool call.
 - **Four-namespace policy grammar (audit §7):** a design option, not a P0; the guard already has `block`/`fix`/`warn` and `BODY_BLOCK`. If adopted, keep Class A fail-closed and Class B as a log redirect.
 - **Minor rules:** `echo` is warn; `exit 2`, `kill N`, `&>/dev/null`, and `exec 2>/dev/null` are blocked (not discussed in the notes). Treat them as the same convention decision.
-- **CI lint:** `lint.sh` is not in the three workflows; add it if it runs offline.
+- **CI lint:** `lint.sh` runs offline and is now a parallel `lint` job in `response-gate.yml` (added 2026-12-12); it reports 526 pass / 0 fail locally.
 - **TypeScript/Zod and repository split:** incremental; not a blocker.
 - **HTTPS:** already handled by Caddy TLS; keep the certificate rotation runbook.
 
@@ -284,6 +284,14 @@ decision: keep-int
 completed success response-gate push 49050001090
 completed success usability push 49050001172
 [2026-12-12T20:20:23-0500]   exit=0
+
+<!-- gate-backfill 2026-12-12T20:21:26-0500: lint job in CI -->
+[2026-12-12T20:21:26-0500] $ python3 -c 'import yaml; print(list(yaml.safe_load(open(".github/workflows/response-gate.yml"))["jobs"]))'
+['gate', 'lint']
+[2026-12-12T20:21:26-0500]   exit=0
+[2026-12-12T20:21:26-0500] $ bash scripts/lint.sh
+=== lint result: 526 pass, 0 fail, 0 skip ===
+[2026-12-12T20:21:26-0500]   exit=0
 
 ## Rules / Skills / Tools
 
