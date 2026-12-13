@@ -38,7 +38,7 @@ backup() {
 }
 verify_payload() {
     local p
-    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules rag/production-local-rag; do
+    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag; do
         [ -e "$PAYLOAD/$p" ] || fail "payload missing $p"
     done
 }
@@ -79,6 +79,12 @@ apply() {
     cp -a "$PAYLOAD/config/package.json" "$CONFIG_DIR/" || return 1
     [ -f "$PAYLOAD/config/bun.lock" ] && cp -a "$PAYLOAD/config/bun.lock" "$CONFIG_DIR/"
     cp -a "$PAYLOAD/config/node_modules" "$CONFIG_DIR/" || return 1
+    [ -d "$PAYLOAD/config/skills" ] && cp -a "$PAYLOAD/config/skills" "$CONFIG_DIR/"
+
+    log "install plugin cache -> $HOME/.cache/opencode"
+    mkdir -p "$HOME/.cache" || return 1
+    backup "$HOME/.cache/opencode" || return 1
+    cp -a "$PAYLOAD/cache/opencode" "$HOME/.cache/" || return 1
 
     log "clone repo -> $REPO_DIR"
     mkdir -p "$(dirname "$REPO_DIR")" || return 1
