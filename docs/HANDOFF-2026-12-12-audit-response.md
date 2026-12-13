@@ -142,7 +142,9 @@ The guard stays a model-correction layer. The container this stack runs in is th
 
 **Second bug (fixed 2026-12-13, `143af93`):** after the flap stopped, every USB probe still logged `did not associate within 20s`. The journal showed the actual cause: `nmcli device connect wlp0s20u2` returned `Error: Failed to add/activate new connection: A 'wireless' setting is required if no AP path was given.` NM logged no activation attempt, only `connection-update ipv4.never-default`. `ensure_iface` now runs `nmcli connection up "$conn" ifname "$if"` and falls back to `device connect`; the 07:32 probe then activated `belkin2 1`, completed the 4-way handshake, and obtained `192.168.4.27`.
 
-**Role policy and soak (implemented 2026-12-13):** the unloaded probe is not sufficient: when USB became primary at 07:42:59, it logged repeated `BEACON-LOSS` and disconnected at 07:43:25 (`reason=4 locally_generated=1`), then `wifi-prefer` reverted at 07:44:50 (`failover_usb=2`). `wifi-prefer` now enforces single-active-radio roles (`primary autoconnect=yes, never-default=no`; `standby autoconnect=no, never-default=yes, disconnected`), requires a 20 s USB soak with zero `BEACON-LOSS`/`DISCONNECTED` before promotion, and backs off 30 min after two USB failures. `scripts/maintenance/wifi-role-fix.sh` exposes `--plan/--apply/--revert/--soak-usb` and installs the ARP-flux guard (`arp_ignore=1`, `arp_announce=2`). The live client still runs the old installed copy; the staged apply is below.
+**Role policy and soak (implemented 2026-12-13):** the unloaded probe is not sufficient: when USB became primary at 07:42:59, it logged repeated `BEACON-LOSS` and disconnected at 07:43:25 (`reason=4 locally_generated=1`), then `wifi-prefer` reverted at 07:44:50 (`failover_usb=2`). `wifi-prefer` now enforces single-active-radio roles (`primary autoconnect=yes, never-default=no`; `standby autoconnect=no, never-default=yes, disconnected`), requires a 20 s USB soak with zero `BEACON-LOSS`/`DISCONNECTED` before promotion, and backs off 30 min after two USB failures. `scripts/maintenance/wifi-role-fix.sh` exposes `--plan/--apply/--revert/--soak-usb` and installs the ARP-flux guard (`arp_ignore=1`, `arp_announce=2`).
+
+**Soak race, not firmware (proved 2026-12-13 08:19):** the first 600 s manual soak dropped the USB at 101 s because the `wifi-prefer.timer` fired concurrently: `08:19:26 Starting wifi-prefer.service`, then `08:19:28 Device 'wlp0s20u2' successfully disconnected` and `probe-usb`. The kernel log has no USB reset or firmware error; `lsusb` still shows `0bda:0179`, and the driver stays loaded. The soak now stops `wifi-prefer.timer`/service, installs an EXIT/INT/TERM trap that restores b43 primary, and `wifi-prefer` now takes a `flock` so timer and manual runs cannot race. `scripts/maintenance/wifi-usb-recover.sh` adds `--reset-usb` (usbreset), `--reload-driver` (rtl8xxxu), `--recover`, and an opt-in 2-minute `--check` timer for real firmware/USB stalls.
 
 **Apply (one privileged command; `jev-guard` blocks remote sudo):**
 
@@ -467,6 +469,25 @@ result: PASS
 [2026-12-13T08:05:00-0500] $ ssh 10.100.0.1 'iperf3 -c 192.168.4.30 -t 5'
 7.94 Mbits/sec, retransmits=16
 [2026-12-13T08:05:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T08:45:00-0500: soak race and recovery -->
+[2026-12-13T08:45:00-0500] $ ssh 10.100.0.1 'journalctl -u wifi-prefer --since "08:18:00" --until "08:21:30" --no-pager | tail'
+08:19:26 Starting wifi-prefer.service
+08:19:28 Device 'wlp0s20u2' successfully disconnected.
+08:19:28 probe-usb: stop monitor, temporary association while int is primary
+08:19:49 soak: if=wlp0s20u2 secs=20 beacon_or_disconnect=0 loss=100% signal=-49
+08:19:50 probe-usb: usb failed soak (usb_fail_count=1)
+[2026-12-13T08:45:00-0500]   exit=0
+[2026-12-13T08:45:00-0500] $ ssh 10.100.0.1 'lsusb | grep 0bda:0179; lsmod | grep rtl8xxxu'
+Bus 002 Device 007: ID 0bda:0179 Realtek Semiconductor Corp. RTL8188ETV
+rtl8xxxu 348160 0
+[2026-12-13T08:45:00-0500]   exit=0
+[2026-12-13T08:45:00-0500] $ bash scripts/maintenance/wifi-role-fix.sh --self-test
+result: PASS
+[2026-12-13T08:45:00-0500]   exit=0
+[2026-12-13T08:45:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
+result: PASS
+[2026-12-13T08:45:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

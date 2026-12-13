@@ -472,12 +472,25 @@
     "id": "wifi-role-fix",
     "title": "Single-active-radio Wi-Fi policy",
     "where": "host",
-    "purpose": "Sets primary autoconnect/no-default/metric 50, standby autoconnect-off/no-default-yes/disconnected, installs the ARP-flux guard, and runs the USB soak.",
+    "purpose": "Sets primary autoconnect/no-default/metric 50, standby autoconnect-off/no-default-yes/disconnected, installs the ARP-flux guard, and runs the USB soak safely with a cleanup trap.",
     "commands": [
       "bash scripts/maintenance/wifi-role-fix.sh --plan",
       "sudo bash scripts/maintenance/wifi-role-fix.sh --apply",
       "sudo bash scripts/maintenance/wifi-role-fix.sh --soak-usb 600",
       "bash scripts/maintenance/wifi-role-fix.sh --self-test"
+    ]
+  },
+  {
+    "id": "wifi-usb-recover",
+    "title": "USB WiFi recovery",
+    "where": "host",
+    "purpose": "Recovers the RTL8188ETV with usbreset, an rtl8xxxu reload, or an opt-in --check timer; read-only plan and self-test.",
+    "commands": [
+      "bash scripts/maintenance/wifi-usb-recover.sh --plan",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --reset-usb",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --reload-driver",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --recover",
+      "bash scripts/maintenance/wifi-usb-recover.sh --self-test"
     ]
   },
   {

@@ -84,6 +84,16 @@ log() {
 }
 die() { log "FATAL: $*"; return 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "$@"; }
+LOCKFILE="${WIFI_PREFER_LOCK:-/tmp/wifi-prefer.lock}"
+LOCK_HELD=0
+lock_take() {
+    [ "$LOCK_HELD" -eq 1 ] && return 0
+    command -v flock >/dev/null 2>&1 || return 0
+    exec 9>"$LOCKFILE" || return 0
+    if flock -n 9; then LOCK_HELD=1; return 0; fi
+    log "another wifi-prefer is running (lock=$LOCKFILE); exiting"
+    exit 0
+}
 
 # ---------- gates ----------
 le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
@@ -338,6 +348,7 @@ restore_unit() {
 
 do_revert_int() {
     need_root "$@"
+    lock_take
     gather
     log "revert-int: usb failing (conn=$U_CONN ip=${U_IP:-none} route=${U_ROUTE:-none} loss=$U_LOSS failover_usb=$F_USB)"
     set_never_default "$USB_CONN" yes || true
@@ -397,6 +408,7 @@ do_revert_int() {
 
 do_prefer_usb() {
     need_root "$@"
+    lock_take
     gather
     log "prefer-usb: stop monitor, configure usb (permanent mac, bssid, metric 50)"
     set_autoconnect "$USB_CONN" yes || true
@@ -482,6 +494,7 @@ probe_usb() { # returns 0 if a temporary USB association survives the soak
 
 do_auto() {
     need_root "$@"
+    lock_take
     ensure_monitor_standby_off || log "monitor-standby: drop-in not applied"
     gather
     if [ "$UNIT_PRIMARY" = "$USB_IF" ]; then
@@ -518,6 +531,7 @@ do_auto() {
 
 do_rollback() {
     need_root "$@"
+    lock_take
     [ -n "$ROLLBACK_DIR" ] || { die "rollback needs a /var/tmp/wifi-prefer-<ts> directory"; return 1; }
     [ -f "$ROLLBACK_DIR/wifi-monitor.service" ] || { die "no unit backup in $ROLLBACK_DIR"; return 1; }
     cp -a "$ROLLBACK_DIR/wifi-monitor.service" "$UNIT" || { die "restore failed"; return 1; }
@@ -556,6 +570,7 @@ ensure_monitor_standby_off() {
 }
 do_install() {
     need_root "$@"
+    lock_take
     if [ -e /usr/local/sbin/wifi-prefer ] && [ "$SELF" -ef /usr/local/sbin/wifi-prefer ]; then
         log "install: $SELF already is /usr/local/sbin/wifi-prefer; skipping copy"
     else
@@ -596,6 +611,7 @@ do_install() {
 
 do_uninstall() {
     need_root "$@"
+    lock_take
     systemctl disable --now wifi-prefer.timer
     rm -f "$TIMER" "$SERVICE"
     systemctl daemon-reload

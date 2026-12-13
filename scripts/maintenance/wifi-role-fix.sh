@@ -30,6 +30,8 @@ SOAK_SEC="${WIFI_SOAK_SEC:-600}"
 MODE=plan
 UNPIN=0
 SOAK_ARG=""
+SOAK_ACTIVE=0
+TIMER_WAS_ACTIVE=0
 
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
@@ -123,6 +125,32 @@ apply() {
     say "arp_ignore=$(sysctl -n net.ipv4.conf.all.arp_ignore) arp_announce=$(sysctl -n net.ipv4.conf.all.arp_announce)"
     return 0
 }
+rewrite_unit_primary() {
+    local pri="$1" sec="$2"
+    [ -f "$UNIT" ] || return 0
+    python3 - "$UNIT" "$pri" "$sec" <<'PY'
+import re, sys
+p, pri, sec = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(p).read()
+s = re.sub(r'--primary-if\s+\S+', '--primary-if ' + pri, s)
+s = re.sub(r'--secondary-if\s+\S+', '--secondary-if ' + sec, s)
+open(p, 'w').write(s)
+PY
+    systemctl daemon-reload || true
+    systemctl restart wifi-monitor || true
+}
+cleanup_soak() {
+    [ "$SOAK_ACTIVE" -eq 1 ] || return 0
+    say "soak cleanup: restoring $INT_IF primary"
+    nmcli device disconnect "$USB_IF" || true
+    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || true
+    nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no ipv4.route-metric 50 || true
+    rewrite_unit_primary "$INT_IF" "$USB_IF"
+    nmcli connection up "$INT_CONN" ifname "$INT_IF" || say "WARN could not restore $INT_IF"
+    if [ "$TIMER_WAS_ACTIVE" -eq 1 ]; then systemctl start wifi-prefer.timer || true; fi
+    SOAK_ACTIVE=0
+    say "soak cleanup: done"
+}
 revert() {
     need_root "$@"
     say "=== wifi-role-fix (revert) $(ts) ==="
@@ -135,13 +163,20 @@ revert() {
 soak_usb() {
     need_root "$@"
     local secs="${1:-$SOAK_SEC}" log start now ble state
+    if [ "$(systemctl is-active wifi-prefer.timer 2>&1)" = active ]; then
+        TIMER_WAS_ACTIVE=1
+        systemctl stop wifi-prefer.timer || say "WARN could not stop wifi-prefer.timer"
+    fi
+    systemctl stop wifi-prefer.service || true
+    SOAK_ACTIVE=1
+    trap cleanup_soak EXIT INT TERM
     log="/var/log/wifi-soak-$(date +%Y%m%d-%H%M%S).log"
     slog() { printf '%s\n' "$*" | tee -a "$log"; }
-    say "=== wifi-role-fix (soak-usb) $(ts) secs=$secs log=$log ==="
-    nmcli connection modify "$INT_CONN" connection.autoconnect no ipv4.never-default yes || return 1
-    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || return 1
+    say "=== wifi-role-fix (soak-usb) $(ts) secs=$secs log=$log timer_stopped=$TIMER_WAS_ACTIVE ==="
+    nmcli connection modify "$INT_CONN" connection.autoconnect no ipv4.never-default yes || { cleanup_soak; return 1; }
+    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || { cleanup_soak; return 1; }
     if [ "$(dev_state "$INT_IF")" = connected ]; then nmcli device disconnect "$INT_IF" || true; fi
-    nmcli connection up "$USB_CONN" ifname "$USB_IF" || { say "FAIL USB activation"; return 1; }
+    nmcli connection up "$USB_CONN" ifname "$USB_IF" || { say "FAIL USB activation"; cleanup_soak; return 1; }
     start=$(date +%s)
     while [ $(( $(date +%s) - start )) -lt 20 ]; do
         [ -n "$(ip -4 -o addr show dev "$USB_IF" | awk '/inet / { print $4; exit }')" ] && break
@@ -157,10 +192,8 @@ soak_usb() {
     done
     ble=$(journalctl -t wpa_supplicant --since "@$start" --no-pager 2>&1 | grep -c "$USB_IF: .*\(BEACON-LOSS\|DISCONNECTED\)" || true)
     slog "summary: beacon_or_disconnect=$ble over ${secs}s"
-    nmcli device disconnect "$USB_IF" || true
-    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || true
-    nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no || true
-    nmcli connection up "$INT_CONN" ifname "$INT_IF" || say "WARN could not restore $INT_IF"
+    cleanup_soak
+    trap - EXIT INT TERM
     [ "$ble" -eq 0 ]
 }
 self_test() {
