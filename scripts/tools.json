@@ -481,6 +481,18 @@
     ]
   },
   {
+    "id": "wifi-dual-active",
+    "title": "Dual-active split-second failover",
+    "where": "host",
+    "purpose": "Keeps both radios up with b43=50/USB=100 default routes, enables ignore_routes_with_linkdown for instant kernel failover, and stops the active/standby controller.",
+    "commands": [
+      "bash scripts/maintenance/wifi-dual-active.sh --plan",
+      "sudo bash scripts/maintenance/wifi-dual-active.sh --apply",
+      "sudo bash scripts/maintenance/wifi-dual-active.sh --rollback",
+      "bash scripts/maintenance/wifi-dual-active.sh --self-test"
+    ]
+  },
+  {
     "id": "wifi-deploy",
     "title": "One-shot WiFi deploy",
     "where": "host",

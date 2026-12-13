@@ -166,6 +166,10 @@ ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
 
 **Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them. `--install-tools` installs the selfheal, role-fix, USB-recover, and prefer scripts from the repo to `/usr/local/sbin`, so `/tmp` is staging only and not a runtime dependency.
 
+**Split-second dual-active (2026-12-13):** the client was stuck on the flaky USB (`185` `wpa_supplicant` beacon/disconnect events since 14:40, beacon loss 152, connected time 2 s) while b43 scanned `belkin2` at signal 100 but was disconnected/`autoconnect no`. `wifi-dual-active.sh` keeps **both** radios associated: b43 default metric 50, USB metric 100, both `never-default=no`, plus `net.ipv4/ipv6.conf.all.ignore_routes_with_linkdown=1` and the ARP guard. The kernel then skips a down link immediately and uses the other default; no 10 s health check and no active/standby disconnect. It stops `wifi-selfheal` (which disconnects the standby) and lets NetworkManager autoconnect repair a down link. `--rollback` restores the previous single-radio policy.
+
+**Failback added 2026-12-13:** at 14:37 selfheal correctly failed over from b43 to USB after three b43 health failures, but it had no failback, so it stayed on the flaky USB (`last_role=wlp0s20u2`, default via USB). The new `--failback` is make-before-break: it brings b43 up while USB keeps the default route, pings the gateway through b43, moves the default route only after that passes, then disconnects USB. If b43 fails the ping, it backs out and keeps USB. The daemon retries every `WIFI_SELFHEAL_FAILBACK_INTERVAL` (300 s); `--test-all` calls failback first and refuses the firmware tests if b43 cannot be promoted, so a test can never take down the current working link.
+
 **Outage 14:12–14:17 (fixed design 2026-12-13):** the `--test-all` still called the disruptive `wifi-role-fix --soak-usb`, which stopped selfheal and disconnected b43 for the full 300 s DMA soak. The USB then flapped (`summary: beacon_or_disconnect=18 over 300s`), so the overlay lost its underlying route for ~5 minutes. The mesh services were never disabled: `nebula`, `tailscaled`, and `yggdrasil` were active, and `nebula0` retained `10.100.0.1/24`; they simply had no working WiFi route during the test. The terminal corruption came from streaming tar binary into an SSH session that also prompted for a password. The test now keeps b43 primary and tests the USB as a `never-default` standby; it never stops selfheal. Selfheal’s preflight now requires only b43, so a missing USB cannot restart-loop the daemon.
 
 **Parallel-test race (fixed 2026-12-13):** the first deploy launched `wifi-fw20` and `wifi-fwdma` at the same instant. The DMA test's `modprobe -r rtl8xxxu` removed `wlp0s20u2` while the 20 MHz soak was starting, so both units failed in ~3 s (`FAIL USB activation`, `preflight: interface wlp0s20u2 not found`, `dma test: FAIL`). `wifi-usb-recover --test-all` now runs 20 MHz then DMA in one process, with a `flock` that refuses concurrent firmware tests; `wifi-deploy --test` launches one `wifi-fwtest` unit instead of two.
@@ -588,6 +592,42 @@ nebula0 UNKNOWN 10.100.0.1/24
 [2026-12-13T14:30:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
 result: PASS
 [2026-12-13T14:30:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T14:50:00-0500: failback and standby tests -->
+[2026-12-13T14:50:00-0500] $ ssh 10.100.0.1 'nmcli -f DEVICE,STATE,CONNECTION dev status | grep wlp; ip route show default'
+wlp0s20u2 connected belkin2 1
+wlp2s0b1 disconnected --
+default via 192.168.4.1 dev wlp0s20u2 metric 50
+[2026-12-13T14:50:00-0500]   exit=0
+[2026-12-13T14:50:00-0500] $ ssh 10.100.0.1 'journalctl -u wifi-selfheal --since 14:37 | grep -E "unhealthy|switch|PASS"'
+14:37:13 unhealthy: primary=wlp2s0b1 fails=1/3
+14:37:37 switch: primary wlp2s0b1 -> wlp0s20u2
+14:37:43 switch: PASS primary=wlp0s20u2 secondary=wlp2s0b1
+[2026-12-13T14:50:00-0500]   exit=0
+[2026-12-13T14:50:00-0500] $ ssh 10.100.0.1 'systemctl is-active nebula tailscaled yggdrasil'
+active
+active
+active
+[2026-12-13T14:50:00-0500]   exit=0
+[2026-12-13T14:50:00-0500] $ bash scripts/maintenance/wifi-selfheal.sh --self-test
+result: PASS
+[2026-12-13T14:50:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T15:20:00-0500: dual-active split-second -->
+[2026-12-13T15:20:00-0500] $ ssh 10.100.0.1 'nmcli -f SSID,BSSID,CHAN,SIGNAL device wifi list ifname wlp2s0b1 --rescan yes | head -3'
+belkin2 24:F3:E3:52:1A:06 11 100
+[2026-12-13T15:20:00-0500]   exit=0
+[2026-12-13T15:20:00-0500] $ ssh 10.100.0.1 'journalctl -t wpa_supplicant --since "14:40" | grep -Ec "wlp0s20u2: .*(DISCONNECTED|BEACON-LOSS)"'
+185
+[2026-12-13T15:20:00-0500]   exit=0
+[2026-12-13T15:20:00-0500] $ ssh 10.100.0.1 'nmcli -f DEVICE,STATE,CONNECTION dev status | grep wlp; ip route show default'
+wlp0s20u2 connected belkin2 1
+wlp2s0b1 disconnected --
+default via 192.168.4.1 dev wlp0s20u2 metric 50
+[2026-12-13T15:20:00-0500]   exit=0
+[2026-12-13T15:20:00-0500] $ bash scripts/maintenance/wifi-dual-active.sh --self-test
+result: PASS
+[2026-12-13T15:20:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 
