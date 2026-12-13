@@ -55,18 +55,15 @@ lock_take() {
     flock -n 9 || { log "another wifi-selfheal is running"; exit 0; }
 }
 preflight() {
-    local missing=0 i
-    command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; missing=1; }
-    for i in "$INT_IF" "$USB_IF"; do
-        if ! ip link show "$i" >/dev/null 2>&1; then
-            say "preflight: interface $i not found on this host"
-            missing=1
-        fi
-    done
-    [ "$missing" -eq 0 ] || {
+    command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; return 1; }
+    ip link show "$INT_IF" >/dev/null 2>&1 || {
+        say "preflight: interface $INT_IF not found on this host"
         say "preflight: wrong host for this tool; run it on the client (10.100.0.1)"
         return 1
     }
+    if ! ip link show "$USB_IF" >/dev/null 2>&1; then
+        say "preflight: USB standby $USB_IF absent; continuing with $INT_IF only"
+    fi
     return 0
 }
 fget() { [ -f "$STATE_DIR/$1" ] && { cat "$STATE_DIR/$1"; return; }; printf '0'; }

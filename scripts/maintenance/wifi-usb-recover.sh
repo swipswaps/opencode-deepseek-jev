@@ -108,12 +108,41 @@ lock_fw() {
     FW_LOCKED=1
     return 0
 }
-run_soak() {
-    local secs="$1" rf
-    rf=/usr/local/sbin/wifi-role-fix
-    [ -x "$rf" ] || rf="$(dirname "$SELF")/wifi-role-fix.sh"
-    [ -f "$rf" ] || { log "soak: wifi-role-fix not found"; return 1; }
-    bash "$rf" --soak-usb "$secs"
+b43_ok() {
+    iw dev "$INT_IF" link 2>&1 | grep -q 'Connected to' &&
+        [ -n "$(ip -4 -o addr show dev "$INT_IF" 2>&1 | awk '/inet / { print $4; exit }')" ] &&
+        ip route show default 2>&1 | grep -q "dev $INT_IF"
+}
+standby_soak() { # keep INT primary; test USB as a no-default standby
+    local secs="${1:-$FW_SECS}" start now ble state sig i
+    b43_ok || { log "standby soak: $INT_IF is not healthy; refusing to touch the working link"; return 1; }
+    log "standby soak: keeping $INT_IF primary; USB gets ipv4.never-default=yes"
+    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || return 1
+    nmcli connection up "$USB_CONN" ifname "$USB_IF" || { log "standby soak: USB activation failed"; return 1; }
+    for i in $(seq 1 20); do
+        [ -n "$(ip -4 -o addr show dev "$USB_IF" 2>&1 | awk '/inet / { print $4; exit }')" ] && break
+        sleep 1
+    done
+    start=$(date +%s)
+    while [ $(( $(date +%s) - start )) -lt "$secs" ]; do
+        now=$(( $(date +%s) - start ))
+        state=$(iface_state "$USB_IF")
+        sig=$(iw dev "$USB_IF" station dump 2>&1 | awk '/signal:/ { print $2; exit }')
+        log "standby t=${now}s state=$state signal=${sig:-na} b43=$(b43_ok && echo ok || echo bad)"
+        if ! b43_ok; then
+            log "standby soak: $INT_IF lost health; stopping and restoring it"
+            nmcli device disconnect "$USB_IF" || true
+            nmcli connection up "$INT_CONN" ifname "$INT_IF" || true
+            return 1
+        fi
+        sleep 10
+    done
+    ble=$(journalctl -t wpa_supplicant --since "@$start" --no-pager 2>&1 | grep -c "$USB_IF: .*\(BEACON-LOSS\|DISCONNECTED\)" || true)
+    log "standby summary: beacon_or_disconnect=$ble over ${secs}s"
+    nmcli device disconnect "$USB_IF" || true
+    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes || true
+    b43_ok || { log "standby soak: restoring $INT_IF"; nmcli connection up "$INT_CONN" ifname "$INT_IF" || true; }
+    [ "$ble" -eq 0 ]
 }
 dma_content() { printf 'options rtl8xxxu dma_aggregation=0\n'; }
 test_20mhz() {
@@ -126,7 +155,7 @@ test_20mhz() {
     orig=$(cat "$FW40")
     log "40MHz test: $FW40 $orig -> Y; soak=${secs}s"
     echo Y > "$FW40" || return 1
-    run_soak "$secs"; rc=$?
+    standby_soak "$secs"; rc=$?
     if [ "$KEEP" -eq 0 ]; then echo "$orig" > "$FW40" || log "WARN could not restore $FW40"; fi
     log "40MHz test: $([ "$rc" -eq 0 ] && echo PASS || echo FAIL) secs=$secs keep=$KEEP"
     return "$rc"
@@ -135,27 +164,18 @@ test_dma() {
     need_root "$@"
     preflight || return 1
     lock_fw || return 1
-    local secs="${1:-$FW_SECS}" rc was=0 i
-    if systemctl is-active --quiet wifi-selfheal.service; then
-        was=1
-        systemctl stop wifi-selfheal.service || log "WARN could not stop wifi-selfheal"
-    fi
+    local secs="${1:-$FW_SECS}" rc i
+    b43_ok || { log "dma test: $INT_IF is not healthy; refusing to reload the driver"; return 1; }
     nmcli device disconnect "$USB_IF" || true
-    dma_content > "$MODPROBE_FILE" || {
-        log "cannot write $MODPROBE_FILE"
-        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
-        return 1
-    }
+    dma_content > "$MODPROBE_FILE" || { log "cannot write $MODPROBE_FILE"; return 1; }
     if ! modprobe -r "$DRIVER"; then
         log "modprobe -r $DRIVER failed (in use); removing test file"
         rm -f "$MODPROBE_FILE"
-        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
         return 1
     fi
     if ! modprobe "$DRIVER"; then
         log "modprobe $DRIVER failed; removing test file"
         rm -f "$MODPROBE_FILE"
-        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
         return 1
     fi
     for i in $(seq 1 20); do
@@ -167,18 +187,16 @@ test_dma() {
         rm -f "$MODPROBE_FILE"
         modprobe -r "$DRIVER" || true
         modprobe "$DRIVER" || true
-        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
         return 1
     fi
-    log "dma test: dma_aggregation=0; soak=${secs}s"
-    run_soak "$secs"; rc=$?
+    log "dma test: dma_aggregation=0; standby soak=${secs}s"
+    standby_soak "$secs"; rc=$?
     if [ "$KEEP" -eq 0 ]; then
         rm -f "$MODPROBE_FILE"
         modprobe -r "$DRIVER" || true
         modprobe "$DRIVER" || true
         log "dma test: reverted to module defaults"
     fi
-    [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
     log "dma test: $([ "$rc" -eq 0 ] && echo PASS || echo FAIL) secs=$secs keep=$KEEP"
     return "$rc"
 }

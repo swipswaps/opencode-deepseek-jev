@@ -166,6 +166,8 @@ ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
 
 **Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them. `--install-tools` installs the selfheal, role-fix, USB-recover, and prefer scripts from the repo to `/usr/local/sbin`, so `/tmp` is staging only and not a runtime dependency.
 
+**Outage 14:12–14:17 (fixed design 2026-12-13):** the `--test-all` still called the disruptive `wifi-role-fix --soak-usb`, which stopped selfheal and disconnected b43 for the full 300 s DMA soak. The USB then flapped (`summary: beacon_or_disconnect=18 over 300s`), so the overlay lost its underlying route for ~5 minutes. The mesh services were never disabled: `nebula`, `tailscaled`, and `yggdrasil` were active, and `nebula0` retained `10.100.0.1/24`; they simply had no working WiFi route during the test. The terminal corruption came from streaming tar binary into an SSH session that also prompted for a password. The test now keeps b43 primary and tests the USB as a `never-default` standby; it never stops selfheal. Selfheal’s preflight now requires only b43, so a missing USB cannot restart-loop the daemon.
+
 **Parallel-test race (fixed 2026-12-13):** the first deploy launched `wifi-fw20` and `wifi-fwdma` at the same instant. The DMA test's `modprobe -r rtl8xxxu` removed `wlp0s20u2` while the 20 MHz soak was starting, so both units failed in ~3 s (`FAIL USB activation`, `preflight: interface wlp0s20u2 not found`, `dma test: FAIL`). `wifi-usb-recover --test-all` now runs 20 MHz then DMA in one process, with a `flock` that refuses concurrent firmware tests; `wifi-deploy --test` launches one `wifi-fwtest` unit instead of two.
 
 **Firmware findings (2026-12-13):** the firmware files are present (`rtl8188efw.bin.xz`, `rtl8188eufw.bin.xz`, `rtl8188fufw.bin.xz`); `cfg80211_disable_40mhz_24ghz=N` (HT40 enabled); PMF is `0 (default)`; powersave is off; the USB stayed authorized and the kernel logged no USB reset or firmware error at the 12:11 `reason=15` handshake failure. `r8188eu` is not installed, so a driver swap needs a DKMS build. The testable mitigations are `--test-20mhz` (runtime `cfg80211_disable_40mhz_24ghz=Y`), `--test-dma` (`rtl8xxxu dma_aggregation=0` via modprobe + soak), and `--revert-fw`; each runs the role-fix soak and restores the previous setting unless `--keep` is given.
@@ -567,6 +569,25 @@ result: PASS
 [2026-12-13T14:15:00-0500] $ bash scripts/maintenance/wifi-deploy.sh --self-test
 result: PASS
 [2026-12-13T14:15:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T14:30:00-0500: non-disruptive standby soak -->
+[2026-12-13T14:30:00-0500] $ ssh 10.100.0.1 'journalctl -u wifi-fwtest -n 8 --no-pager'
+14:12:45 dma test: dma_aggregation=0; soak=300s
+14:13:17 t=30s state=disconnected
+14:14:28 t=101s state=connected signal=-57 beacon=13
+14:17:49 summary: beacon_or_disconnect=18 over 300s
+14:17:53 test-all: DMA rc=1
+[2026-12-13T14:30:00-0500]   exit=0
+[2026-12-13T14:30:00-0500] $ ssh 10.100.0.1 'systemctl is-active nebula tailscaled yggdrasil wifi-selfheal; ip -br addr show nebula0'
+active
+active
+active
+active
+nebula0 UNKNOWN 10.100.0.1/24
+[2026-12-13T14:30:00-0500]   exit=0
+[2026-12-13T14:30:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
+result: PASS
+[2026-12-13T14:30:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 
