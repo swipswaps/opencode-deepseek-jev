@@ -142,6 +142,8 @@ The guard stays a model-correction layer. The container this stack runs in is th
 
 **Second bug (fixed 2026-12-13, `143af93`):** after the flap stopped, every USB probe still logged `did not associate within 20s`. The journal showed the actual cause: `nmcli device connect wlp0s20u2` returned `Error: Failed to add/activate new connection: A 'wireless' setting is required if no AP path was given.` NM logged no activation attempt, only `connection-update ipv4.never-default`. `ensure_iface` now runs `nmcli connection up "$conn" ifname "$if"` and falls back to `device connect`; the 07:32 probe then activated `belkin2 1`, completed the 4-way handshake, and obtained `192.168.4.27`.
 
+**Role policy and soak (implemented 2026-12-13):** the unloaded probe is not sufficient: when USB became primary at 07:42:59, it logged repeated `BEACON-LOSS` and disconnected at 07:43:25 (`reason=4 locally_generated=1`), then `wifi-prefer` reverted at 07:44:50 (`failover_usb=2`). `wifi-prefer` now enforces single-active-radio roles (`primary autoconnect=yes, never-default=no`; `standby autoconnect=no, never-default=yes, disconnected`), requires a 20 s USB soak with zero `BEACON-LOSS`/`DISCONNECTED` before promotion, and backs off 30 min after two USB failures. `scripts/maintenance/wifi-role-fix.sh` exposes `--plan/--apply/--revert/--soak-usb` and installs the ARP-flux guard (`arp_ignore=1`, `arp_announce=2`). The live client still runs the old installed copy; the staged apply is below.
+
 **Apply (one privileged command; `jev-guard` blocks remote sudo):**
 
 ```bash
@@ -441,6 +443,30 @@ belkin2  24:F3:E3:52:1A:06  11    89
 [2026-12-13T07:34:35-0500] $ ping -c 5 -W 1 192.168.4.1
 5 packets transmitted, 5 received, 0% packet loss, time 4007ms
 [2026-12-13T07:34:35-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T08:05:00-0500: role policy and soak -->
+[2026-12-13T08:05:00-0500] $ bash scripts/maintenance/wifi-prefer.sh --self-test
+wifi-prefer: self-test PASS (gates + syntax)
+[2026-12-13T08:05:00-0500]   exit=0
+[2026-12-13T08:05:00-0500] $ bash scripts/maintenance/wifi-role-fix.sh --self-test
+  PASS arp_ignore content
+  PASS arp_announce content
+  PASS write/read
+result: PASS
+[2026-12-13T08:05:00-0500]   exit=0
+[2026-12-13T08:05:00-0500] $ bash scripts/lint.sh
+=== lint result: 530 pass, 0 fail, 0 skip ===
+[2026-12-13T08:05:00-0500]   exit=0
+[2026-12-13T08:05:00-0500] $ bash scripts/test-hygiene.sh
+=== result: 133 pass, 0 fail, 0 skip ===
+[2026-12-13T08:05:00-0500]   exit=0
+[2026-12-13T08:05:00-0500] $ ssh 10.100.0.1 'journalctl -t wpa_supplicant --since 07:42:40 | grep wlp0s20u2'
+07:43:15 ... CTRL-EVENT-BEACON-LOSS
+07:43:25 ... CTRL-EVENT-DISCONNECTED reason=4 locally_generated=1
+[2026-12-13T08:05:00-0500]   exit=0
+[2026-12-13T08:05:00-0500] $ ssh 10.100.0.1 'iperf3 -c 192.168.4.30 -t 5'
+7.94 Mbits/sec, retransmits=16
+[2026-12-13T08:05:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

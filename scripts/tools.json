@@ -469,6 +469,18 @@
     ]
   },
   {
+    "id": "wifi-role-fix",
+    "title": "Single-active-radio Wi-Fi policy",
+    "where": "host",
+    "purpose": "Sets primary autoconnect/no-default/metric 50, standby autoconnect-off/no-default-yes/disconnected, installs the ARP-flux guard, and runs the USB soak.",
+    "commands": [
+      "bash scripts/maintenance/wifi-role-fix.sh --plan",
+      "sudo bash scripts/maintenance/wifi-role-fix.sh --apply",
+      "sudo bash scripts/maintenance/wifi-role-fix.sh --soak-usb 600",
+      "bash scripts/maintenance/wifi-role-fix.sh --self-test"
+    ]
+  },
+  {
     "id": "check-json",
     "title": "JSON config contracts",
     "where": "container",

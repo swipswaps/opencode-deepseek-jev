@@ -52,6 +52,8 @@ STREAK_REQUIRED="${WIFI_PREFER_STREAK_REQUIRED:-2}"
 RECOVER_HOLD_SEC="${WIFI_PREFER_RECOVER_HOLD_SEC:-600}"
 PROBE_INTERVAL="${WIFI_PREFER_PROBE_INTERVAL:-300}"
 AUTO_USB="${WIFI_PREFER_AUTO_USB:-1}"
+USB_SOAK_SEC="${WIFI_PREFER_SOAK_SEC:-20}"
+USB_BACKOFF_SEC="${WIFI_PREFER_USB_BACKOFF_SEC:-1800}"
 MONITOR_STOPPED=0
 
 MODE=plan
@@ -137,6 +139,19 @@ state_write() { # streak last_revert last_probe action
     mkdir -p "$STATE_DIR" || return 1
     printf 'usb_good_streak=%s\nlast_revert_epoch=%s\nlast_probe_epoch=%s\nlast_action=%s\n' "$1" "$2" "$3" "$4" > "$STATE"
 }
+FAIL_COUNT_FILE="$STATE_DIR/usb_fail_count"
+BACKOFF_FILE="$STATE_DIR/usb_backoff_until"
+file_get() { [ -f "$1" ] && { cat "$1"; return; }; printf '0'; }
+file_put() { mkdir -p "$STATE_DIR" || return 1; printf '%s' "$2" > "$1"; }
+usb_fail_count() { file_get "$FAIL_COUNT_FILE"; }
+usb_fail_inc() {
+    local n; n=$(usb_fail_count); n=$((n + 1))
+    file_put "$FAIL_COUNT_FILE" "$n" || return 1
+    if [ "$n" -ge 2 ]; then file_put "$BACKOFF_FILE" "$(( $(date +%s) + USB_BACKOFF_SEC ))"; fi
+    printf '%s' "$n"
+}
+usb_fail_reset() { file_put "$FAIL_COUNT_FILE" 0; file_put "$BACKOFF_FILE" 0; }
+usb_backoff_ok() { [ "$(file_get "$BACKOFF_FILE")" -le "$(date +%s)" ]; }
 
 # ---------- gather ----------
 gather() {
@@ -258,6 +273,49 @@ ensure_iface() {
     log "$if did not associate within 20s"
     return 1
 }
+set_autoconnect() {
+    local conn="$1" want="$2" cur
+    cur=$(nmcli -g connection.autoconnect connection show "$conn" 2>&1) || return 1
+    [ "$cur" = "$want" ] && return 0
+    nmcli connection modify "$conn" connection.autoconnect "$want" || return 1
+    log "autoconnect: $conn -> $want"
+}
+set_never_default() {
+    local conn="$1" want="$2" cur
+    cur=$(nmcli -g ipv4.never-default connection show "$conn" 2>&1) || return 1
+    [ "$cur" = "$want" ] && return 0
+    nmcli connection modify "$conn" ipv4.never-default "$want" || return 1
+    log "never-default: $conn -> $want"
+}
+enforce_role() { # primary_conn secondary_conn primary_if secondary_if
+    local pc="$1" sc="$2" pi="$3" si="$4"
+    set_autoconnect "$pc" yes || return 1
+    set_autoconnect "$sc" no || return 1
+    set_never_default "$pc" no || return 1
+    set_never_default "$sc" yes || return 1
+    if iface_connected "$si"; then
+        nmcli device disconnect "$si" || log "enforce-role: could not disconnect $si"
+    fi
+    return 0
+}
+restore_int_role() {
+    set_autoconnect "$INT_CONN" yes || true
+    set_autoconnect "$USB_CONN" no || true
+    set_never_default "$INT_CONN" no || true
+    set_never_default "$USB_CONN" yes || true
+    nmcli device disconnect "$USB_IF" || true
+}
+usb_soak() { # returns 0 only if the USB stays associated and quiet for USB_SOAK_SEC
+    local if="$1" start ble loss sig
+    start=$(date +%s)
+    sleep "$USB_SOAK_SEC"
+    ble=$(journalctl -t wpa_supplicant --since "@$start" --no-pager 2>&1 | grep -c "$if: .*\(BEACON-LOSS\|DISCONNECTED\)" || true)
+    loss=$(iface_loss "$if" "$GW")
+    sig=$(iface_signal "$if")
+    log "soak: if=$if secs=$USB_SOAK_SEC beacon_or_disconnect=$ble loss=${loss}% signal=${sig:-na}"
+    [ "$ble" -eq 0 ] || return 1
+    healthy "$loss" "$sig"
+}
 verify_primary() {
     local if="$1" t="${2:-30}" i since
     since=$(( $(date +%s) - t ))
@@ -282,12 +340,27 @@ do_revert_int() {
     need_root "$@"
     gather
     log "revert-int: usb failing (conn=$U_CONN ip=${U_IP:-none} route=${U_ROUTE:-none} loss=$U_LOSS failover_usb=$F_USB)"
+    set_never_default "$USB_CONN" yes || true
+    set_autoconnect "$INT_CONN" yes || true
+    set_autoconnect "$USB_CONN" no || true
     stop_monitor || { log "revert-int: cannot stop monitor"; return 1; }
-    ensure_iface "$INT_IF" "$INT_CONN" || { start_monitor; log "revert-int: fallback did not associate; keeping usb"; return 1; }
+    ensure_iface "$INT_IF" "$INT_CONN" || {
+        start_monitor
+        set_autoconnect "$USB_CONN" yes || true
+        set_autoconnect "$INT_CONN" no || true
+        set_never_default "$USB_CONN" no || true
+        set_never_default "$INT_CONN" yes || true
+        log "revert-int: fallback did not associate; keeping usb"
+        return 1
+    }
     I_LOSS=$(iface_loss "$INT_IF" "${I_ROUTE:-$GW}")
     I_SIG=$(iface_signal "$INT_IF")
     if ! usable "$I_LOSS"; then
         start_monitor
+        set_autoconnect "$USB_CONN" yes || true
+        set_autoconnect "$INT_CONN" no || true
+        set_never_default "$USB_CONN" no || true
+        set_never_default "$INT_CONN" yes || true
         log "revert-int: fallback loss=${I_LOSS}% > ${MAX_LOSS_USABLE}%; keeping usb"
         return 1
     fi
@@ -297,19 +370,27 @@ do_revert_int() {
         restore_unit "$BK"; log "revert-int: rewrite failed; restored"; return 1
     fi
     systemctl daemon-reload
+    FAILS=$(usb_fail_inc)
+    log "revert-int: usb_fail_count=$FAILS backoff_until=$(file_get "$BACKOFF_FILE")"
     start_monitor
     if verify_primary "$INT_IF" 30; then
+        enforce_role "$INT_CONN" "$USB_CONN" "$INT_IF" "$USB_IF" || true
         state_write 0 "$NOW" "$LAST_PROBE" "revert-int"
-        log "revert-int: PASS primary=$INT_IF secondary=$USB_IF"
+        log "revert-int: PASS primary=$INT_IF secondary=$USB_IF (usb down, autoconnect off)"
         return 0
     fi
     if iface_connected "$INT_IF" && usable "$(iface_loss "$INT_IF" "${I_ROUTE:-$GW}")"; then
+        enforce_role "$INT_CONN" "$USB_CONN" "$INT_IF" "$USB_IF" || true
         state_write 0 "$NOW" "$LAST_PROBE" "revert-int-weak"
         log "revert-int: no MON:OK in 30s but int is still usable; keeping int (weak)"
         return 0
     fi
     log "revert-int: FAIL no MON:OK primary=$INT_IF and fallback down; rolling back"
     restore_unit "$BK"
+    set_autoconnect "$USB_CONN" yes || true
+    set_autoconnect "$INT_CONN" no || true
+    set_never_default "$USB_CONN" no || true
+    set_never_default "$INT_CONN" yes || true
     state_write "$STREAK" "$LAST_REVERT" "$LAST_PROBE" "revert-int-rollback"
     return 1
 }
@@ -318,55 +399,85 @@ do_prefer_usb() {
     need_root "$@"
     gather
     log "prefer-usb: stop monitor, configure usb (permanent mac, bssid, metric 50)"
+    set_autoconnect "$USB_CONN" yes || true
+    set_autoconnect "$INT_CONN" no || true
+    set_never_default "$INT_CONN" yes || true
     stop_monitor || { log "prefer-usb: cannot stop monitor"; return 1; }
     nmcli con modify "$USB_CONN" \
         802-11-wireless.cloned-mac-address permanent \
         802-11-wireless.bssid "$BSSID" \
         ipv4.never-default no ipv4.route-metric 50 ipv6.method disabled
     nmcli con modify "$INT_CONN" ipv4.route-metric 100
-    ensure_iface "$USB_IF" "$USB_CONN" || { start_monitor; log "prefer-usb: usb did not associate; keeping int"; return 1; }
+    ensure_iface "$USB_IF" "$USB_CONN" || {
+        restore_int_role
+        start_monitor
+        FAILS=$(usb_fail_inc)
+        log "prefer-usb: usb did not associate; keeping int (usb_fail_count=$FAILS)"
+        return 1
+    }
+    if ! usb_soak "$USB_IF"; then
+        restore_int_role
+        start_monitor
+        FAILS=$(usb_fail_inc)
+        log "prefer-usb: usb failed the ${USB_SOAK_SEC}s soak; keeping int (usb_fail_count=$FAILS)"
+        return 1
+    fi
     U_LOSS=$(iface_loss "$USB_IF" "$(iface_default "$USB_IF")")
     U_SIG=$(iface_signal "$USB_IF")
     if ! healthy "$U_LOSS" "$U_SIG"; then
+        restore_int_role
         start_monitor
-        log "prefer-usb: usb loss=${U_LOSS}% signal=${U_SIG:-na} fails healthy gate; keeping int"
+        FAILS=$(usb_fail_inc)
+        log "prefer-usb: usb loss=${U_LOSS}% signal=${U_SIG:-na} fails healthy gate; keeping int (usb_fail_count=$FAILS)"
         return 1
     fi
-    BK=$(backup_unit) || { start_monitor; log "prefer-usb: backup failed"; return 1; }
+    BK=$(backup_unit) || { restore_int_role; start_monitor; log "prefer-usb: backup failed"; return 1; }
     log "prefer-usb: backup=$BK"
     if ! rewrite_unit "$USB_IF" "$INT_IF"; then
-        restore_unit "$BK"; log "prefer-usb: rewrite failed; restored"; return 1
+        restore_unit "$BK"; restore_int_role; log "prefer-usb: rewrite failed; restored"; return 1
     fi
     systemctl daemon-reload
     start_monitor
     if verify_primary "$USB_IF" 30; then
+        enforce_role "$USB_CONN" "$INT_CONN" "$USB_IF" "$INT_IF" || true
+        usb_fail_reset
         state_write 0 "$LAST_REVERT" "$NOW" "prefer-usb"
-        log "prefer-usb: PASS primary=$USB_IF secondary=$INT_IF"
+        log "prefer-usb: PASS primary=$USB_IF secondary=$INT_IF (int down, autoconnect off)"
         return 0
     fi
     log "prefer-usb: FAIL no MON:OK primary=$USB_IF; rolling back to int"
     restore_unit "$BK"
+    restore_int_role
+    FAILS=$(usb_fail_inc)
     state_write 0 "$LAST_REVERT" "$NOW" "prefer-usb-rollback"
+    log "prefer-usb: rollback; usb_fail_count=$FAILS"
     return 1
 }
 
-probe_usb() { # returns 0 if a temporary USB association is healthy
-    local loss sig
+probe_usb() { # returns 0 if a temporary USB association survives the soak
     log "probe-usb: stop monitor, temporary association while int is primary"
-    stop_monitor || return 1
+    set_autoconnect "$USB_CONN" no || true
     nmcli con modify "$USB_CONN" ipv4.never-default yes
+    stop_monitor || return 1
     if ! ensure_iface "$USB_IF" "$USB_CONN"; then
-        nmcli con modify "$USB_CONN" ipv4.never-default no
+        nmcli device disconnect "$USB_IF" || true
         start_monitor
+        FAILS=$(usb_fail_inc)
+        log "probe-usb: usb did not associate (usb_fail_count=$FAILS)"
         return 1
     fi
-    loss=$(iface_loss "$USB_IF" "$GW")
-    sig=$(iface_signal "$USB_IF")
+    if ! usb_soak "$USB_IF"; then
+        nmcli device disconnect "$USB_IF" || true
+        start_monitor
+        FAILS=$(usb_fail_inc)
+        log "probe-usb: usb failed soak (usb_fail_count=$FAILS)"
+        return 1
+    fi
     nmcli device disconnect "$USB_IF"
-    nmcli con modify "$USB_CONN" ipv4.never-default no
     start_monitor
-    log "probe-usb: loss=${loss}% signal=${sig:-na}"
-    healthy "$loss" "$sig"
+    usb_fail_reset
+    log "probe-usb: soak PASS; usb remains standby (autoconnect off, no default)"
+    return 0
 }
 
 do_auto() {
@@ -378,13 +489,15 @@ do_auto() {
             do_revert_int "$@"
             return $?
         fi
+        enforce_role "$USB_CONN" "$INT_CONN" "$USB_IF" "$INT_IF" || log "keep-usb: role enforcement failed"
         state_write 0 "$LAST_REVERT" "$LAST_PROBE" "keep-usb"
-        log "keep-usb: usb loss=$U_LOSS signal=${U_SIG:-na} failover_usb=$F_USB"
+        log "keep-usb: usb loss=$U_LOSS signal=${U_SIG:-na} failover_usb=$F_USB int_down=1"
         return 0
     fi
     if [ "$UNIT_PRIMARY" = "$INT_IF" ]; then
+        enforce_role "$INT_CONN" "$USB_CONN" "$INT_IF" "$USB_IF" || log "keep-int: role enforcement failed"
         if [ "$AUTO_USB" = 1 ] && [ $((NOW - LAST_REVERT)) -ge "$RECOVER_HOLD_SEC" ] \
-           && [ $((NOW - LAST_PROBE)) -ge "$PROBE_INTERVAL" ]; then
+           && [ $((NOW - LAST_PROBE)) -ge "$PROBE_INTERVAL" ] && usb_backoff_ok; then
             if probe_usb; then STREAK=$((STREAK + 1)); else STREAK=0; fi
             LAST_PROBE=$NOW
             state_write "$STREAK" "$LAST_REVERT" "$LAST_PROBE" "probe-int"
@@ -392,11 +505,11 @@ do_auto() {
             state_write "$STREAK" "$LAST_REVERT" "$LAST_PROBE" "keep-int"
         fi
         if [ "$STREAK" -ge "$STREAK_REQUIRED" ] && [ $((NOW - LAST_REVERT)) -ge "$RECOVER_HOLD_SEC" ] \
-           && ge "$I_LOSS" "$INT_DEGRADED_LOSS"; then
+           && ge "$I_LOSS" "$INT_DEGRADED_LOSS" && usb_backoff_ok; then
             do_prefer_usb "$@"
             return $?
         fi
-        log "keep-int: int loss=$I_LOSS streak=$STREAK/$STREAK_REQUIRED hold=$((NOW - LAST_REVERT))s/${RECOVER_HOLD_SEC}s probe=${LAST_PROBE}"
+        log "keep-int: int loss=$I_LOSS streak=$STREAK/$STREAK_REQUIRED hold=$((NOW - LAST_REVERT))s/${RECOVER_HOLD_SEC}s probe=${LAST_PROBE} usb_fail=$(usb_fail_count) backoff=$(file_get "$BACKOFF_FILE")"
         return 0
     fi
     log "unknown primary '${UNIT_PRIMARY}'; no action"
