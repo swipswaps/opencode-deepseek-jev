@@ -166,6 +166,8 @@ ssh 10.100.0.1 'sudo bash /tmp/wifi-standby-fix.sh --apply'
 
 **Self-healing controller:** `scripts/maintenance/wifi-selfheal.sh` replaces the two-controller setup with one daemon. It requires **3** consecutive link failures, pings the gateway 5 times (≤40% loss), refuses to bounce a live associated link, tries `usbreset` only when the USB is down, switches roles/routes explicitly, disconnects the old radio, and backs off 30 minutes after 4 switches in 10 minutes. `--install` validates with `--once`, then disables `wifi-monitor` and `wifi-prefer.timer`; `--uninstall` restores them. `--install-tools` installs the selfheal, role-fix, USB-recover, and prefer scripts from the repo to `/usr/local/sbin`, so `/tmp` is staging only and not a runtime dependency.
 
+**Parallel-test race (fixed 2026-12-13):** the first deploy launched `wifi-fw20` and `wifi-fwdma` at the same instant. The DMA test's `modprobe -r rtl8xxxu` removed `wlp0s20u2` while the 20 MHz soak was starting, so both units failed in ~3 s (`FAIL USB activation`, `preflight: interface wlp0s20u2 not found`, `dma test: FAIL`). `wifi-usb-recover --test-all` now runs 20 MHz then DMA in one process, with a `flock` that refuses concurrent firmware tests; `wifi-deploy --test` launches one `wifi-fwtest` unit instead of two.
+
 **Firmware findings (2026-12-13):** the firmware files are present (`rtl8188efw.bin.xz`, `rtl8188eufw.bin.xz`, `rtl8188fufw.bin.xz`); `cfg80211_disable_40mhz_24ghz=N` (HT40 enabled); PMF is `0 (default)`; powersave is off; the USB stayed authorized and the kernel logged no USB reset or firmware error at the 12:11 `reason=15` handshake failure. `r8188eu` is not installed, so a driver swap needs a DKMS build. The testable mitigations are `--test-20mhz` (runtime `cfg80211_disable_40mhz_24ghz=Y`), `--test-dma` (`rtl8xxxu dma_aggregation=0` via modprobe + soak), and `--revert-fw`; each runs the role-fix soak and restores the previous setting unless `--keep` is given.
 
 ## Verification (verbatim, 2026-12-12T18:29:23 and 18:46:35 -0500)
@@ -550,6 +552,21 @@ firmware=/lib/firmware/rtlwifi/rtl8188efw.bin.xz /lib/firmware/rtlwifi/rtl8188eu
 [2026-12-13T13:05:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
 result: PASS
 [2026-12-13T13:05:00-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T14:15:00-0500: serialized firmware tests -->
+[2026-12-13T14:15:00-0500] $ ssh 10.100.0.1 'journalctl -u wifi-fw20 -u wifi-fwdma -n 8 --no-pager'
+14:07:41 40MHz test: ... N -> Y; soak=300s
+14:07:42 Error: device 'wlp0s20u2' not found for connection 'belkin2 1'.
+14:07:42 FAIL USB activation
+14:07:42 preflight: interface wlp0s20u2 not found
+14:07:43 dma test: FAIL secs=300 keep=0
+[2026-12-13T14:15:00-0500]   exit=0
+[2026-12-13T14:15:00-0500] $ bash scripts/maintenance/wifi-usb-recover.sh --self-test
+result: PASS
+[2026-12-13T14:15:00-0500]   exit=0
+[2026-12-13T14:15:00-0500] $ bash scripts/maintenance/wifi-deploy.sh --self-test
+result: PASS
+[2026-12-13T14:15:00-0500]   exit=0
 
 ## Rules / Skills / Tools
 

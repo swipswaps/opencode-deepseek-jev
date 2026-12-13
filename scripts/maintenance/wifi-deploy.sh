@@ -73,9 +73,8 @@ apply() {
         bash /usr/local/sbin/wifi-selfheal --install || return 1
     fi
     if [ "$TEST" -eq 1 ]; then
-        systemd-run --unit=wifi-fw20 --collect /usr/local/sbin/wifi-usb-recover --test-20mhz 300 || say "WARN: could not start wifi-fw20"
-        systemd-run --unit=wifi-fwdma --collect /usr/local/sbin/wifi-usb-recover --test-dma 300 || say "WARN: could not start wifi-fwdma"
-        say "tests launched: journalctl -u wifi-fw20 -u wifi-fwdma"
+        systemd-run --unit=wifi-fwtest --collect /usr/local/sbin/wifi-usb-recover --test-all 300 || say "WARN: could not start wifi-fwtest"
+        say "serialized firmware tests launched: journalctl -u wifi-fwtest"
     fi
     say "verify: systemctl status wifi-selfheal --no-pager"
     say "verify: sha256sum /usr/local/sbin/wifi-selfheal /usr/local/sbin/wifi-role-fix /usr/local/sbin/wifi-usb-recover"

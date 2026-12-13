@@ -33,6 +33,8 @@ LOG="${WIFI_USB_RECOVER_LOG:-/var/log/wifi-usb-recover.log}"
 FW40="${WIFI_FW40:-/sys/module/cfg80211/parameters/cfg80211_disable_40mhz_24ghz}"
 MODPROBE_FILE="${WIFI_RTL8_MODPROBE:-/etc/modprobe.d/rtl8xxxu-test.conf}"
 FW_SECS="${WIFI_FW_SECS:-300}"
+FW_LOCK="${WIFI_FW_LOCK:-/tmp/wifi-fwtest.lock}"
+FW_LOCKED=0
 MODE=plan
 KEEP=0
 ORIG_ARGS=("$@")
@@ -98,6 +100,14 @@ activate_usb() {
     sleep 2
     [ "$(iface_state "$USB_IF")" = connected ]
 }
+lock_fw() {
+    [ "$FW_LOCKED" -eq 1 ] && return 0
+    command -v flock >/dev/null 2>&1 || { FW_LOCKED=1; return 0; }
+    exec 8>"$FW_LOCK" || return 0
+    flock -n 8 || { log "another firmware test is running; refusing to race"; return 1; }
+    FW_LOCKED=1
+    return 0
+}
 run_soak() {
     local secs="$1" rf
     rf=/usr/local/sbin/wifi-role-fix
@@ -109,7 +119,9 @@ dma_content() { printf 'options rtl8xxxu dma_aggregation=0\n'; }
 test_20mhz() {
     need_root "$@"
     preflight || return 1
+    lock_fw || return 1
     local secs="${1:-$FW_SECS}" orig rc
+    ip link show "$USB_IF" >/dev/null 2>&1 || { log "USB $USB_IF not present; cannot soak"; return 1; }
     [ -w "$FW40" ] || { log "cannot write $FW40 (need root or module parameter absent)"; return 1; }
     orig=$(cat "$FW40")
     log "40MHz test: $FW40 $orig -> Y; soak=${secs}s"
@@ -122,7 +134,8 @@ test_20mhz() {
 test_dma() {
     need_root "$@"
     preflight || return 1
-    local secs="${1:-$FW_SECS}" rc was=0
+    lock_fw || return 1
+    local secs="${1:-$FW_SECS}" rc was=0 i
     if systemctl is-active --quiet wifi-selfheal.service; then
         was=1
         systemctl stop wifi-selfheal.service || log "WARN could not stop wifi-selfheal"
@@ -142,6 +155,18 @@ test_dma() {
     if ! modprobe "$DRIVER"; then
         log "modprobe $DRIVER failed; removing test file"
         rm -f "$MODPROBE_FILE"
+        [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
+        return 1
+    fi
+    for i in $(seq 1 20); do
+        ip link show "$USB_IF" >/dev/null 2>&1 && break
+        sleep 1
+    done
+    if ! ip link show "$USB_IF" >/dev/null 2>&1; then
+        log "USB $USB_IF did not reappear after modprobe; reverting"
+        rm -f "$MODPROBE_FILE"
+        modprobe -r "$DRIVER" || true
+        modprobe "$DRIVER" || true
         [ "$was" -eq 1 ] && systemctl start wifi-selfheal.service || true
         return 1
     fi
@@ -167,6 +192,19 @@ revert_fw() {
         systemctl start wifi-selfheal.service 2>&1 || true
     fi
     log "reverted firmware/driver test settings"
+}
+test_all() {
+    need_root "$@"
+    preflight || return 1
+    lock_fw || return 1
+    local secs="${1:-$FW_SECS}" r20 rdma
+    log "test-all: 20MHz first (${secs}s)"
+    test_20mhz "$secs"; r20=$?
+    log "test-all: 20MHz rc=$r20"
+    log "test-all: DMA second (${secs}s)"
+    test_dma "$secs"; rdma=$?
+    log "test-all: DMA rc=$rdma"
+    [ "$r20" -eq 0 ] && [ "$rdma" -eq 0 ]
 }
 recover() {
     need_root "$@"
@@ -267,10 +305,11 @@ main() {
             --install) MODE=install ;;
             --test-20mhz) MODE=fw20; shift; FW_SECS="${1:-$FW_SECS}" ;;
             --test-dma) MODE=fwdma; shift; FW_SECS="${1:-$FW_SECS}" ;;
+            --test-all) MODE=fwall; shift; FW_SECS="${1:-$FW_SECS}" ;;
             --revert-fw) MODE=fwrevert ;;
             --keep) KEEP=1 ;;
             --self-test) MODE=self-test ;;
-            -h|--help) say "usage: $SELF [--plan|--reset-usb|--reload-driver|--recover|--check|--test-20mhz SECS|--test-dma SECS|--revert-fw|--keep|--install|--self-test]"; return 0 ;;
+            -h|--help) say "usage: $SELF [--plan|--reset-usb|--reload-driver|--recover|--check|--test-20mhz SECS|--test-dma SECS|--test-all SECS|--revert-fw|--keep|--install|--self-test]"; return 0 ;;
             *) say "wifi-usb-recover: unknown option $1"; return 2 ;;
         esac
         shift
@@ -284,6 +323,7 @@ main() {
         install) install_timer "$@" ;;
         fw20) test_20mhz "$FW_SECS" ;;
         fwdma) test_dma "$FW_SECS" ;;
+        fwall) test_all "$FW_SECS" ;;
         fwrevert) revert_fw "$@" ;;
         self-test) self_test ;;
     esac

@@ -515,6 +515,7 @@
       "sudo bash scripts/maintenance/wifi-usb-recover.sh --reset-usb",
       "sudo bash scripts/maintenance/wifi-usb-recover.sh --reload-driver",
       "sudo bash scripts/maintenance/wifi-usb-recover.sh --recover",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --test-all 300",
       "bash scripts/maintenance/wifi-usb-recover.sh --self-test"
     ]
   },

@@ -44,13 +44,14 @@ preflight() {
     local need_usb="${1:-0}" missing=0
     command -v nmcli >/dev/null 2>&1 || { say "preflight: nmcli not found"; missing=1; }
     ip link show "$INT_IF" >/dev/null 2>&1 || { say "preflight: interface $INT_IF not found"; missing=1; }
-    if [ "$need_usb" -eq 1 ]; then
-        ip link show "$USB_IF" >/dev/null 2>&1 || { say "preflight: interface $USB_IF not found"; missing=1; }
-    fi
     [ "$missing" -eq 0 ] || {
         say "preflight: wrong host for this tool; run it on the client (10.100.0.1)"
         return 1
     }
+    if [ "$need_usb" -eq 1 ] && ! ip link show "$USB_IF" >/dev/null 2>&1; then
+        say "preflight: USB $USB_IF not present; cannot soak"
+        return 1
+    fi
     return 0
 }
 
