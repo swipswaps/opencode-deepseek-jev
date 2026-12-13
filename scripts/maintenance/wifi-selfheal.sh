@@ -31,6 +31,7 @@ LOCK="${WIFI_SELFHEAL_LOCK:-/tmp/wifi-selfheal.lock}"
 FAIL_THRESHOLD="${WIFI_SELFHEAL_FAILS:-3}"
 CHECK_INTERVAL="${WIFI_SELFHEAL_INTERVAL:-10}"
 HOLD_SEC="${WIFI_SELFHEAL_HOLD:-60}"
+FAILBACK_INTERVAL="${WIFI_SELFHEAL_FAILBACK_INTERVAL:-300}"
 SWITCH_WINDOW="${WIFI_SELFHEAL_SWITCH_WINDOW:-600}"
 MAX_SWITCHES="${WIFI_SELFHEAL_MAX_SWITCHES:-4}"
 BACKOFF_SEC="${WIFI_SELFHEAL_BACKOFF:-1800}"
@@ -132,6 +133,43 @@ wait_ip() {
     done
     return 1
 }
+try_failback_int() { # make-before-break: bring INT up while USB keeps the default
+    local gw i
+    [ "$PREFER" = int ] || return 1
+    gw=$(ip route show default 2>&1 | awk '/default via/ { print $3; exit }')
+    [ -n "$gw" ] || { log "failback: no gateway; keeping current primary"; return 1; }
+    log "failback: bring $INT_IF up as a no-default standby first; USB keeps the default"
+    nmcli connection modify "$INT_CONN" \
+        connection.autoconnect yes ipv4.never-default yes ipv4.route-metric 100 ipv4.dhcp-timeout 15 || return 1
+    if ! nmcli connection up "$INT_CONN" ifname "$INT_IF"; then
+        log "failback: $INT_IF did not connect; keeping USB"
+        return 1
+    fi
+    for i in $(seq 1 20); do
+        [ -n "$(iface_ip "$INT_IF")" ] && break
+        sleep 1
+    done
+    if ! ping -I "$INT_IF" -c 5 -i 0.3 -W 1 "$gw"; then
+        log "failback: $INT_IF associated but does not pass the gateway ping; backing out"
+        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 connection.autoconnect no || true
+        nmcli device disconnect "$INT_IF" || true
+        return 1
+    fi
+    nmcli connection modify "$INT_CONN" ipv4.never-default no ipv4.route-metric 50 || true
+    nmcli connection up "$INT_CONN" ifname "$INT_IF" || true
+    sleep 1
+    if ! ip route show default 2>&1 | grep -q "dev $INT_IF"; then
+        log "failback: default route did not move to $INT_IF; restoring USB"
+        nmcli connection modify "$USB_CONN" ipv4.never-default no ipv4.route-metric 50 || true
+        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 connection.autoconnect no || true
+        nmcli device disconnect "$INT_IF" || true
+        return 1
+    fi
+    nmcli connection modify "$USB_CONN" ipv4.never-default yes ipv4.route-metric 100 connection.autoconnect no || true
+    nmcli device disconnect "$USB_IF" || true
+    log "failback: PASS primary=$INT_IF secondary=$USB_IF (USB disconnected)"
+    return 0
+}
 recover_if() {
     local if="$1" conn
     conn=$(conn_for "$if")
@@ -218,6 +256,14 @@ cycle() {
     backoff=$(fget backoff_until)
     if health "$primary"; then
         fset fails 0 || true
+        if [ "$primary" = "$USB_IF" ] && [ "$PREFER" = int ] && \
+           [ $(( $(now) - $(fget last_failback) )) -ge "$FAILBACK_INTERVAL" ]; then
+            fset last_failback "$(now)" || true
+            if try_failback_int; then
+                fset last_role "$INT_IF" || true
+                return 0
+            fi
+        fi
         if [ "$(fget last_role)" != "$primary" ]; then
             log "healthy: primary=$primary (was $(fget last_role))"
             enforce_roles "$primary" || log "roles: enforcement failed"
@@ -226,7 +272,7 @@ cycle() {
         return 0
     fi
     fails=$(( $(fget fails) + 1 )); fset fails "$fails" || true
-    log "unhealthy: primary=$primary fails=$fails/$FAIL_THRESHOLD loss=$([ -n "$(iface_ip "$primary")" ] && iface_gw "$primary")"
+    log "unhealthy: primary=$primary fails=$fails/$FAIL_THRESHOLD gw=$(iface_gw "$primary")"
     [ "$fails" -ge "$FAIL_THRESHOLD" ] || return 0
     if [ "$(now)" -lt "$backoff" ]; then
         log "backoff: until $backoff; trying to heal $primary only"
@@ -271,6 +317,7 @@ plan() {
     say "decision=$(decide)"
 }
 once() { need_root "$@"; lock_take; preflight || return 1; cycle; }
+failback() { need_root "$@"; lock_take; preflight || return 1; try_failback_int; }
 install_tools() {
     need_root "$@"
     local dir s
@@ -351,12 +398,13 @@ main() {
             --plan|--status) MODE=plan ;;
             --dry-run) MODE=once; DRY=1 ;;
             --once) MODE=once ;;
+            --failback) MODE=failback ;;
             --daemon) MODE=daemon ;;
             --install) MODE=install ;;
             --install-tools) MODE=install-tools ;;
             --uninstall) MODE=uninstall ;;
             --self-test) MODE=self-test ;;
-            -h|--help) say "usage: $SELF [--plan|--dry-run|--once|--daemon|--install|--install-tools|--uninstall|--self-test]"; return 0 ;;
+            -h|--help) say "usage: $SELF [--plan|--dry-run|--once|--failback|--daemon|--install|--install-tools|--uninstall|--self-test]"; return 0 ;;
             *) say "wifi-selfheal: unknown option $1"; return 2 ;;
         esac
         shift
@@ -364,6 +412,7 @@ main() {
     case "$MODE" in
         plan) plan ;;
         once) once "$@" ;;
+        failback) failback "$@" ;;
         daemon) daemon "$@" ;;
         install) install_self "$@" ;;
         install-tools) install_tools "$@" ;;

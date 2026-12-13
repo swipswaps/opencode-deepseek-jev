@@ -216,6 +216,17 @@ test_all() {
     preflight || return 1
     lock_fw || return 1
     local secs="${1:-$FW_SECS}" r20 rdma
+    if ! b43_ok; then
+        if [ -x /usr/local/sbin/wifi-selfheal ]; then
+            /usr/local/sbin/wifi-selfheal --failback || {
+                log "test-all: cannot promote $INT_IF; refusing to disturb the current primary"
+                return 1
+            }
+        else
+            log "test-all: $INT_IF not healthy and wifi-selfheal absent; refusing"
+            return 1
+        fi
+    fi
     log "test-all: 20MHz first (${secs}s)"
     test_20mhz "$secs"; r20=$?
     log "test-all: 20MHz rc=$r20"
