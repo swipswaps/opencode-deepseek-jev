@@ -140,6 +140,8 @@ The guard stays a model-correction layer. The container this stack runs in is th
 
 **Fix shipped in code:** `scripts/maintenance/wifi-standby-fix.sh` writes a `wifi-monitor.service` drop-in with `Environment=WIFI_MON_KEEP_SECONDARY_STANDBY=0`, disabling the quiesce step; both interfaces may stay connected (USB metric 50, b43 metric 100), so there is no re-association churn. `scripts/maintenance/wifi-prefer.sh --install` writes the same drop-in, and the `--auto` timer now self-heals it (`ensure_monitor_standby_off`) and restarts the monitor once if it is missing. The script is staged on the client at `/tmp/wifi-standby-fix.sh`.
 
+**Second bug (fixed 2026-12-13, `143af93`):** after the flap stopped, every USB probe still logged `did not associate within 20s`. The journal showed the actual cause: `nmcli device connect wlp0s20u2` returned `Error: Failed to add/activate new connection: A 'wireless' setting is required if no AP path was given.` NM logged no activation attempt, only `connection-update ipv4.never-default`. `ensure_iface` now runs `nmcli connection up "$conn" ifname "$if"` and falls back to `device connect`; the 07:32 probe then activated `belkin2 1`, completed the 4-way handshake, and obtained `192.168.4.27`.
+
 **Apply (one privileged command; `jev-guard` blocks remote sudo):**
 
 ```bash
@@ -397,6 +399,48 @@ down
 [2026-12-13T07:07:47-0500] $ ssh 10.100.0.1 'journalctl -u wifi-monitor --since "-10 min" --no-pager | grep STANDBY | tail -1'
 [2026-12-13T07:03:02-0500] [MON:STANDBY] Quiescing secondary wlp0s20u2 while primary wlp2s0b1 is healthy
 [2026-12-13T07:07:47-0500]   exit=0
+
+<!-- gate-backfill 2026-12-13T07:34:35-0500: USB probe failure and fix telemetry -->
+[2026-12-13T07:34:35-0500] $ journalctl -u wifi-prefer --since "07:26:00" --until "07:26:30" --no-pager | grep -E "connect wlp|Error|did not associate"
+Dec 13 07:26:04 ... connect wlp0s20u2 (belkin2 1)
+Dec 13 07:26:04 ... Error: Failed to add/activate new connection: A 'wireless' setting is required if no AP path was given.
+Dec 13 07:26:25 ... wlp0s20u2 did not associate within 20s
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ journalctl -u wifi-prefer --since "07:32:15" --until "07:32:45" --no-pager | grep -E "probe-usb|connect wlp|connected ip|loss=|streak"
+Dec 13 07:32:20 ... probe-usb: stop monitor, temporary association while int is primary
+Dec 13 07:32:21 ... connect wlp0s20u2 (belkin2 1)
+Dec 13 07:32:37 ... wlp0s20u2 connected ip=192.168.4.27/22
+Dec 13 07:32:42 ... probe-usb: loss=0% signal=-50
+Dec 13 07:32:42 ... keep-int: int loss=0 streak=1/2 hold=5177s/600s probe=1797165135
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ journalctl -u NetworkManager --since "07:32:20" --until "07:32:42" --no-pager | grep -E "wlp0s20u2.*(Activation: starting|state change|supplicant interface state|new lease|device activated)"
+Dec 13 07:32:21 ... Activation: starting connection 'belkin2 1'
+Dec 13 07:32:21 ... state change: disconnected -> prepare
+Dec 13 07:32:34 ... supplicant interface state: 4way_handshake -> completed
+Dec 13 07:32:37 ... dhcp4 (wlp0s20u2): state changed new lease, address=192.168.4.27
+Dec 13 07:32:37 ... state change: secondaries -> activated
+Dec 13 07:32:37 ... Activation: successful, device activated.
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ systemctl show -p Environment wifi-monitor
+Environment=WIFI_MON_KEEP_SECONDARY_STANDBY=0
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ journalctl -u wifi-monitor --since "-20 min" --no-pager | grep -c STANDBY
+0
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ journalctl -u NetworkManager --since "07:23:50" --no-pager | grep -Ec "wlp2s0b1.*(supplicant-timeout|completed -> disconnected|failed for connection)"
+0
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ nmcli -f SSID,BSSID,CHAN,SIGNAL device wifi list ifname wlp0s20u2 --rescan yes
+SSID     BSSID              CHAN  SIGNAL
+belkin2  24:F3:E3:52:1A:06  11    89
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ iw dev wlp2s0b1 link | grep -E "SSID|signal"
+	SSID: belkin2
+	signal: -39 dBm
+[2026-12-13T07:34:35-0500]   exit=0
+[2026-12-13T07:34:35-0500] $ ping -c 5 -W 1 192.168.4.1
+5 packets transmitted, 5 received, 0% packet loss, time 4007ms
+[2026-12-13T07:34:35-0500]   exit=0
 
 ## Rules / Skills / Tools
 
