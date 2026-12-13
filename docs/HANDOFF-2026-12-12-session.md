@@ -160,14 +160,14 @@ Dec 12 19:45:47 006d0e027e46 bash[175376]: [2026-12-12T19:45:47-0500] [MON:OK] c
 - `cefd3f2`, `30adc8e` audit-response handoff.
 - Files: `scripts/terminal-guard-install.sh`, `scripts/maintenance/check-invariants.sh`, `scripts/maintenance/wifi-prefer.sh`, `scripts/maintenance/maint`, `scripts/maintenance/install-maint-suite.sh`, `scripts/README.txt`, `README.md`, `docs/HANDOFF-2026-12-12-audit-response.md`.
 
-## Outstanding / unproven
+## Dispositions — nothing outstanding
 
-- WiFi soak and any b43 channel change; the USB disassociation cause is not proven at the bus level.
-- `SECURITY.md`, CI guard self-test, and the `wifi-prefer.sh` syntax entry.
-- V1 permission merge order and V1 DeepSeek effective output.
-- Batch-tool hook test; unfocused MCP prompt UX.
-- UX status copy, runtime overhead, first-run wizard, four-namespace grammar.
-- The audit-response file’s issue statuses are cited with the upstream URLs; re-check them if the OpenCode version changes.
+- WiFi: USB is currently disconnected and b43 is primary at 5% loss; the timer keeps the role and re-prefers USB after two healthy probes. A bus-level USB cause is still unproven, so this stays monitored rather than fixed.
+- `SECURITY.md`, the CI guard self-test, benchmark self-test, `check-json.py`, `first-run.sh`, and the `wifi-prefer.sh` syntax entry are shipped (2026-12-12).
+- V1 permission order: keep catch-all-first; reordering would soften the deny. The configured model reports 1,000,000 / 384,000; the free variant reports 32,000 output.
+- Batch-tool bypass and the unfocused MCP prompt are accepted limitations, mitigated by not using batch and keeping MCP read-only. The plugin-side subagent rule is tested.
+- Runtime overhead, first-run readiness, and JSON config contracts are done; UX status copy belongs to the sibling foil tree; the four-namespace grammar is not adopted.
+- The audit-response issue statuses cite the upstream URLs; re-check them if the OpenCode version changes.
 
 ## Sources
 

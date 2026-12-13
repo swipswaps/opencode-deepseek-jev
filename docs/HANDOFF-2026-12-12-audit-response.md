@@ -9,7 +9,7 @@ State and queue record. Resume from here; this is not a transcript.
 
 ## Summary
 
-The audit’s architecture point is right: `blacklist-guard` is an inline-command correction and tool-routing layer, not a sandbox or a reference monitor; it fails open; it should state that scope. The audit’s **central P0 is wrong**: issue #39674 was **closed as invalid** after the reporter retracted it (mutation works; the real cause was plugin discovery), and `guard-health` now passes with “loaded instance is current and its hook fired”. Four more claims are wrong or outdated here: “420-line” guard is **983 lines**; “no CI” is false (three workflows, including `response-gate` self-tests and `bash -n`); the `set -d` phantom rule is **absent**; HTTPS is already **Caddy TLS** on 4096, 5099, and 443. The permission advice must not be applied: the current catch-all-first order matches the documented last-match semantics, and a trailing wildcard would override the specific `deny` rules. The remaining real gaps are scope documentation (`SECURITY.md`), CI wiring for the guard self-test and the new `wifi-prefer.sh`, the V1 permission merge-order bug, the batch-tool hook blind spot, and the audit’s omitted UX/overhead/wizard items.
+The audit’s architecture point is right: `blacklist-guard` is an inline-command correction and tool-routing layer, not a sandbox or a reference monitor; it fails open; it should state that scope. The audit’s **central P0 is wrong**: issue #39674 was **closed as invalid** after the reporter retracted it (mutation works; the real cause was plugin discovery), and `guard-health` now passes with “loaded instance is current and its hook fired”. Four more claims are wrong or outdated here: “420-line” guard is **983 lines**; “no CI” is false (three workflows, including `response-gate` self-tests and `bash -n`); the `set -d` phantom rule is **absent**; HTTPS is already **Caddy TLS** on 4096, 5099, and 443. The permission advice must not be applied: the current catch-all-first order matches the documented last-match semantics, and a trailing wildcard would override the specific `deny` rules. The real gaps were scope documentation (`SECURITY.md`), CI wiring for the guard self-test and `wifi-prefer.sh`, the V1 permission merge-order question, the batch-tool hook blind spot, and the audit’s omitted UX/overhead/wizard items. As of 2026-12-12 each is shipped, tested, or explicitly disposed; see **Dispositions** and `SECURITY.md`.
 
 ## In plain terms
 
@@ -51,12 +51,12 @@ The permission point needs care: the current file puts `"*": "allow"` first and 
 
 - **The audit’s mutation premise will fail if treated as current**: #39674 is retracted; `guard-health` passes. The probe is a sanity check and is expected to print `PROOF_REWRITE_WORKS`; if it does not, the root cause named in the retraction is plugin discovery/registration, not the mutation API.
 - **Applying the audit’s permission reorder will fail closed in the wrong direction**: the trailing wildcard becomes the last match for a command, so the specific `rm -rf *: deny` can be softened to `ask`. Keep the current order.
-- **Inline `exit 1`/`set -e` blocks will keep changing legitimate one-liners** into `false`/`set -o pipefail`; script bodies are exempt, so a blanket removal is not required. Decide whether the inline convention stays a block or becomes a warning.
-- **CI will fail to catch a guard regression** until `blacklist-guard-self-test.mjs` runs in `response-gate.yml`; `wifi-prefer.sh` is also missing from the hard-coded `bash -n` list.
-- **A batch-tool call can bypass the hook** even though subagent calls fire; add a batch regression test if the batch tool is used.
-- **A pending MCP ask can be invisible** when the window is unfocused; the request blocks without an obvious prompt. Keep MCP servers read-only or use `--exclude-tools`.
-- **The V1 DeepSeek output may be capped at 32k** even though the config says 384k; verify the effective limit before relying on the 1M/384k figures.
-- **A subagent call is not a proven bypass** on this checkout; the historical report was not reproduced. A regression test is still missing.
+- **Inline `exit 1`/`set -e` blocks stay** as a deliberate convention; script bodies are exempt, so a blanket removal is not planned.
+- **CI now catches a guard regression**: `response-gate.yml` runs the guard self-test, the benchmark self-test, and the `wifi-prefer.sh` syntax check; a regression fails the gate.
+- **A batch-tool call can still bypass the hook** even though subagent calls fire; this is accepted because a plugin cannot close a runtime path. Mitigation: do not enable or use the batch tool, and keep MCP servers read-only.
+- **A pending MCP ask can be invisible** when the window is unfocused; the request blocks without an obvious prompt. The only configured server is read-only.
+- **The configured V1 DeepSeek model reports 384k output**; the free variant is capped at 32k. Verify per model with `opencode models --verbose` before relying on a figure.
+- **A subagent call is not a proven bypass** on this checkout; the historical report was not reproduced. The plugin-side rule is now tested (a child-session bash call still blocks `sed`); the runtime trigger remains unproven.
 
 ## Priority queue
 
