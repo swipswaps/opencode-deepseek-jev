@@ -524,7 +524,7 @@ const API_ROUTES = [
   "/api/integrations", "/api/ab", "/api/ocr", "/api/duplicates", "/api/signals", "/api/guard",
   "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
-  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph",
+  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network",
 ];
 const API_TABLE = {
   "/api/sessions": "session", "/api/session": "session", "/api/cost": "session", "/api/overview": "session",
@@ -4437,6 +4437,167 @@ function recoveryPage() {
   return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>recovery</title>" + css + "</head><body>" + nav("recovery") + "<main id=\"main\" tabindex=\"-1\">" + body + "</main></body></html>";
 }
 
+const SYSWATCH_DB_PATH = process.env.SYSWATCH_DB || "/mnt/nvme/syswatch/syswatch.db";
+
+function netNum(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function netEnrichSample(r) {
+  const ts = String((r && r.ts) || "");
+  const ms = Date.parse(ts);
+  const wifi = String((r && r.wifi) || "");
+  const gw = String((r && r.gw_ping) || "");
+  return {
+    ts,
+    ts_ms: Number.isFinite(ms) ? ms : null,
+    iface: (r && r.iface) || "",
+    wifi,
+    connected: /\(connected\)/i.test(wifi),
+    ssid: (r && r.ssid) || "",
+    signal: (r && r.signal) || "",
+    power_save: (r && r.power_save) || "",
+    io_full: netNum(r && r.io_full),
+    load1: netNum(r && r.load1),
+    mem_avail_kb: netNum(r && r.mem_avail_kb),
+    swap_used_kb: netNum(r && r.swap_used_kb),
+    dstate: netNum(r && r.dstate),
+    dstate_gui: netNum(r && r.dstate_gui),
+    route: (r && r.route) || "",
+    gw_ping: gw,
+    gw_up: gw.toLowerCase() === "up",
+  };
+}
+
+function apiNetwork(limit = 300) {
+  const perIface = Math.max(20, Math.min(2000, Number(limit) || 300));
+  const out = {
+    available: false,
+    source: "syswatch.db",
+    db: SYSWATCH_DB_PATH,
+    generated_at: new Date().toISOString(),
+    interfaces: [],
+    latest: [],
+    series: {},
+    device: [],
+    events: [],
+    event_counts: [],
+    settings: [],
+    summary: {},
+    window: {},
+  };
+  if (!existsSync(SYSWATCH_DB_PATH)) {
+    out.error = "database not found";
+    return out;
+  }
+  let db;
+  try {
+    db = new DatabaseSync(SYSWATCH_DB_PATH, { readOnly: true });
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
+    if (!tables.has("samples") || !tables.has("events") || !tables.has("settings")) {
+      out.error = "missing tables (samples/events/settings)";
+      return out;
+    }
+    const settings = db.prepare("SELECT key, value FROM settings ORDER BY key").all()
+      .map((r) => ({ key: r.key, value: r.value }));
+    const ifaceMeta = db.prepare("SELECT iface, MAX(rowid) AS last_rowid, COUNT(*) AS total_samples, MAX(ts) AS last_ts FROM samples GROUP BY iface ORDER BY iface").all();
+    const series = {};
+    const deviceMap = new Map();
+    for (const meta of ifaceMeta) {
+      const rows = db.prepare("SELECT ts, iface, wifi, ssid, signal, power_save, io_full, load1, mem_avail_kb, swap_used_kb, dstate, dstate_gui, route, gw_ping FROM samples WHERE iface = ? ORDER BY rowid DESC LIMIT ?").all(meta.iface, perIface);
+      rows.reverse();
+      const enriched = rows.map(netEnrichSample);
+      series[meta.iface] = enriched;
+      for (const row of enriched) {
+        if (!deviceMap.has(row.ts)) {
+          deviceMap.set(row.ts, {
+            ts: row.ts,
+            ts_ms: row.ts_ms,
+            io_full: row.io_full,
+            load1: row.load1,
+            mem_avail_kb: row.mem_avail_kb,
+            swap_used_kb: row.swap_used_kb,
+            dstate: row.dstate,
+            dstate_gui: row.dstate_gui,
+          });
+        }
+      }
+    }
+    const latestRows = db.prepare("SELECT s.ts, s.iface, s.wifi, s.ssid, s.signal, s.power_save, s.io_full, s.load1, s.mem_avail_kb, s.swap_used_kb, s.dstate, s.dstate_gui, s.route, s.gw_ping FROM samples s JOIN (SELECT iface, MAX(rowid) AS mid FROM samples GROUP BY iface) m ON s.rowid = m.mid ORDER BY s.iface").all();
+    const latest = latestRows.map(netEnrichSample);
+    const device = [...deviceMap.values()].sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
+    const events = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events ORDER BY rowid DESC LIMIT 80").all()
+      .map((r) => {
+        const ms = Date.parse(String(r.ts || ""));
+        return { ...r, ts_ms: Number.isFinite(ms) ? ms : null };
+      });
+    const eventCounts = db.prepare("SELECT kind, COUNT(*) AS count, MAX(ts) AS last_ts FROM events GROUP BY kind ORDER BY count DESC, kind").all();
+    const eventTotal = db.prepare("SELECT COUNT(*) AS c FROM events").get().c;
+    const allSamples = Object.values(series).flat().filter((r) => r.ts_ms != null);
+    const connected = allSamples.filter((r) => r.connected).length;
+    const gwUp = allSamples.filter((r) => r.gw_up).length;
+    const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+    const stat = (key, mode) => {
+      const vals = device.map((d) => d[key]).filter((v) => typeof v === "number" && Number.isFinite(v));
+      if (!vals.length) return null;
+      if (mode === "max") return Math.max(...vals);
+      if (mode === "min") return Math.min(...vals);
+      return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+    };
+    const interfaces = ifaceMeta.map((meta) => {
+      const rows = series[meta.iface] || [];
+      const c = rows.filter((r) => r.connected).length;
+      const g = rows.filter((r) => r.gw_up).length;
+      return {
+        iface: meta.iface,
+        total_samples: Number(meta.total_samples) || 0,
+        last_ts: meta.last_ts || null,
+        window_samples: rows.length,
+        connected_pct: pct(c, rows.length),
+        gw_up_pct: pct(g, rows.length),
+        latest: latest.find((r) => r.iface === meta.iface) || null,
+      };
+    });
+    const msList = allSamples.map((r) => r.ts_ms);
+    const fromMs = msList.length ? Math.min(...msList) : null;
+    const toMs = msList.length ? Math.max(...msList) : null;
+    out.available = true;
+    delete out.error;
+    out.settings = settings;
+    out.interfaces = interfaces;
+    out.latest = latest;
+    out.series = series;
+    out.device = device;
+    out.events = events;
+    out.event_counts = eventCounts;
+    out.summary = {
+      interface_count: interfaces.length,
+      online_now: latest.filter((r) => r.connected && r.gw_up).length,
+      window_samples: allSamples.length,
+      connected_pct: pct(connected, allSamples.length),
+      gw_up_pct: pct(gwUp, allSamples.length),
+      io_full_max: stat("io_full", "max"),
+      io_full_avg: stat("io_full", "avg"),
+      load1_max: stat("load1", "max"),
+      load1_avg: stat("load1", "avg"),
+      mem_avail_min_kb: stat("mem_avail_kb", "min"),
+      swap_used_max_kb: stat("swap_used_kb", "max"),
+      dstate_max: stat("dstate", "max"),
+      events_total: Number(eventTotal) || 0,
+      events_shown: events.length,
+    };
+    out.window = { per_iface_limit: perIface, from_ms: fromMs, to_ms: toMs };
+    return out;
+  } catch (e) {
+    out.error = String((e && e.message) || e);
+    return out;
+  } finally {
+    try { if (db) db.close(); } catch { /* ignore close errors */ }
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = req.url.split("?")[0];
   const params = qs(req);
@@ -4645,6 +4806,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(apiSettings()), "application/json");
   } else if (url === "/api/solutions") {
     send(res, 200, JSON.stringify(apiSolutions()), "application/json");
+  } else if (url === "/api/network") {
+    send(res, 200, JSON.stringify(apiNetwork(Number(params.limit) || 300)), "application/json");
   } else if (url === "/api/doc") {
     const body = apiDoc(params.name);
     if (body == null) {

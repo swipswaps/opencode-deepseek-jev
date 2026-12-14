@@ -33,6 +33,7 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import SettingsIcon from "@mui/icons-material/Settings";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import WifiIcon from "@mui/icons-material/Wifi";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import Overview from "./components/Overview.jsx";
@@ -42,12 +43,14 @@ import Todos from "./components/Todos.jsx";
 import Usability from "./components/Usability.jsx";
 import Settings from "./components/Settings.jsx";
 import Lineage from "./components/Lineage.jsx";
+import Network from "./components/Network.jsx";
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
 import { useLive, useRemote } from "./useLive.js";
 
 const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
+  { id: "network", label: "Network", icon: <WifiIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
   { id: "sessions", label: "Sessions", icon: <StorageIcon /> },
   { id: "lineage", label: "Lineage", icon: <AccountTreeIcon /> },
@@ -230,6 +233,7 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
             />
           )}
           {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
+          {view === "network" && <Network />}
           {view === "sessions" && <Sessions sessions={sessions.data} error={sessions.error} isMobile={isMobile} />}
           {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
           {view === "todos" && <Todos todos={live.todos} />}
