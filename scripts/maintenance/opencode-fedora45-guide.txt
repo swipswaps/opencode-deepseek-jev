@@ -80,9 +80,12 @@ Existing files are backed up by the installer.
    - /mnt/nvme mounted read-only:
        sudo mount -o remount,rw /mnt/nvme
    - no WiFi on Fedora 45:
-       the payload does not include the Broadcom driver. Use Ethernet or
-       USB tethering, or install akmod-wl/broadcom-wl from a local RPM.
-       OpenCode cannot reach its model without a network path.
+       this laptop uses the Realtek RTL8188EE, driver rtl8188ee (in the
+       kernel), firmware rtl8188efw.bin. The installer loads rtl8188ee,
+       copies the firmware if missing, and blacklists the unused wl module.
+       If rtl8188ee is missing, install kernel-modules/linux-firmware from
+       the Fedora 45 media. Do NOT install wl/broadcom-wl; it is the wrong
+       driver for this WiFi and can claim the device.
    - git is missing but tar works:
        the installer extracts repo.tar.gz; git history is not present.
 

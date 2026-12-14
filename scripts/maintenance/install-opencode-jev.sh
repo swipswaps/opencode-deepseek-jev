@@ -39,9 +39,28 @@ backup() {
 }
 verify_payload() {
     local p
-    for p in opencode opencode-jev.bundle repo.tar.gz config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag GUIDE.txt; do
+    for p in opencode opencode-jev.bundle repo.tar.gz config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag firmware/rtl8188efw.bin.xz GUIDE.txt; do
         [ -e "$PAYLOAD/$p" ] || fail "payload missing $p"
     done
+}
+ensure_wifi() {
+    local fw="$PAYLOAD/firmware/rtl8188efw.bin.xz"
+    log "wifi: correct driver is rtl8188ee (Realtek RTL8188EE); wl/Broadcom is not used"
+    if ! modinfo rtl8188ee 2>&1 | grep -q '^filename:'; then
+        log "WARN: rtl8188ee module missing; install kernel-modules/linux-firmware from Fedora 45 media"
+    fi
+    if [ -f "$fw" ] && [ ! -e /lib/firmware/rtlwifi/rtl8188efw.bin.xz ] && [ ! -e /lib/firmware/rtlwifi/rtl8188efw.bin ]; then
+        log "installing rtl8188efw firmware"
+        sudo install -D -m 0644 "$fw" /lib/firmware/rtlwifi/rtl8188efw.bin.xz || log "WARN: firmware copy failed"
+    fi
+    if lsmod 2>&1 | grep -q '^wl '; then
+        log "unloading unused wl/Broadcom module"
+        sudo modprobe -r wl || log "WARN: could not unload wl"
+    fi
+    printf 'blacklist wl\n' | sudo tee /etc/modprobe.d/blacklist-wl.conf
+    sudo modprobe rtl8188ee || log "WARN: modprobe rtl8188ee failed"
+    nmcli radio wifi on || true
+    nmcli -f DEVICE,TYPE,STATE dev status 2>&1 | grep -iE 'wifi|wlan|wlp' || true
 }
 copy_guide() {
     local desk=""
@@ -76,6 +95,7 @@ apply() {
             return 1
         fi
     fi
+    ensure_wifi || true
     if [ "$DEPS" -eq 1 ]; then
         if ! command -v node >/dev/null 2>&1; then
             log "installing nodejs (repo-tools MCP)"
