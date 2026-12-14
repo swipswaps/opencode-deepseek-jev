@@ -408,6 +408,20 @@ function LiveSection({ theme, dbIfaceNames }) {
   const stale = Boolean(live && live.stale);
   const ifaces = available ? Object.values(live.ifaces || {}).sort((a, b) => String(a.iface).localeCompare(String(b.iface))) : [];
   const hostMetrics = (live && live.host_metrics) || {};
+  const stallSignals = [];
+  if (available) {
+    for (const item of ifaces) {
+      if (!item.connected) stallSignals.push(`${item.iface}: disconnected (${item.state || "unknown"})`);
+      if (item.connected && !item.gw_up) stallSignals.push(`${item.iface}: gateway ${item.gw || "?"} unreachable`);
+      if (item.rtt_ms != null && item.rtt_ms > 100) stallSignals.push(`${item.iface}: gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`);
+      if (item.signal_dbm != null && item.signal_dbm < -70) stallSignals.push(`${item.iface}: weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`);
+      if (item.tx_failed != null && item.tx_failed > 0) stallSignals.push(`${item.iface}: tx_failed ${item.tx_failed}`);
+      if (item.tx_retries != null && item.tx_retries > 10) stallSignals.push(`${item.iface}: tx_retries ${item.tx_retries}`);
+      if (item.beacon_loss != null && item.beacon_loss > 50) stallSignals.push(`${item.iface}: beacon_loss ${item.beacon_loss}`);
+      if ((item.rx_drop_delta || 0) > 0 || (item.tx_drop_delta || 0) > 0) stallSignals.push(`${item.iface}: drop delta rx +${item.rx_drop_delta || 0} / tx +${item.tx_drop_delta || 0}`);
+      if (item.power_save && item.power_save !== "off") stallSignals.push(`${item.iface}: power_save ${item.power_save}`);
+    }
+  }
 
   return (
     <Box sx={{ mb: 2 }}>
@@ -442,6 +456,20 @@ function LiveSection({ theme, dbIfaceNames }) {
               Live snapshot is stale ({live.age_ms ?? "?"} ms old). Check <code>systemctl --user status net-live.service</code>.
             </Alert>
           )}
+          <Alert severity={stallSignals.length ? "warning" : "success"} sx={{ mt: 1.25 }}>
+            {stallSignals.length ? (
+              <>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>Live stall indicators ({stallSignals.length})</Typography>
+                <Box component="ul" sx={{ m: 0, pl: 2 }}>
+                  {stallSignals.map((sig) => (
+                    <li key={sig}><Typography variant="caption">{sig}</Typography></li>
+                  ))}
+                </Box>
+              </>
+            ) : (
+              <Typography variant="body2">No live stall indicators (RTT ≤ 100 ms, signal ≥ −70 dBm, retries ≤ 10, tx_failed 0, beacon_loss ≤ 50, drop deltas 0, power_save off).</Typography>
+            )}
+          </Alert>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
             {ifaces.map((item) => {
               const mbps = item.rx_bps != null || item.tx_bps != null
@@ -580,6 +608,7 @@ export default function Network() {
   const [state, setState] = useState({ data: null, error: null, loading: true, updated: 0 });
   const [nonce, setNonce] = useState(0);
   const [selected, setSelected] = useState(null);
+  const [eventFilter, setEventFilter] = useState("all");
 
   useEffect(() => {
     let alive = true;
@@ -622,6 +651,15 @@ export default function Network() {
   const data = state.data;
   const ifaceNames = useMemo(() => Object.keys(data?.series || {}).sort(), [data]);
   const device = data?.device || [];
+  const eventCountsMap = {};
+  for (const c of (data?.event_counts || [])) eventCountsMap[c.kind] = c.count;
+  const eventGroups = data?.event_groups || {};
+  const allEvents = data?.events || [];
+  const filteredEvents = eventFilter === "all"
+    ? allEvents
+    : eventFilter === "other"
+      ? allEvents.filter((ev) => !["wifi-down", "io-stall", "powersave-drift"].includes(ev.kind))
+      : (eventGroups[eventFilter] || []);
   const memRows = useMemo(() => device.map((d) => ({
     ts: d.ts,
     ts_ms: d.ts_ms,
@@ -775,20 +813,29 @@ export default function Network() {
 
             <Card>
               <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-                <Typography component="h2" variant="h6">Watchdog events</Typography>
+                <Typography component="h2" variant="h6">Stall &amp; watchdog events</Typography>
                 <Typography variant="caption" color="text.secondary">
-                  syswatch.db events · newest first (click to inspect).
+                  syswatch.db events (wifi-down, io-stall, powersave-drift) · filter by kind, click to inspect.
                 </Typography>
-                <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
-                  {(data.event_counts || []).slice(0, 5).map((c) => (
-                    <Chip key={c.kind} size="small" variant="outlined" label={`${c.kind} ${c.count}`} />
+                <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
+                  {[
+                    ["all", "all"],
+                    ["wifi-down", `wifi-down ${eventCountsMap["wifi-down"] || 0}`],
+                    ["io-stall", `io-stall ${eventCountsMap["io-stall"] || 0}`],
+                    ["powersave-drift", `powersave ${eventCountsMap["powersave-drift"] || 0}`],
+                    ["other", "other"],
+                  ].map(([id, label]) => (
+                    <Button key={id} size="small" variant={eventFilter === id ? "contained" : "outlined"}
+                      onClick={() => setEventFilter(id)} sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 11 }}>
+                      {label}
+                    </Button>
                   ))}
                 </Stack>
                 <Box sx={{ mt: 1.25, maxHeight: 330, overflowY: "auto", border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
-                  {(data.events || []).length === 0 && (
-                    <Typography variant="body2" color="text.secondary" sx={{ p: 1.5 }}>No events recorded.</Typography>
+                  {filteredEvents.length === 0 && (
+                    <Typography variant="body2" color="text.secondary" sx={{ p: 1.5 }}>No events for this filter.</Typography>
                   )}
-                  {(data.events || []).map((ev) => {
+                  {filteredEvents.map((ev) => {
                     const active = selected && selected.type === "event" && selected.event.id === ev.id;
                     return (
                       <Box component="button" type="button" key={ev.id} onClick={() => onSelectEvent(ev)}

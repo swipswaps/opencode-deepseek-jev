@@ -49,27 +49,47 @@ main() {
         printf 'SKIP: capture needs root (CAP_NET_RAW); rerun under sudo\n'
         return 0
     fi
-    local repo ts cap
+    local repo ts cap capdir moved rc
     repo="$(cd "$(dirname "$0")/.." && pwd)"
     ts=$(date -u +%Y%m%dT%H%M%SZ)
     mkdir -p "$repo/logs"
-    cap="$repo/logs/netcap-${host//[^A-Za-z0-9.-]/_}-${port}-${ts}.pcap"
+    capdir="$repo/logs/netcap-${host//[^A-Za-z0-9.-]/_}-${port}-${ts}.d"
+    cap="$capdir/netcap-${host//[^A-Za-z0-9.-]/_}-${port}-${ts}.pcap"
+    mkdir -p "$capdir"
+    if id tcpdump >/dev/null; then
+        chown "$(id -u tcpdump):$(id -g tcpdump)" "$capdir" 2>&1 || true
+        chmod 750 "$capdir" 2>&1 || true
+    fi
     if command -v mtr >/dev/null; then
-        printf '--- mtr baseline (10 cycles) ---\n'
+        printf -- '--- mtr baseline (10 cycles) ---\n'
         mtr --report --report-cycles 10 --timeout 30 "$host" 2>&1 | head -n 15 || true
     else
-        printf '--- mtr absent; skipping baseline ---\n'
+        printf -- '--- mtr absent; skipping baseline ---\n'
     fi
-    printf '--- sar interface snapshot (overload context) ---\n'
+    printf -- '--- sar interface snapshot (overload context) ---\n'
     if command -v sar >/dev/null; then
         sar -n DEV 1 3 2>&1 | tail -n 8 || true
     else
         printf 'sar absent\n'
     fi
-    printf '--- capturing %ss to %s ---\n' "$secs" "$cap"
+    printf -- '--- capturing %ss to %s ---\n' "$secs" "$cap"
     printf 'reproduce the failure now, then Ctrl+C (auto-stops at %ss)\n' "$secs"
-    timeout "$secs" tcpdump -i any -nn -s 0 -C 10 -w "$cap" "host $host and tcp port $port" 2>&1
-    printf '--- done: %s ---\n' "$cap"
+    timeout "$secs" tcpdump -i any -p -nn -s 0 -C 10 -w "$cap" "host $host and tcp port $port" 2>&1
+    rc=$?
+    moved=""
+    local f base
+    for f in "$capdir"/*; do
+        [ -e "$f" ] || continue
+        base="${f##*/}"
+        mv "$f" "$repo/logs/$base" || continue
+        if [ -n "${SUDO_UID:-}" ]; then
+            chown "${SUDO_UID}:${SUDO_GID:-${SUDO_UID}}" "$repo/logs/$base" 2>&1 || true
+        fi
+        [ -z "$moved" ] && moved="$repo/logs/$base"
+    done
+    rmdir "$capdir" 2>&1 || true
+    [ -n "$moved" ] && cap="$moved"
+    printf -- '--- done: %s (tcpdump exit=%s) ---\n' "$cap" "$rc"
     printf 'next: ./scripts/net-rst.sh %s\n' "$cap"
     return 0
 }

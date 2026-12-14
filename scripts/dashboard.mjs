@@ -4523,6 +4523,7 @@ function apiNetwork(limit = 300) {
     device: [],
     events: [],
     event_counts: [],
+    event_groups: {},
     settings: [],
     summary: {},
     window: {},
@@ -4567,11 +4568,15 @@ function apiNetwork(limit = 300) {
     const latestRows = db.prepare("SELECT s.ts, s.iface, s.wifi, s.ssid, s.signal, s.power_save, s.io_full, s.load1, s.mem_avail_kb, s.swap_used_kb, s.dstate, s.dstate_gui, s.route, s.gw_ping FROM samples s JOIN (SELECT iface, MAX(rowid) AS mid FROM samples GROUP BY iface) m ON s.rowid = m.mid ORDER BY s.iface").all();
     const latest = latestRows.map(netEnrichSample);
     const device = [...deviceMap.values()].sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
-    const events = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events ORDER BY rowid DESC LIMIT 80").all()
-      .map((r) => {
-        const ms = Date.parse(String(r.ts || ""));
-        return { ...r, ts_ms: Number.isFinite(ms) ? ms : null };
-      });
+    const eventRow = (r) => {
+      const ms = Date.parse(String(r.ts || ""));
+      return { ...r, ts_ms: Number.isFinite(ms) ? ms : null };
+    };
+    const events = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events ORDER BY rowid DESC LIMIT 80").all().map(eventRow);
+    const eventGroups = {};
+    for (const kind of ["wifi-down", "io-stall", "powersave-drift"]) {
+      eventGroups[kind] = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events WHERE kind = ? ORDER BY rowid DESC LIMIT 50").all(kind).map(eventRow);
+    }
     const eventCounts = db.prepare("SELECT kind, COUNT(*) AS count, MAX(ts) AS last_ts FROM events GROUP BY kind ORDER BY count DESC, kind").all();
     const eventTotal = db.prepare("SELECT COUNT(*) AS c FROM events").get().c;
     const allSamples = Object.values(series).flat().filter((r) => r.ts_ms != null);
@@ -4611,6 +4616,7 @@ function apiNetwork(limit = 300) {
     out.device = device;
     out.events = events;
     out.event_counts = eventCounts;
+    out.event_groups = eventGroups;
     out.summary = {
       interface_count: interfaces.length,
       online_now: latest.filter((r) => r.connected && r.gw_up).length,
