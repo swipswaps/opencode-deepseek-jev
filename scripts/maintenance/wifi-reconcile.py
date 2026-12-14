@@ -169,6 +169,16 @@ def nm_get(uuid, field):
     return out.strip()
 
 
+def parse_fields(text):
+    fields = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, val = line.split(":", 1)
+        fields[key.strip()] = unescape_value(val.strip())
+    return fields
+
+
 def list_profiles():
     rc, out, err = nmcli("-t", "-f", "UUID,TYPE", "connection", "show")
     if rc != 0:
@@ -180,12 +190,17 @@ def list_profiles():
         uuid, typ = line.split(":", 1)
         if typ != "802-11-wireless":
             continue
-        name = unescape_value(nm_get(uuid, "connection.id"))
-        mac = unescape_value(nm_get(uuid, "802-11-wireless.mac-address")).lower()
-        ssid = unescape_value(nm_get(uuid, "802-11-wireless.ssid"))
-        ifname = unescape_value(nm_get(uuid, "connection.interface-name"))
-        profiles.append({"uuid": uuid, "name": name, "mac": mac,
-                         "ssid": ssid, "ifname": ifname})
+        rc2, out2, err2 = nmcli(
+            "-f",
+            "connection.id,802-11-wireless.mac-address,802-11-wireless.ssid,connection.interface-name",
+            "connection", "show", uuid)
+        if rc2 != 0:
+            continue
+        fields = parse_fields(out2)
+        profiles.append({"uuid": uuid, "name": fields.get("connection.id", ""),
+                         "mac": fields.get("802-11-wireless.mac-address", "").lower(),
+                         "ssid": fields.get("802-11-wireless.ssid", ""),
+                         "ifname": fields.get("connection.interface-name", "")})
     return profiles
 
 
@@ -231,6 +246,8 @@ def desired_values(dev, metric, ssid, bssid, band, ps_setting):
 
 def normalize_for_compare(field, value):
     v = unescape_value(value)
+    if " (" in v:
+        v = v.split(" (", 1)[0]
     if field in ("802-11-wireless.mac-address", "802-11-wireless.bssid"):
         return v.lower()
     if field == "802-11-wireless.powersave":
@@ -242,17 +259,37 @@ def normalize_for_compare(field, value):
     return v
 
 
+DIFF_FIELDS = (
+    "connection.interface-name",
+    "802-11-wireless.mac-address",
+    "802-11-wireless.cloned-mac-address",
+    "802-11-wireless.band",
+    "802-11-wireless.bssid",
+    "802-11-wireless.powersave",
+    "connection.autoconnect",
+    "connection.autoconnect-retries",
+    "ipv4.never-default",
+    "ipv6.never-default",
+    "ipv4.route-metric",
+    "ipv6.route-metric",
+)
+
+
 def diff_profile(uuid, desired, ps_setting):
+    rc, out, err = nmcli("-f", ",".join(DIFF_FIELDS), "connection", "show", uuid)
+    if rc != 0:
+        return [("connection.id", "unreadable")]
+    fields = parse_fields(out)
     changes = []
     for field, want in desired.items():
-        have = normalize_for_compare(field, nm_get(uuid, field))
         if field == "802-11-wireless.powersave":
             continue
+        have = normalize_for_compare(field, fields.get(field, ""))
         target = normalize_for_compare(field, want)
         if have != target:
             changes.append((field, want))
     ps_have = normalize_for_compare("802-11-wireless.powersave",
-                                    nm_get(uuid, "802-11-wireless.powersave"))
+                                    fields.get("802-11-wireless.powersave", ""))
     if ps_have != powersave_norm(ps_setting):
         changes.append(("802-11-wireless.powersave", powersave_mod(ps_setting)))
     return changes
@@ -343,10 +380,10 @@ def install_timer():
     )
     timer = (
         "[Unit]\n"
-        "Description=Run Wi-Fi reconcile every 15s\n\n"
+        "Description=Run Wi-Fi reconcile every 30s\n\n"
         "[Timer]\n"
         "OnBootSec=20s\n"
-        "OnUnitActiveSec=15s\n"
+        "OnUnitActiveSec=30s\n"
         "AccuracySec=1s\n"
         "Persistent=false\n\n"
         "[Install]\n"
