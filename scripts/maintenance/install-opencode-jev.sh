@@ -95,31 +95,47 @@ copy_guide() {
     log "guide: $desk/OPENCODE-INSTALL.txt"
 }
 install_launchers() {
-    local desk
+    local desk wrapper
     mkdir -p "$HOME/.local/bin" || return 1
-    make_user_writable "$HOME/.local/bin/opencode-jev"
-    cat > "$HOME/.local/bin/opencode-jev" <<EOF
+    for wrapper in opencode opencode-jev; do
+        make_user_writable "$HOME/.local/bin/$wrapper"
+        cat > "$HOME/.local/bin/$wrapper" <<EOF
 #!/usr/bin/env bash
 cd "$REPO_DIR" || cd "$HOME"
 exec "$BIN_DIR/opencode" "\$@"
 EOF
-    chmod 0755 "$HOME/.local/bin/opencode-jev" || return 1
+        chmod 0755 "$HOME/.local/bin/$wrapper" || return 1
+    done
+    if [ -e /usr/local/bin/opencode ] && [ ! -L /usr/local/bin/opencode ]; then
+        sudo mv /usr/local/bin/opencode "/usr/local/bin/opencode.bak.$(date +%Y%m%d-%H%M%S)" || true
+    fi
+    sudo ln -sf "$BIN_DIR/opencode" /usr/local/bin/opencode || log "WARN: could not link /usr/local/bin/opencode"
     desk=$(xdg_desktop)
     mkdir -p "$desk" || return 1
     make_user_writable "$desk"
+    make_user_writable "$desk/OpenCode.desktop"
     make_user_writable "$desk/OpenCode-jev.desktop"
     make_user_writable "$desk/Install-OpenCode.desktop"
+    cat > "$desk/OpenCode.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=OpenCode
+Comment=OpenCode with the shared Fedora 43 database
+Exec=$HOME/.local/bin/opencode
+Terminal=true
+Icon=utilities-terminal
+EOF
     cat > "$desk/OpenCode-jev.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=OpenCode (jev)
-Comment=OpenCode with the shared Fedora 43 database
+Comment=Alias of the copied OpenCode binary
 Exec=$HOME/.local/bin/opencode-jev
 Terminal=true
 Icon=utilities-terminal
 EOF
-    chmod 0755 "$desk/OpenCode-jev.desktop" || true
-    log "launcher: $desk/OpenCode-jev.desktop"
+    chmod 0755 "$desk/OpenCode.desktop" "$desk/OpenCode-jev.desktop" || true
+    log "launcher: $desk/OpenCode.desktop (opencode -> $BIN_DIR/opencode)"
 }
 plan() {
     say "=== install-opencode-jev plan $(ts) ==="
@@ -214,9 +230,9 @@ apply() {
     backup "$HOME/.local/share/opencode" || return 1
     ln -sfn "$DATA_DIR" "$HOME/.local/share/opencode" || return 1
 
-    if [ ! -f "$HOME/.bashrc" ] || ! grep -q 'opencode/bin' "$HOME/.bashrc"; then
-        printf 'export PATH="$HOME/.opencode/bin:$PATH"\n' >> "$HOME/.bashrc"
-        log "added $BIN_DIR to ~/.bashrc"
+    if [ ! -f "$HOME/.bashrc" ] || ! grep -q '\.local/bin' "$HOME/.bashrc"; then
+        printf 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"\n' >> "$HOME/.bashrc"
+        log "added ~/.local/bin and $BIN_DIR to ~/.bashrc"
     fi
 
     log "verify"

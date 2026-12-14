@@ -39,7 +39,7 @@ launcher_opencode() {
     cat <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=OpenCode (jev)
+Name=OpenCode
 Comment=Run the copied OpenCode binary with the shared database
 Exec=bash -c 'cd "$HOME/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo" && exec "$HOME/.opencode/bin/opencode"'
 Terminal=true
@@ -72,9 +72,9 @@ place_in_home() {
     fi
     cp -a "$SRC_GUIDE" "$dest/OPENCODE-INSTALL.txt" || return 1
     launcher > "$dest/Install-OpenCode.desktop" || true
-    launcher_opencode > "$dest/OpenCode-jev.desktop" || true
-    chown "$uid:$gid" "$dest/OPENCODE-INSTALL.txt" "$dest/Install-OpenCode.desktop" "$dest/OpenCode-jev.desktop" 2>&1 || true
-    chmod 0755 "$dest/Install-OpenCode.desktop" "$dest/OpenCode-jev.desktop" 2>&1 || true
+    launcher_opencode > "$dest/OpenCode.desktop" || true
+    chown "$uid:$gid" "$dest/OPENCODE-INSTALL.txt" "$dest/Install-OpenCode.desktop" "$dest/OpenCode.desktop" 2>&1 || true
+    chmod 0755 "$dest/Install-OpenCode.desktop" "$dest/OpenCode.desktop" 2>&1 || true
     log "placed guide + install/OpenCode launchers on $dest (owner $uid:$gid)"
     return 0
 }
