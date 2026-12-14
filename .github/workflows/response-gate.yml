@@ -37,6 +37,7 @@ jobs:
           bash scripts/maintenance/wifi-dual-active.sh --self-test
           bash scripts/maintenance/fix-touchpad-psmouse.sh --self-test
           python3 scripts/maintenance/network-settings.py --self-test
+          python3 scripts/maintenance/net-live.py --self-test
           python3 scripts/maintenance/wifi-reconcile.py --self-test
           python3 scripts/maintenance/nebula-roam-tune.py --self-test
       - name: Gate report docs (verbatim + full contract)

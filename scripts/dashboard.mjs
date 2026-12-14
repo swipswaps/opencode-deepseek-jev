@@ -20,7 +20,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks, applyLiveAdjudication, liveStatus } from "./session-health.mjs";
@@ -524,7 +524,7 @@ const API_ROUTES = [
   "/api/integrations", "/api/ab", "/api/ocr", "/api/duplicates", "/api/signals", "/api/guard",
   "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
-  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network",
+  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network", "/api/network/live",
 ];
 const API_TABLE = {
   "/api/sessions": "session", "/api/session": "session", "/api/cost": "session", "/api/overview": "session",
@@ -4438,6 +4438,45 @@ function recoveryPage() {
 }
 
 const SYSWATCH_DB_PATH = process.env.SYSWATCH_DB || "/mnt/nvme/syswatch/syswatch.db";
+const NET_LIVE_PATH = process.env.NET_LIVE_PATH || "/mnt/nvme/syswatch/live.json";
+
+function apiNetworkLive() {
+  const out = {
+    available: false,
+    source: "live.json",
+    path: NET_LIVE_PATH,
+    generated_at: new Date().toISOString(),
+    stale: true,
+    age_ms: null,
+    interval_ms: 1000,
+    ts: null,
+    ts_ms: null,
+    host: null,
+    ifaces: {},
+    host_metrics: {},
+  };
+  try {
+    const st = statSync(NET_LIVE_PATH);
+    const doc = JSON.parse(readFileSync(NET_LIVE_PATH, "utf8"));
+    const tsMs = Number(doc.ts_ms);
+    const interval = Number(doc.interval_ms) || 1000;
+    const age = Number.isFinite(tsMs) ? Math.max(0, Date.now() - tsMs) : Math.max(0, Date.now() - st.mtimeMs);
+    out.available = true;
+    out.stale = age > Math.max(3000, interval * 3);
+    out.age_ms = age;
+    out.mtime_ms = st.mtimeMs;
+    out.interval_ms = interval;
+    out.ts = doc.ts || null;
+    out.ts_ms = Number.isFinite(tsMs) ? tsMs : st.mtimeMs;
+    out.host = doc.host || null;
+    out.ifaces = doc.ifaces || {};
+    out.host_metrics = doc.host_metrics || {};
+    return out;
+  } catch (e) {
+    out.error = String((e && e.message) || e);
+    return out;
+  }
+}
 
 function netNum(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -4806,6 +4845,9 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(apiSettings()), "application/json");
   } else if (url === "/api/solutions") {
     send(res, 200, JSON.stringify(apiSolutions()), "application/json");
+  } else if (url === "/api/network/live") {
+    res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(apiNetworkLive()));
   } else if (url === "/api/network") {
     send(res, 200, JSON.stringify(apiNetwork(Number(params.limit) || 300)), "application/json");
   } else if (url === "/api/doc") {

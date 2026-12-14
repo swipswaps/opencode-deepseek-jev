@@ -46,6 +46,9 @@ DEFAULTS = {
     "nebula.try_interval": "100ms",
     "nebula.lighthouse_mesh": "10.100.0.1",
     "nebula.lighthouse_tailnet": "100.70.43.78:4242",
+    "live.interval_ms": "1000",
+    "live.enabled": "1",
+    "live.ping_enabled": "1",
 }
 
 

@@ -189,7 +189,7 @@ function TimelineChart({ data, theme, selected, ifaceNames, onSelectSample, onSe
   );
 }
 
-function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatValue, selected, onSelect }) {
+function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatValue, selected, onSelect, zeroBased = true }) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
   const width = useWidth(wrapRef, 380);
@@ -211,16 +211,31 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
     const plotH = Math.max(60, height - m.top - m.bottom);
     const from = clean[0].ts_ms;
     const to = clean[clean.length - 1].ts_ms;
-    let max = 0;
+    let min = Infinity;
+    let max = -Infinity;
     for (const row of clean) {
       for (const def of defs) {
         const v = Number(row[def.key]);
-        if (Number.isFinite(v) && v > max) max = v;
+        if (Number.isFinite(v)) {
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
       }
     }
-    if (!Number.isFinite(max) || max <= 0) max = 1;
+    if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 1; }
+    let lo;
+    let hi;
+    if (zeroBased) {
+      lo = 0;
+      hi = max > 0 ? max * 1.12 : 1;
+    } else {
+      if (min === max) { min -= 1; max += 1; }
+      const pad = (max - min) * 0.12;
+      lo = min - pad;
+      hi = max + pad;
+    }
     const x = d3.scaleTime().domain([new Date(from), new Date(Math.max(to, from + 1000))]).range([m.left, m.left + plotW]);
-    const y = d3.scaleLinear().domain([0, max * 1.12]).nice().range([m.top + plotH, m.top]);
+    const y = d3.scaleLinear().domain([lo, hi]).nice().range([m.top + plotH, m.top]);
     svg.attr("viewBox", `0 0 ${width} ${height}`).attr("width", width).attr("height", height)
       .attr("role", "img").attr("aria-label", `${title} time series`);
 
@@ -247,7 +262,7 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
         const area = d3.area()
           .defined((d) => typeof d[def.key] === "number" && Number.isFinite(d[def.key]))
           .x((d) => x(new Date(d.ts_ms)))
-          .y0(y(0))
+          .y0(y(zeroBased ? 0 : lo))
           .y1((d) => y(d[def.key]));
         svg.append("path").datum(clean).attr("d", area).attr("fill", def.color).attr("fill-opacity", 0.12);
       }
@@ -272,7 +287,7 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
       .attr("stroke", theme.palette.background.paper).attr("stroke-width", 1));
     const overlay = svg.append("rect")
       .attr("x", m.left).attr("y", m.top).attr("width", plotW).attr("height", plotH)
-      .attr("fill", "transparent").style("cursor", "crosshair");
+      .attr("fill", "transparent").style("cursor", onSelect ? "crosshair" : "default");
     const nearest = (ev) => {
       const [mx] = d3.pointer(ev, svgRef.current);
       const t = x.invert(mx).getTime();
@@ -299,9 +314,9 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
     overlay.on("mouseleave", () => hover.style("display", "none"));
     overlay.on("click", (ev) => {
       const row = nearest(ev);
-      if (row) onSelect(row);
+      if (row && onSelect) onSelect(row);
     });
-  }, [d3, rows, defs, theme, width, height, formatValue, selected, onSelect]);
+  }, [d3, rows, defs, theme, width, height, formatValue, selected, onSelect, zeroBased]);
 
   return (
     <Card sx={{ height: "100%" }}>
@@ -313,6 +328,197 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
         </Box>
       </CardContent>
     </Card>
+  );
+}
+
+const liveKey = (iface) => String(iface).replace(/[^A-Za-z0-9_]/g, "_");
+
+function LiveSection({ theme, dbIfaceNames }) {
+  const [live, setLive] = useState(null);
+  const [error, setError] = useState(null);
+  const [history, setHistory] = useState([]);
+
+  useEffect(() => {
+    let alive = true;
+    let timer = null;
+    const tick = async () => {
+      let nextMs = 1000;
+      try {
+        const d = await fetchJSON("/api/network/live", 2500);
+        if (!alive) return;
+        setLive(d);
+        if (d && d.available) {
+          setError(null);
+          nextMs = Math.max(500, Math.min(5000, Number(d.interval_ms) || 1000));
+          const row = { ts_ms: d.ts_ms || Date.now(), ts: d.ts || "" };
+          for (const [iface, info] of Object.entries(d.ifaces || {})) {
+            const k = liveKey(iface);
+            if (typeof info.signal_dbm === "number" && Number.isFinite(info.signal_dbm)) row["sig_" + k] = info.signal_dbm;
+            if (typeof info.rtt_ms === "number" && Number.isFinite(info.rtt_ms)) row["rtt_" + k] = info.rtt_ms;
+            if (info.rx_bps != null || info.tx_bps != null) {
+              const mbps = (Number(info.rx_bps || 0) + Number(info.tx_bps || 0)) / 1e6;
+              if (Number.isFinite(mbps)) row["rate_" + k] = Math.round(mbps * 1000) / 1000;
+            }
+          }
+          setHistory((prev) => {
+            if (prev.length && prev[prev.length - 1].ts_ms === row.ts_ms) {
+              const copy = prev.slice(0, -1);
+              copy.push(row);
+              return copy;
+            }
+            return [...prev, row].slice(-120);
+          });
+        } else {
+          setError((d && d.error) || "live sampler unavailable");
+        }
+      } catch (e) {
+        if (alive) {
+          setError(e.message || "live endpoint unavailable");
+          nextMs = 2000;
+        }
+      }
+      if (alive) timer = setTimeout(tick, nextMs);
+    };
+    tick();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  const namesKey = (dbIfaceNames || []).slice().sort().join("|");
+  const liveNamesKey = Object.keys(live?.ifaces || {}).sort().join("|");
+  const names = useMemo(() => {
+    const set = new Set(dbIfaceNames || []);
+    for (const n of Object.keys(live?.ifaces || {})) set.add(n);
+    return [...set].sort();
+  }, [namesKey, liveNamesKey]);
+  const palette = [theme.palette.secondary.main, theme.palette.warning.main, theme.palette.primary.main, theme.palette.error.main];
+  const sigDefs = useMemo(() => names.map((name, i) => ({
+    key: "sig_" + liveKey(name), label: name, color: palette[i % palette.length],
+  })), [names, theme]);
+  const rttDefs = useMemo(() => names.map((name, i) => ({
+    key: "rtt_" + liveKey(name), label: name, color: palette[i % palette.length],
+  })), [names, theme]);
+  const rateDefs = useMemo(() => names.map((name, i) => ({
+    key: "rate_" + liveKey(name), label: name, color: palette[i % palette.length],
+  })), [names, theme]);
+
+  const available = Boolean(live && live.available);
+  const stale = Boolean(live && live.stale);
+  const ifaces = available ? Object.values(live.ifaces || {}).sort((a, b) => String(a.iface).localeCompare(String(b.iface))) : [];
+  const hostMetrics = (live && live.host_metrics) || {};
+
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} alignItems={{ xs: "flex-start", sm: "center" }}>
+        <Box>
+          <Typography component="h2" variant="h6">Live network · 1 s</Typography>
+          <Typography variant="caption" color="text.secondary">
+            Host-side sampler: kernel counters, iw station dump, nmcli state, and a bounded gateway ping. No packet capture, no payloads.
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }} alignItems="center">
+          <Chip size="small" variant="outlined" label="live.json" />
+          <Chip size="small" color={!available ? "default" : stale ? "warning" : "success"}
+            label={!live ? "waiting" : !available ? "offline" : stale ? "stale" : "live"} />
+          {available && <Chip size="small" variant="outlined" label={`age ${live.age_ms ?? "?"} ms`} />}
+          {available && <Chip size="small" variant="outlined" label={`updated ${fmtClock(live.ts_ms)}`} />}
+        </Stack>
+      </Stack>
+
+      {!available && (
+        <Alert severity={error ? "warning" : "info"} sx={{ mt: 1.25 }}>
+          {error || (live && live.error) || "Starting live sampler…"} — run{" "}
+          <code>python3 scripts/maintenance/net-live.py --once</code> or enable{" "}
+          <code>net-live.service</code>.
+        </Alert>
+      )}
+
+      {available && (
+        <>
+          {stale && (
+            <Alert severity="warning" sx={{ mt: 1.25, mb: 0.5 }}>
+              Live snapshot is stale ({live.age_ms ?? "?"} ms old). Check <code>systemctl --user status net-live.service</code>.
+            </Alert>
+          )}
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
+            {ifaces.map((item) => {
+              const mbps = item.rx_bps != null || item.tx_bps != null
+                ? (Number(item.rx_bps || 0) + Number(item.tx_bps || 0)) / 1e6 : null;
+              const fields = [
+                ["signal", item.signal_dbm != null ? `${fmtNum(item.signal_dbm, 0)} dBm` : "—"],
+                ["tx bitrate", item.tx_bitrate_mbps != null ? `${fmtNum(item.tx_bitrate_mbps, 1)} Mbps` : "—"],
+                ["throughput", mbps != null ? `${fmtNum(mbps, 2)} Mbps` : "—"],
+                ["rx / tx pkt", item.rx_pps != null ? `${fmtNum(item.rx_pps, 1)} / ${fmtNum(item.tx_pps, 1)} pps` : "—"],
+                ["retries / failed", `${item.tx_retries ?? "—"} / ${item.tx_failed ?? "—"}`],
+                ["beacon loss", item.beacon_loss != null ? String(item.beacon_loss) : "—"],
+                ["rx drop delta", item.rx_drop_delta != null ? String(item.rx_drop_delta) : "—"],
+                ["tx drop delta", item.tx_drop_delta != null ? String(item.tx_drop_delta) : "—"],
+                ["power save", item.power_save || "—"],
+              ];
+              return (
+                <Card key={item.iface}>
+                  <CardContent sx={{ p: 1.75, "&:last-child": { pb: 1.5 } }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                      <Typography component="h3" variant="h6" sx={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
+                        {item.iface}
+                      </Typography>
+                      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+                        <Chip size="small" variant="outlined" color={item.connected ? "success" : "error"}
+                          label={item.state || (item.connected ? "connected" : "down")} />
+                        <Chip size="small" variant="outlined" color={item.gw_up ? "success" : "error"}
+                          label={item.gw_up ? `gw ${fmtNum(item.rtt_ms, 1)} ms` : "gw down"} />
+                      </Stack>
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary">
+                      {item.ssid || "no SSID"} · {item.connection || "no profile"}
+                      {item.freq_mhz ? ` · ${fmtNum(item.freq_mhz, 0)} MHz` : ""}
+                      {item.gw ? ` · gw ${item.gw}` : ""}
+                    </Typography>
+                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(3,minmax(0,1fr))" }, gap: 1, mt: 1.25 }}>
+                      {fields.map(([label, value]) => (
+                        <Box key={label} sx={{ minWidth: 0 }}>
+                          <Typography variant="caption" color="text.secondary" component="div">{label}</Typography>
+                          <Typography variant="body2" sx={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, wordBreak: "break-word" }}>
+                            {value}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </Box>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1.5, flexWrap: "wrap" }}>
+            <Chip size="small" variant="outlined" label={`host ${live.host || "?"}`} />
+            <Chip size="small" variant="outlined" label={`load1 ${fmtNum(hostMetrics.load1, 2)}`} />
+            <Chip size="small" variant="outlined" label={`io_full ${fmtNum(hostMetrics.io_full, 2)}%`} />
+            <Chip size="small" variant="outlined" label={`mem ${fmtGB(hostMetrics.mem_avail_kb)}`} />
+            <Chip size="small" variant="outlined" label={`swap ${fmtGB(hostMetrics.swap_used_kb)}`} />
+            <Chip size="small" variant="outlined" label={`D-state ${hostMetrics.dstate ?? "—"}`} />
+          </Stack>
+          {history.length < 2 ? (
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
+              Collecting live samples…
+            </Typography>
+          ) : (
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
+              <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
+                rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
+                formatValue={(v) => fmtNum(v, 0) + " dBm"} />
+              <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
+                rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
+                formatValue={(v) => fmtNum(v, 1) + " ms"} />
+              <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
+                rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
+                formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
+            </Box>
+          )}
+        </>
+      )}
+    </Box>
   );
 }
 
@@ -459,6 +665,8 @@ export default function Network() {
           </Button>
         </Stack>
       </Stack>
+
+      <LiveSection theme={theme} dbIfaceNames={ifaceNames} />
 
       {state.error && (
         <Alert severity="warning" sx={{ mb: 2 }}>Network API error: {state.error} (retrying in 5 s)</Alert>
