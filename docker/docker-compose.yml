@@ -27,8 +27,8 @@ services:
     tty: true
     working_dir: /workspace
     volumes:
-      - ..:/workspace
-      - ../data/opencode:/home/node/.local/share/opencode
+      - ..:/workspace:z
+      - ../data/opencode:/home/node/.local/share/opencode:z
       - /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/notes:/workspace/notes:ro
     env_file:
       - ../.env.local
@@ -62,8 +62,8 @@ services:
       - "4096"
       - "5099"
     volumes:
-      - ..:/workspace
-      - ../data/opencode:/home/node/.local/share/opencode
+      - ..:/workspace:z
+      - ../data/opencode:/home/node/.local/share/opencode:z
     env_file:
       - ../.env.local
     environment:
@@ -115,8 +115,8 @@ services:
       - "5099:5099"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./certs:/certs:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - ./certs:/certs:ro,z
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
