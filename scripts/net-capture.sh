@@ -53,9 +53,8 @@ main() {
     repo="$(cd "$(dirname "$0")/.." && pwd)"
     ts=$(date -u +%Y%m%dT%H%M%SZ)
     mkdir -p "$repo/logs"
-    capdir="$repo/logs/netcap-${host//[^A-Za-z0-9.-]/_}-${port}-${ts}.d"
+    capdir=$(mktemp -d "${TMPDIR:-/tmp}/netcap.XXXXXX") || { printf 'FAIL: mktemp failed\n'; return 2; }
     cap="$capdir/netcap-${host//[^A-Za-z0-9.-]/_}-${port}-${ts}.pcap"
-    mkdir -p "$capdir"
     if id tcpdump >/dev/null; then
         chown "$(id -u tcpdump):$(id -g tcpdump)" "$capdir" 2>&1 || true
         chmod 750 "$capdir" 2>&1 || true
@@ -85,10 +84,15 @@ main() {
         if [ -n "${SUDO_UID:-}" ]; then
             chown "${SUDO_UID}:${SUDO_GID:-${SUDO_UID}}" "$repo/logs/$base" 2>&1 || true
         fi
+        chmod 640 "$repo/logs/$base" 2>&1 || true
         [ -z "$moved" ] && moved="$repo/logs/$base"
     done
     rmdir "$capdir" 2>&1 || true
-    [ -n "$moved" ] && cap="$moved"
+    if [ -z "$moved" ]; then
+        printf 'FAIL: tcpdump produced no capture file (exit=%s)\n' "$rc"
+        return 1
+    fi
+    cap="$moved"
     printf -- '--- done: %s (tcpdump exit=%s) ---\n' "$cap" "$rc"
     printf 'next: ./scripts/net-rst.sh %s\n' "$cap"
     return 0

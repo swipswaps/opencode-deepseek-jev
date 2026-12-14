@@ -14,14 +14,26 @@
 #
 set -o pipefail
 
-usage() { printf 'usage: %s FILE.pcap\n' "$0"; }
+usage() { printf 'usage: %s [FILE.pcap]\n' "$0"; }
 
 main() {
-    if [ $# -ne 1 ]; then
+    local f repo p
+    if [ $# -gt 1 ]; then
         usage >&2
         return 2
     fi
-    local f="$1"
+    if [ $# -eq 0 ]; then
+        repo="$(cd "$(dirname "$0")/.." && pwd)"
+        f=""
+        for p in "$repo"/logs/netcap-*.pcap; do
+            [ -f "$p" ] || continue
+            if [ -z "$f" ] || [ "$p" -nt "$f" ]; then f="$p"; fi
+        done
+        [ -n "$f" ] || { printf 'FAIL: no pcap in %s/logs; run net-capture.sh first\n' "$repo"; return 2; }
+        printf 'using newest capture: %s\n' "$f"
+    else
+        f="$1"
+    fi
     [ -f "$f" ] || { printf 'FAIL: not a file: %s\n' "$f"; return 2; }
     [ -r "$f" ] || { printf 'FAIL: not readable: %s\n' "$f"; return 2; }
     command -v tcpdump >/dev/null || { printf 'FAIL: tcpdump not installed\n'; return 2; }
