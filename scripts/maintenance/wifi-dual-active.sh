@@ -37,8 +37,12 @@ iface_state() { nmcli -t -f DEVICE,STATE device status 2>&1 | awk -F: -v d="$1" 
 sysctl_content() {
     printf 'net.ipv4.conf.all.ignore_routes_with_linkdown = 1\n'
     printf 'net.ipv6.conf.all.ignore_routes_with_linkdown = 1\n'
+    printf 'net.ipv4.conf.default.ignore_routes_with_linkdown = 1\n'
+    printf 'net.ipv6.conf.default.ignore_routes_with_linkdown = 1\n'
     printf 'net.ipv4.conf.all.arp_ignore = 1\n'
     printf 'net.ipv4.conf.all.arp_announce = 2\n'
+    printf 'net.ipv4.conf.default.arp_ignore = 1\n'
+    printf 'net.ipv4.conf.default.arp_announce = 2\n'
 }
 
 preflight() {
@@ -68,19 +72,20 @@ apply() {
     systemctl disable --now wifi-selfheal.service 2>&1 || true
     nmcli connection modify "$INT_CONN" \
         connection.autoconnect yes connection.autoconnect-retries 0 \
-        ipv4.never-default yes ipv4.route-metric 50 ipv4.dhcp-timeout 15 || return 1
+        ipv4.never-default yes ipv4.route-metric 50 ipv4.dhcp-timeout 15 \
+        ipv6.never-default yes ipv6.route-metric 50 || return 1
     if ! nmcli connection up "$INT_CONN" ifname "$INT_IF"; then
         log "dual-active: b43 did not connect; keeping USB only"
-        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 || true
+        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 ipv6.never-default yes ipv6.route-metric 100 || true
         return 1
     fi
     for i in $(seq 1 20); do [ -n "$(iface_ip "$INT_IF")" ] && break; sleep 1; done
     if ! ping -I "$INT_IF" -c 5 -i 0.3 -W 1 "$GATEWAY"; then
         log "dual-active: b43 did not pass the gateway ping; keeping USB only"
-        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 || true
+        nmcli connection modify "$INT_CONN" ipv4.never-default yes ipv4.route-metric 100 ipv6.never-default yes ipv6.route-metric 100 || true
         return 1
     fi
-    nmcli connection modify "$INT_CONN" ipv4.never-default no ipv4.route-metric 50 || true
+    nmcli connection modify "$INT_CONN" ipv4.never-default no ipv4.route-metric 50 ipv6.never-default no ipv6.route-metric 50 || true
     nmcli connection up "$INT_CONN" ifname "$INT_IF" || true
     sleep 1
     if ! ip route show default 2>&1 | grep -q "dev $INT_IF"; then
@@ -90,7 +95,8 @@ apply() {
     log "dual-active: b43 is primary; adding USB as the instant backup"
     nmcli connection modify "$USB_CONN" \
         connection.autoconnect yes connection.autoconnect-retries 0 \
-        ipv4.never-default no ipv4.route-metric 100 ipv4.dhcp-timeout 15 || return 1
+        ipv4.never-default no ipv4.route-metric 100 ipv4.dhcp-timeout 15 \
+        ipv6.never-default no ipv6.route-metric 100 || return 1
     if [ "$(iface_state "$USB_IF")" = connected ]; then
         nmcli connection up "$USB_CONN" ifname "$USB_IF" || log "WARN: could not reapply USB metric"
     else
@@ -112,8 +118,17 @@ rollback() {
     log "rollback: restore b43 primary / USB standby and selfheal"
     rm -f "$SYSCTL_FILE" || true
     sysctl --system || true
-    nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no ipv4.route-metric 50 || true
-    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes ipv4.route-metric 100 || true
+    sysctl -w \
+        net.ipv4.conf.all.ignore_routes_with_linkdown=0 \
+        net.ipv6.conf.all.ignore_routes_with_linkdown=0 \
+        net.ipv4.conf.default.ignore_routes_with_linkdown=0 \
+        net.ipv6.conf.default.ignore_routes_with_linkdown=0 \
+        net.ipv4.conf.all.arp_ignore=0 \
+        net.ipv4.conf.all.arp_announce=0 \
+        net.ipv4.conf.default.arp_ignore=0 \
+        net.ipv4.conf.default.arp_announce=0 || true
+    nmcli connection modify "$INT_CONN" connection.autoconnect yes ipv4.never-default no ipv4.route-metric 50 ipv6.never-default no ipv6.route-metric 50 || true
+    nmcli connection modify "$USB_CONN" connection.autoconnect no ipv4.never-default yes ipv4.route-metric 100 ipv6.never-default yes ipv6.route-metric 100 || true
     nmcli device disconnect "$USB_IF" || true
     systemctl enable --now wifi-selfheal.service 2>&1 || true
     log "rollback: done"
