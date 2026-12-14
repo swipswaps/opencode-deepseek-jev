@@ -16,15 +16,16 @@ say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log() { say "[$(ts)] $*"; }
 
+main() {
 say "=== OpenCode bootstrap $(ts) ==="
 if [ ! -f "$INSTALL" ]; then
     say "FAIL: payload not mounted at $PAYLOAD"
     say "mount: sudo mkdir -p /mnt/nvme && sudo mount -o subvol=@opencode /dev/disk/by-uuid/b481d3f6-a121-491b-a19e-fb6d31b78c9b /mnt/nvme"
-    exit 1
+    return 1
 fi
 if ! bash "$INSTALL" --apply; then
     say "FAIL: install-opencode-jev.sh --apply returned non-zero"
-    exit 1
+    return 1
 fi
 
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:$PATH"
@@ -47,3 +48,5 @@ say "launcher: $HOME/Desktop/OpenCode.desktop"
 say ""
 say "READY. Launch OpenCode on the desktop, or run: opencode"
 say "Use /sessions or Ctrl+X then L for Switch session."
+}
+main "$@"
