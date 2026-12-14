@@ -57,7 +57,15 @@ Existing files are backed up by the installer.
      cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
      ~/.opencode/bin/opencode
 
-   The session list should be the same database as Fedora 43.
+   The session list should be the same database as Fedora 43 (207 sessions).
+   Use /sessions or Ctrl+X then L; the command palette (Ctrl+P) shows
+   "Switch session". If it is missing, you are running a different opencode:
+     command -v opencode
+     sha256sum "$(command -v opencode)" ~/.opencode/bin/opencode
+     # copied binary: 77b2cfe4b97df6f15c3673b22100b9f79c711f25ecb9bf513bb82526b15d24fa
+     readlink -f ~/.local/share/opencode   # must be /mnt/nvme/opencode-data
+     sqlite3 /mnt/nvme/opencode-data/opencode.db 'select count(*) from session;'
+   Launch "OpenCode (jev)" on the desktop or ~/.local/bin/opencode-jev.
 
 5. IF THE INSTALLER FAILS
    - "database not found":

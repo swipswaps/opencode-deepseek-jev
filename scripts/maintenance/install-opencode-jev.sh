@@ -62,15 +62,43 @@ ensure_wifi() {
     nmcli radio wifi on || true
     nmcli -f DEVICE,TYPE,STATE dev status 2>&1 | grep -iE 'wifi|wlan|wlp' || true
 }
-copy_guide() {
-    local desk=""
+xdg_desktop() {
+    local d=""
     if command -v xdg-user-dir > /dev/null; then
-        desk=$(xdg-user-dir DESKTOP 2>&1)
+        d=$(xdg-user-dir DESKTOP 2>&1)
     fi
-    [ -n "$desk" ] || desk="$HOME/Desktop"
+    [ -n "$d" ] || d="$HOME/Desktop"
+    printf '%s' "$d"
+}
+copy_guide() {
+    local desk
+    desk=$(xdg_desktop)
     mkdir -p "$desk" || return 1
     cp "$PAYLOAD/GUIDE.txt" "$desk/OPENCODE-INSTALL.txt" || return 1
     log "guide: $desk/OPENCODE-INSTALL.txt"
+}
+install_launchers() {
+    local desk
+    mkdir -p "$HOME/.local/bin" || return 1
+    cat > "$HOME/.local/bin/opencode-jev" <<EOF
+#!/usr/bin/env bash
+cd "$REPO_DIR" || exit 1
+exec "$BIN_DIR/opencode" "\$@"
+EOF
+    chmod 0755 "$HOME/.local/bin/opencode-jev" || return 1
+    desk=$(xdg_desktop)
+    mkdir -p "$desk" || return 1
+    cat > "$desk/OpenCode-jev.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=OpenCode (jev)
+Comment=OpenCode with the shared Fedora 43 database
+Exec=$HOME/.local/bin/opencode-jev
+Terminal=true
+Icon=utilities-terminal
+EOF
+    chmod 0755 "$desk/OpenCode-jev.desktop" || true
+    log "launcher: $desk/OpenCode-jev.desktop"
 }
 plan() {
     say "=== install-opencode-jev plan $(ts) ==="
@@ -175,8 +203,10 @@ apply() {
     [ -f "$REPO_DIR/opencode.json" ] || fail "repo opencode.json missing"
     [ -f "$DATA_DIR/opencode.db" ] || fail "database missing"
     copy_guide || log "WARN: could not copy the desktop guide"
+    install_launchers || log "WARN: could not install the OpenCode launchers"
     timeout 15 "$BIN_DIR/opencode" --version 2>&1 || say "version check timed out (binary is installed)"
     say "READY: cd $REPO_DIR && $BIN_DIR/opencode"
+    say "LAUNCHER: OpenCode (jev) on the desktop, or ~/.local/bin/opencode-jev"
     say "GUIDE: the installer copied OPENCODE-INSTALL.txt to your desktop"
     say "WARNING: do not run Fedora 43 and Fedora 45 against this database simultaneously."
     return 0
