@@ -24,9 +24,10 @@ Existing files are backed up by the installer.
    If the database is listed, continue. If not, stop and check the mount.
 
 2. PREREQUISITES
-   The installer installs git and nodejs if they are missing (it uses sudo).
-   If dnf is unavailable, install them yourself:
-     sudo dnf install -y git nodejs
+   git is optional: the installer uses repo.tar.gz when git is absent.
+   The installer tries to install nodejs if missing (sudo, needs network).
+   If dnf is unavailable, install it yourself:
+     sudo dnf install -y nodejs
 
 3. INSPECT AND INSTALL
    Either double-click "Install OpenCode (Fedora 45)" on this desktop,
@@ -76,6 +77,14 @@ Existing files are backed up by the installer.
    - permission denied despite correct ownership (SELinux):
        sudo restorecon -Rv /mnt/nvme/opencode-data \
          ~/.opencode ~/.config/opencode ~/.cache/opencode
+   - /mnt/nvme mounted read-only:
+       sudo mount -o remount,rw /mnt/nvme
+   - no WiFi on Fedora 45:
+       the payload does not include the Broadcom driver. Use Ethernet or
+       USB tethering, or install akmod-wl/broadcom-wl from a local RPM.
+       OpenCode cannot reach its model without a network path.
+   - git is missing but tar works:
+       the installer extracts repo.tar.gz; git history is not present.
 
 6. ROLLBACK
    The installer wrote *.bak.<timestamp> next to each replaced path:

@@ -39,7 +39,7 @@ backup() {
 }
 verify_payload() {
     local p
-    for p in opencode opencode-jev.bundle config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag GUIDE.txt; do
+    for p in opencode opencode-jev.bundle repo.tar.gz config/opencode.jsonc config/package.json config/node_modules cache/opencode rag/production-local-rag GUIDE.txt; do
         [ -e "$PAYLOAD/$p" ] || fail "payload missing $p"
     done
 }
@@ -77,17 +77,15 @@ apply() {
         fi
     fi
     if [ "$DEPS" -eq 1 ]; then
-        if ! command -v git >/dev/null 2>&1; then
-            log "installing git (required)"
-            sudo dnf install -y git || { fail "git install failed"; return 1; }
-        fi
         if ! command -v node >/dev/null 2>&1; then
             log "installing nodejs (repo-tools MCP)"
             sudo dnf install -y nodejs || log "WARN: nodejs install failed; OpenCode still runs without MCP"
         fi
     else
-        command -v git >/dev/null 2>&1 || { fail "git is required: sudo dnf install -y git"; return 1; }
         command -v node >/dev/null 2>&1 || log "WARN: node is missing; repo-tools MCP needs it"
+    fi
+    if ! command -v git >/dev/null 2>&1 && ! command -v tar >/dev/null 2>&1; then
+        fail "git or tar is required"; return 1
     fi
     if [ ! -f "$DATA_DIR/opencode.db" ] && [ -e "/dev/disk/by-uuid/$DATA_UUID" ]; then
         log "mounting $DATA_DIR"
@@ -126,10 +124,16 @@ apply() {
     backup "$HOME/.cache/opencode" || return 1
     cp -a "$PAYLOAD/cache/opencode" "$HOME/.cache/" || return 1
 
-    log "clone repo -> $REPO_DIR"
+    log "install repo -> $REPO_DIR"
     mkdir -p "$(dirname "$REPO_DIR")" || return 1
     backup "$REPO_DIR" || return 1
-    git clone -b "$BRANCH" "$PAYLOAD/opencode-jev.bundle" "$REPO_DIR" || return 1
+    if command -v git >/dev/null 2>&1; then
+        git clone -b "$BRANCH" "$PAYLOAD/opencode-jev.bundle" "$REPO_DIR" || return 1
+    else
+        mkdir -p "$REPO_DIR" || return 1
+        tar -xzf "$PAYLOAD/repo.tar.gz" -C "$REPO_DIR" || return 1
+        log "git absent; extracted repo.tar.gz snapshot (no git history)"
+    fi
 
     log "install RAG reference -> $RAG_DIR"
     mkdir -p "$(dirname "$RAG_DIR")" || return 1
