@@ -506,6 +506,42 @@
     ]
   },
   {
+    "id": "network-settings",
+    "title": "DB-managed network settings",
+    "where": "host",
+    "purpose": "SQLite settings table in the shared syswatch DB (/mnt/nvme/syswatch/syswatch.db): wifi.ssid/bssid/band/powersave/metrics/ifaces and nebula lighthouse/query settings. Non-secret policy only; init seeds defaults; self-test offline.",
+    "commands": [
+      "python3 scripts/maintenance/network-settings.py init",
+      "python3 scripts/maintenance/network-settings.py list",
+      "python3 scripts/maintenance/network-settings.py get wifi.bssid",
+      "python3 scripts/maintenance/network-settings.py set wifi.metric_step 50",
+      "python3 scripts/maintenance/network-settings.py --self-test"
+    ]
+  },
+  {
+    "id": "wifi-reconcile",
+    "title": "Hardware-agnostic Wi-Fi profile reconcile",
+    "where": "host",
+    "purpose": "Discovers every Wi-Fi radio, binds NetworkManager profiles by permanent MAC (not interface name), ranks PCIe/M.2 before USB, assigns metrics from DB settings, clones a template for new adapters, and verifies/activates each link.",
+    "commands": [
+      "python3 scripts/maintenance/wifi-reconcile.py --plan",
+      "python3 scripts/maintenance/wifi-reconcile.py --apply",
+      "python3 scripts/maintenance/wifi-reconcile.py --self-test"
+    ]
+  },
+  {
+    "id": "nebula-roam-tune",
+    "title": "Nebula Tailnet-pinned roaming tune",
+    "where": "host",
+    "purpose": "Pins /etc/nebula/config.yml static_host_map to the lighthouse Tailnet endpoint, sets handshakes query/try intervals and punchy.respond from DB settings, validates with nebula -test, backs up, restarts, with rollback and offline self-test.",
+    "commands": [
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --plan",
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --apply",
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --rollback",
+      "python3 scripts/maintenance/nebula-roam-tune.py --self-test"
+    ]
+  },
+  {
     "id": "wifi-deploy",
     "title": "One-shot WiFi deploy",
     "where": "host",
