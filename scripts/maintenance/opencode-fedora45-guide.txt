@@ -30,10 +30,11 @@ Existing files are backed up by the installer.
      sudo dnf install -y nodejs
 
 3. INSPECT AND INSTALL
-   Either double-click "Install OpenCode (Fedora 45)" on this desktop,
-   or run:
-     bash /mnt/nvme/opencode-install/install-opencode-jev.sh --plan
-     bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
+   Double-click "Install OpenCode (Fedora 45)" on this desktop. It runs
+   bootstrap-opencode-f45.sh, which installs, fixes ownership/PATH, and
+   prints the resolved opencode path, hash, data path, and session count.
+   If the launcher is missing:
+     bash /mnt/nvme/opencode-install/bootstrap-opencode-f45.sh
 
    --apply mounts /mnt/nvme if needed, installs missing git/nodejs,
    installs OpenCode, the plugin cache, the repo, and the RAG tree, and

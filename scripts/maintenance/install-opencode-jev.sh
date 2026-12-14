@@ -116,6 +116,15 @@ EOF
     make_user_writable "$desk/OpenCode.desktop"
     make_user_writable "$desk/OpenCode-jev.desktop"
     make_user_writable "$desk/Install-OpenCode.desktop"
+    cat > "$desk/Install-OpenCode.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Install OpenCode (Fedora 45)
+Comment=Install, verify, and prepare the OpenCode launchers
+Exec=bash -c 'sudo mkdir -p /mnt/nvme; sudo mount -o subvol=@opencode /dev/disk/by-uuid/b481d3f6-a121-491b-a19e-fb6d31b78c9b /mnt/nvme; bash /mnt/nvme/opencode-install/bootstrap-opencode-f45.sh; echo; read -r -p "Press Enter to close"'
+Terminal=true
+Icon=utilities-terminal
+EOF
     cat > "$desk/OpenCode.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -134,8 +143,8 @@ Exec=$HOME/.local/bin/opencode-jev
 Terminal=true
 Icon=utilities-terminal
 EOF
-    chmod 0755 "$desk/OpenCode.desktop" "$desk/OpenCode-jev.desktop" || true
-    log "launcher: $desk/OpenCode.desktop (opencode -> $BIN_DIR/opencode)"
+    chmod 0755 "$desk/Install-OpenCode.desktop" "$desk/OpenCode.desktop" "$desk/OpenCode-jev.desktop" || true
+    log "launchers: $desk/Install-OpenCode.desktop, $desk/OpenCode.desktop (opencode -> $BIN_DIR/opencode)"
 }
 plan() {
     say "=== install-opencode-jev plan $(ts) ==="
