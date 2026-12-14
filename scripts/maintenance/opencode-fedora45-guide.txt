@@ -85,6 +85,9 @@ Existing files are backed up by the installer.
    - permission denied despite correct ownership (SELinux):
        sudo restorecon -Rv /mnt/nvme/opencode-data \
          ~/.opencode ~/.config/opencode ~/.cache/opencode
+   - desktop launcher permission denied (root-owned from the placement script):
+       sudo chown -R "$(id -u):$(id -g)" ~/Desktop
+       bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
    - /mnt/nvme mounted read-only:
        sudo mount -o remount,rw /mnt/nvme
    - WiFi connected but no internet/default route:

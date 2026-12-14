@@ -79,16 +79,25 @@ xdg_desktop() {
     [ -n "$d" ] || d="$HOME/Desktop"
     printf '%s' "$d"
 }
+make_user_writable() {
+    local p="$1"
+    [ -e "$p" ] || return 0
+    [ -w "$p" ] && return 0
+    sudo chown "$(id -u):$(id -g)" "$p" || true
+}
 copy_guide() {
     local desk
     desk=$(xdg_desktop)
     mkdir -p "$desk" || return 1
+    make_user_writable "$desk"
+    make_user_writable "$desk/OPENCODE-INSTALL.txt"
     cp "$PAYLOAD/GUIDE.txt" "$desk/OPENCODE-INSTALL.txt" || return 1
     log "guide: $desk/OPENCODE-INSTALL.txt"
 }
 install_launchers() {
     local desk
     mkdir -p "$HOME/.local/bin" || return 1
+    make_user_writable "$HOME/.local/bin/opencode-jev"
     cat > "$HOME/.local/bin/opencode-jev" <<EOF
 #!/usr/bin/env bash
 cd "$REPO_DIR" || cd "$HOME"
@@ -97,6 +106,9 @@ EOF
     chmod 0755 "$HOME/.local/bin/opencode-jev" || return 1
     desk=$(xdg_desktop)
     mkdir -p "$desk" || return 1
+    make_user_writable "$desk"
+    make_user_writable "$desk/OpenCode-jev.desktop"
+    make_user_writable "$desk/Install-OpenCode.desktop"
     cat > "$desk/OpenCode-jev.desktop" <<EOF
 [Desktop Entry]
 Type=Application

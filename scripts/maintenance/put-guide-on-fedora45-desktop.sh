@@ -63,14 +63,19 @@ place_in_home() {
     fi
     [ -n "$dest" ] || dest="$h/Desktop"
     mkdir -p "$dest" || return 1
+    local uid gid
+    uid=$(stat -c %u "$h" 2>&1)
+    gid=$(stat -c %g "$h" 2>&1)
+    chown "$uid:$gid" "$dest" 2>&1 || true
     if [ -f "$dest/OPENCODE-INSTALL.txt" ]; then
         cp -a "$dest/OPENCODE-INSTALL.txt" "$dest/OPENCODE-INSTALL.txt.bak.$(date +%Y%m%d-%H%M%S)" 2>&1 || true
     fi
     cp -a "$SRC_GUIDE" "$dest/OPENCODE-INSTALL.txt" || return 1
     launcher > "$dest/Install-OpenCode.desktop" || true
     launcher_opencode > "$dest/OpenCode-jev.desktop" || true
+    chown "$uid:$gid" "$dest/OPENCODE-INSTALL.txt" "$dest/Install-OpenCode.desktop" "$dest/OpenCode-jev.desktop" 2>&1 || true
     chmod 0755 "$dest/Install-OpenCode.desktop" "$dest/OpenCode-jev.desktop" 2>&1 || true
-    log "placed guide + install/OpenCode launchers on $dest"
+    log "placed guide + install/OpenCode launchers on $dest (owner $uid:$gid)"
     return 0
 }
 apply() {
