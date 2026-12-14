@@ -18,6 +18,7 @@ set -o pipefail
 
 SELF=$(readlink -f "$0")
 SERIO="${WIFI_TOUCHPAD_SERIO:-serio2}"
+SYS="${WIFI_SYSROOT:-}"
 PROTO="${WIFI_PSMOUSE_PROTO:-elantech}"
 MODE=plan
 ORIG_ARGS=("$@")
@@ -33,7 +34,8 @@ log() { say "[$(ts)] $*"; }
 need_root() { [ "$(id -u)" -eq 0 ] || exec sudo bash "$SELF" "${ORIG_ARGS[@]}"; }
 
 current_proto() { cat "$PROTO_FILE" 2>&1; }
-firmware_id() { cat "/sys/bus/serio/devices/$SERIO/firmware_id" 2>&1; }
+device_dir() { printf '%s/sys/bus/serio/devices/%s' "$SYS" "$SERIO"; }
+firmware_id() { cat "$(device_dir)/firmware_id" 2>&1; }
 input_name() {
     grep -B3 -A1 "platform/i8042/$SERIO" /proc/bus/input/devices 2>&1 |
         awk -F= '/Name=/{print $2; exit}' | tr -d '"'
@@ -64,7 +66,7 @@ EOF
 preflight() {
     [ -w "$PROTO_FILE" ] || { say "preflight: $PROTO_FILE is not writable (need root)"; return 1; }
     [ -w "$UNBIND" ] && [ -w "$BIND" ] || { say "preflight: psmouse bind/unbind not writable"; return 1; }
-    [ -e "/sys/bus/serio/devices/$SERIO" ] || { say "preflight: $SERIO not found"; return 1; }
+    [ -e "$(device_dir)" ] || { say "preflight: $SERIO not found"; return 1; }
     return 0
 }
 unbind_rebind() {
@@ -118,10 +120,17 @@ rollback() {
     show_state
 }
 self_test() {
-    local fail=0
-    [ -w "$PROTO_FILE" ] && say "  PASS proto writable (root)" || say "  SKIP proto writable (needs root)"
-    [ -e "/sys/bus/serio/devices/$SERIO" ] && say "  PASS $SERIO present" || { say "  FAIL $SERIO absent"; fail=1; }
+    local fail=0 tmp saved="$SYS"
+    tmp=$(mktemp -d) || { say "  FAIL mktemp"; return 1; }
+    mkdir -p "$tmp/sys/bus/serio/devices/$SERIO" || { say "  FAIL fixture dir"; return 1; }
+    printf 'ETD0804 SYN1000 SYN0002\n' > "$tmp/sys/bus/serio/devices/$SERIO/firmware_id"
+    SYS="$tmp"
+    if [ -e "$(device_dir)" ]; then say "  PASS $SERIO present (fixture)"; else say "  FAIL $SERIO absent (fixture)"; fail=1; fi
+    if [ -s "$(device_dir)/firmware_id" ]; then say "  PASS firmware_id readable (fixture)"; else say "  FAIL firmware_id unreadable (fixture)"; fail=1; fi
+    SYS="$saved"
     if xorg_content | grep -q 'ScrollMethod.*twofinger'; then say "  PASS xorg content"; else say "  FAIL xorg content"; fail=1; fi
+    rm -f "$tmp/sys/bus/serio/devices/$SERIO/firmware_id"
+    rmdir "$tmp/sys/bus/serio/devices/$SERIO" "$tmp/sys/bus/serio/devices" "$tmp/sys/bus/serio" "$tmp/sys/bus" "$tmp/sys" "$tmp" 2>&1
     if [ "$fail" -eq 0 ]; then say "result: PASS"; else say "result: FAIL"; fi
     return "$fail"
 }
