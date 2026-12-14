@@ -60,6 +60,15 @@ ensure_wifi() {
     printf 'blacklist wl\n' | sudo tee /etc/modprobe.d/blacklist-wl.conf
     sudo modprobe rtl8188ee || log "WARN: modprobe rtl8188ee failed"
     nmcli radio wifi on || true
+    if ! ip route show default 2>&1 | grep -q 'default'; then
+        local wifi_conn
+        wifi_conn=$(nmcli -t -f NAME,TYPE connection show 2>&1 | awk -F: '$2=="802-11-wireless" { print $1; exit }')
+        if [ -n "$wifi_conn" ]; then
+            log "no default route; enabling $wifi_conn"
+            sudo nmcli connection modify "$wifi_conn" ipv4.never-default no connection.autoconnect yes || log "WARN: could not enable $wifi_conn"
+            sudo nmcli connection up "$wifi_conn" || log "WARN: could not activate $wifi_conn"
+        fi
+    fi
     nmcli -f DEVICE,TYPE,STATE dev status 2>&1 | grep -iE 'wifi|wlan|wlp' || true
 }
 xdg_desktop() {
@@ -82,7 +91,7 @@ install_launchers() {
     mkdir -p "$HOME/.local/bin" || return 1
     cat > "$HOME/.local/bin/opencode-jev" <<EOF
 #!/usr/bin/env bash
-cd "$REPO_DIR" || exit 1
+cd "$REPO_DIR" || cd "$HOME"
 exec "$BIN_DIR/opencode" "\$@"
 EOF
     chmod 0755 "$HOME/.local/bin/opencode-jev" || return 1

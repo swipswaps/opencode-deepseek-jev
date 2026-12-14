@@ -87,6 +87,10 @@ Existing files are backed up by the installer.
          ~/.opencode ~/.config/opencode ~/.cache/opencode
    - /mnt/nvme mounted read-only:
        sudo mount -o remount,rw /mnt/nvme
+   - WiFi connected but no internet/default route:
+       nmcli connection modify "<profile>" ipv4.never-default no connection.autoconnect yes
+       nmcli connection up "<profile>"
+       The installer does this automatically when it finds no default route.
    - no WiFi on Fedora 45:
        this laptop uses the Realtek RTL8188EE, driver rtl8188ee (in the
        kernel), firmware rtl8188efw.bin. The installer loads rtl8188ee,
