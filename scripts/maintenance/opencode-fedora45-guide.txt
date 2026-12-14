@@ -65,7 +65,10 @@ Existing files are backed up by the installer.
      # copied binary: 77b2cfe4b97df6f15c3673b22100b9f79c711f25ecb9bf513bb82526b15d24fa
      readlink -f ~/.local/share/opencode   # must be /mnt/nvme/opencode-data
      sqlite3 /mnt/nvme/opencode-data/opencode.db 'select count(*) from session;'
-   Launch "OpenCode (jev)" on the desktop or ~/.local/bin/opencode-jev.
+   Launch "OpenCode" on the desktop, or run `opencode` (the installer points
+   /usr/local/bin/opencode and ~/.local/bin/opencode at the copied binary).
+   "opencode-jev" remains an explicit alias. If `command -v opencode` still
+   shows the Fedora binary, use the full path ~/.opencode/bin/opencode.
 
 5. IF THE INSTALLER FAILS
    - "database not found":
