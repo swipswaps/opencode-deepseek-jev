@@ -526,6 +526,8 @@
     "commands": [
       "python3 scripts/maintenance/wifi-reconcile.py --plan",
       "python3 scripts/maintenance/wifi-reconcile.py --apply",
+      "python3 scripts/maintenance/wifi-reconcile.py --install-timer",
+      "python3 scripts/maintenance/wifi-reconcile.py --uninstall-timer",
       "python3 scripts/maintenance/wifi-reconcile.py --self-test"
     ]
   },

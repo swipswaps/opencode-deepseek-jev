@@ -13,6 +13,8 @@ base + step * rank.
 Usage:
   python3 scripts/maintenance/wifi-reconcile.py --plan [--db PATH]
   python3 scripts/maintenance/wifi-reconcile.py --apply [--db PATH]
+  python3 scripts/maintenance/wifi-reconcile.py --install-timer
+  python3 scripts/maintenance/wifi-reconcile.py --uninstall-timer
   python3 scripts/maintenance/wifi-reconcile.py --self-test
 
 Exit: 0 ok, 1 failure, 2 usage/environment.
@@ -326,15 +328,74 @@ def self_test():
     return 0 if fails == 0 else 1
 
 
+def install_timer():
+    script = os.path.abspath(__file__)
+    unit_dir = os.path.expanduser("~/.config/systemd/user")
+    os.makedirs(unit_dir, exist_ok=True)
+    service = (
+        "[Unit]\n"
+        "Description=Reconcile Wi-Fi radios by permanent MAC\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "Nice=10\n"
+        "ExecStart=%s %s --apply\n" % (sys.executable, script)
+    )
+    timer = (
+        "[Unit]\n"
+        "Description=Run Wi-Fi reconcile every 15s\n\n"
+        "[Timer]\n"
+        "OnBootSec=20s\n"
+        "OnUnitActiveSec=15s\n"
+        "AccuracySec=1s\n"
+        "Persistent=false\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+    svc = os.path.join(unit_dir, "wifi-reconcile.service")
+    tmr = os.path.join(unit_dir, "wifi-reconcile.timer")
+    with open(svc, "w", encoding="utf-8") as f:
+        f.write(service)
+    with open(tmr, "w", encoding="utf-8") as f:
+        f.write(timer)
+    rc, out, err = run(["systemctl", "--user", "daemon-reload"])
+    rc2, out2, err2 = run(["systemctl", "--user", "enable", "--now", "wifi-reconcile.timer"])
+    rc3, out3, err3 = run(["systemctl", "--user", "is-active", "wifi-reconcile.timer"])
+    print("service=%s" % svc)
+    print("timer=%s" % tmr)
+    print("enabled=%s active=%s" % ("yes" if rc == 0 and rc2 == 0 else "no", out3.strip() or "unknown"))
+    return 0 if rc == 0 and rc2 == 0 and out3.strip() == "active" else 1
+
+
+def uninstall_timer():
+    run(["systemctl", "--user", "disable", "--now", "wifi-reconcile.timer"])
+    unit_dir = os.path.expanduser("~/.config/systemd/user")
+    for name in ("wifi-reconcile.service", "wifi-reconcile.timer"):
+        path = os.path.join(unit_dir, name)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    run(["systemctl", "--user", "daemon-reload"])
+    print("wifi-reconcile user timer removed")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--install-timer", action="store_true")
+    ap.add_argument("--uninstall-timer", action="store_true")
     ap.add_argument("--db", default="")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.install_timer:
+        return install_timer()
+    if args.uninstall_timer:
+        return uninstall_timer()
     mode = "apply" if args.apply else "plan"
     db_path = args.db or default_db()
     cfg = settings_snapshot(db_path)
