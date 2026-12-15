@@ -75,6 +75,8 @@ function toneForLevels(levels) {
 
 function buildGraph(data, live, history, lens) {
   const settings = Object.fromEntries((data?.settings || []).map((s) => [s.key, s.value]));
+  const topology = data?.topology;
+  const localMeshIp = topology?.local_mesh_ip || "";
   const liveIfaces = live?.ifaces || {};
   const snapByName = {};
   for (const item of data?.interfaces || []) snapByName[item.iface] = item;
@@ -283,18 +285,20 @@ function buildGraph(data, live, history, lens) {
   const ioStallCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "io-stall")?.count);
   const wifiDownCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "wifi-down")?.count);
   const host = {
-    id: "host", kind: "host", title: live?.host || "local host", subtitle: "network control host",
+    id: "host", kind: "host", title: live?.host || "local host",
+    subtitle: localMeshIp ? `${localMeshIp} · local host` : "network control host",
     meta: `${names.length} radios · ${ifaceNodes.filter((n) => n.tone !== "success").length} issues`,
     tone: hostLevels.length ? "warning" : "primary", levels: hostLevels,
     spark: [],
     tooltipLines: [
-      `host ${live?.host || "—"} · live ${live?.available ? "available" : "unavailable"}`,
+      `host ${live?.host || "—"}${localMeshIp ? ` · mesh_ip ${localMeshIp}` : ""} · live ${live?.available ? "available" : "unavailable"}`,
       `load1 ${fmtNum(numberOrNull(hostMetrics.load1), 2)} · IO pressure ${fmtNum(numberOrNull(hostMetrics.io_full), 2)}%`,
       `mem avail ${fmtNum((hostMetrics.mem_avail_kb || 0) / 1048576, 2)} GB · D-state ${hostMetrics.dstate ?? "—"}`,
       `interfaces ${connectedCount}/${names.length} online`,
     ],
     details: [
       ["host", live?.host || "—"],
+      ["mesh_ip", localMeshIp || "—"],
       ["live source", live?.source || "live.json"],
       ["live updated", fmtClock(live?.ts_ms)],
       ["live age", live?.age_ms != null ? `${live.age_ms} ms` : "—"],
@@ -410,9 +414,7 @@ function buildGraph(data, live, history, lens) {
     }
   }
 
-  const topology = data?.topology;
   const topoNodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
-  const localMeshIp = topology?.local_mesh_ip || "";
   const peerGroups = [];
   for (const pnode of topoNodes) {
     const ip = pnode.mesh_ip || "";
