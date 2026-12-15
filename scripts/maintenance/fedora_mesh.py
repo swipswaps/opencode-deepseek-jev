@@ -100,6 +100,33 @@ def detect_public_ip():
     return ""
 
 
+def ensure_lighthouse_firewall(port="4242/udp"):
+    if not shutil.which("firewall-cmd"):
+        return "firewall-cmd not installed (skipped)"
+    rc, out, err = run(["firewall-cmd", "--state"], timeout=5)
+    if rc != 0 or "running" not in out:
+        return "firewalld not running (skipped)"
+    rc, out, err = run(["firewall-cmd", "--get-active-zones"], timeout=5)
+    zones = []
+    for line in out.splitlines():
+        if line and not line[0].isspace():
+            zone = line.strip().split()[0]
+            if zone not in ("docker", "mesh", "trusted") and zone not in zones:
+                zones.append(zone)
+    changed = []
+    for zone in zones:
+        rc, out, err = run(["firewall-cmd", "--zone", zone, "--query-port", port], timeout=5)
+        if rc == 0:
+            continue
+        rc, out, err = run(["firewall-cmd", "--permanent", "--zone", zone, "--add-port", port], timeout=10)
+        if rc == 0:
+            changed.append(zone)
+    if changed:
+        run(["firewall-cmd", "--reload"], timeout=10)
+        return "opened %s in zone(s) %s" % (port, ",".join(changed))
+    return "already open or no LAN zone needed changes"
+
+
 def read_offer_env(path):
     offer = {}
     with open(path, encoding="utf-8") as fh:
@@ -163,10 +190,11 @@ def mint_bundle_local(node_name, mesh_ip, groups="agents,telemetry", out_dir=Non
         b64 = tgz.with_suffix(".b64")
         b64.write_text(__import__("base64").b64encode(tgz.read_bytes()).decode("ascii"), encoding="ascii")
         os.chmod(b64, 0o600)
+        firewall = ensure_lighthouse_firewall("4242/udp")
         return {"node_name": node_name, "mesh_ip": mesh_ip_arg, "groups": groups,
                 "bundle": str(tgz), "b64": str(b64),
                 "lighthouse_mesh": lighthouse_mesh, "lighthouse_lan": lighthouse_lan,
-                "lighthouse_public": lighthouse_public}
+                "lighthouse_public": lighthouse_public, "firewall": firewall}
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
