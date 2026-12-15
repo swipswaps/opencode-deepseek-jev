@@ -410,12 +410,92 @@ function buildGraph(data, live, history, lens) {
     }
   }
 
+  const topology = data?.topology;
+  const topoNodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
+  const localMeshIp = topology?.local_mesh_ip || "";
+  const peerGroups = [];
+  for (const pnode of topoNodes) {
+    const ip = pnode.mesh_ip || "";
+    if (!ip || ip === localMeshIp) continue;
+    const isLighthouse = Boolean(mesh && (ip === meshTarget || (!meshTarget && ip === "10.100.0.1")));
+    const name = pnode.name || pnode.hostname || ip;
+    const radios = Array.isArray(pnode.radios) ? pnode.radios : [];
+    let hostId;
+    let groupHost = null;
+    if (isLighthouse) {
+      hostId = mesh.id;
+      mesh.title = name;
+      mesh.subtitle = ip;
+      mesh.meta = `${pnode.online === false ? "offline" : "online"} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`;
+      if (pnode.online === false) {
+        mesh.tone = "error";
+        mesh.levels = ["bottleneck"];
+      }
+      mesh.tooltipLines = [...mesh.tooltipLines,
+        `topology node ${name} (${ip}): ${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`];
+      mesh.details = [...mesh.details,
+        ["topology", `${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`]];
+    } else {
+      hostId = `peer:${ip}`;
+      const online = pnode.online !== false;
+      groupHost = {
+        id: hostId, kind: "peer", title: name, subtitle: ip,
+        meta: `${online ? "online" : "offline"} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`,
+        tone: online ? "primary" : "error", levels: online ? [] : ["diagnostic"], spark: [],
+        connected: online,
+        tooltipLines: [
+          `node ${name} · ${ip} · ${online ? "online" : "offline"}`,
+          `hostname ${pnode.hostname || "—"}`,
+          `radios ${radios.map((r) => r.iface).join(", ") || "none"}`,
+          ...(pnode.error ? [`error ${pnode.error}`] : []),
+        ],
+        details: [
+          ["node", name], ["mesh_ip", ip], ["hostname", pnode.hostname || "—"],
+          ["online", online ? "yes" : "no"],
+          ["radios", radios.map((r) => r.iface).join(", ") || "—"],
+          ["error", pnode.error || "—"],
+        ],
+        policy: null,
+      };
+    }
+    const radioNodes = [];
+    for (const radio of radios) {
+      const iface = radio.iface || "radio";
+      const connected = Boolean(radio.connected);
+      const tone = connected ? "success" : (pnode.online === false ? "error" : "warning");
+      const signal = radio.signal_dbm != null ? fmtNum(Number(radio.signal_dbm), 0) + " dBm" : null;
+      const rtt = radio.rtt_ms != null ? fmtNum(Number(radio.rtt_ms), 1) + " ms" : null;
+      radioNodes.push({
+        id: `radio:${ip}:${iface}`, kind: "peer-radio", iface, title: iface,
+        subtitle: `${radio.state || (connected ? "connected" : "down")} · ${radio.connection || "no profile"}`,
+        meta: [signal, rtt ? `RTT ${rtt}` : null].filter(Boolean).join(" · ") || "radio",
+        tone, levels: connected ? [] : ["bottleneck"], edgeLens: connected ? "connected" : "down",
+        liveItem: null, connected, extraLine: "", spark: [], policy: null, policyLine: "",
+        tooltipLines: [
+          `${name} (${ip}) · ${iface}`,
+          `state ${radio.state || "—"} · ${connected ? "connected" : "down"}`,
+          ...(radio.connection ? [`profile ${radio.connection}`] : []),
+          ...(signal ? [`signal ${signal}`] : []),
+          ...(rtt ? [`gateway RTT ${rtt}`] : []),
+          ...(radio.power_save ? [`power save ${radio.power_save}`] : []),
+        ],
+        details: [
+          ["node", `${name} (${ip})`], ["interface", iface], ["state", radio.state || "—"],
+          ["connected", connected ? "yes" : "no"], ["connection", radio.connection || "—"],
+          ["ssid", radio.ssid || "—"], ["signal", signal || "—"],
+          ["gateway RTT", rtt || "—"], ["power save", radio.power_save || "—"],
+        ],
+      });
+    }
+    peerGroups.push({ host: groupHost, hostId, radios: radioNodes });
+  }
+
   issues.sort((a, b) => (LEVEL_RANK[a.level] ?? 9) - (LEVEL_RANK[b.level] ?? 9));
   const counts = { blocker: 0, bottleneck: 0, policy: 0, diagnostic: 0 };
   for (const issue of issues) counts[issue.level] = (counts[issue.level] || 0) + 1;
   return {
     lens, names, host, ap, gateway, mesh, meshProbed, meshUp, meshDown, meshRtt,
-    interfaces: ifaceNodes, issues, counts, connectedCount, gatewayDown, gatewayRtt, liveAvailable: Boolean(live?.available),
+    interfaces: ifaceNodes, issues, counts, peerGroups, connectedCount, gatewayDown, gatewayRtt, liveAvailable: Boolean(live?.available),
     liveError: live?.error || null, liveAge: live?.age_ms ?? null,
   };
 }
@@ -492,6 +572,49 @@ function layoutGraph(graph, compact) {
       add(node, ifaceX, cy - ifaceH / 2, ifaceW, ifaceH);
     });
   }
+  const peerGroups = graph.peerGroups || [];
+  if (peerGroups.length) {
+    if (compact) {
+      let y = height + 28;
+      for (const group of peerGroups) {
+        if (group.host) {
+          add(group.host, 15, y, 360, 60);
+          y += 70;
+        }
+        for (const radio of group.radios) {
+          add(radio, 15, y, 360, 64);
+          y += 72;
+        }
+        y += 16;
+      }
+      height = y;
+    } else {
+      const baseHeight = height;
+      const cols = 2;
+      const gapX = 24;
+      const gapY = 20;
+      const groupW = 470;
+      const hostW = 142;
+      const hostH = 68;
+      const radioW = 300;
+      const radioH = 64;
+      const rowH = 154;
+      const rows = Math.ceil(peerGroups.length / cols);
+      const startY = baseHeight + 30;
+      peerGroups.forEach((group, index) => {
+        const col = index % cols;
+        const row = Math.floor(index / cols);
+        const gx = 30 + col * (groupW + gapX);
+        const gy = startY + row * (rowH + gapY);
+        if (group.host) add(group.host, gx, gy, hostW, hostH);
+        const rx = group.host ? gx + hostW + 12 : gx;
+        group.radios.forEach((radio, ridx) => {
+          add(radio, rx, gy + ridx * (radioH + 8), radioW, radioH);
+        });
+      });
+      height = startY + rows * (rowH + gapY) + 10;
+    }
+  }
   const edges = [];
   const addEdge = (source, target, label, tone, active) => {
     if (byId[source] && byId[target]) edges.push({ source, target, label, tone, active });
@@ -515,6 +638,16 @@ function layoutGraph(graph, compact) {
     addEdge("gateway", "mesh", meshLabel,
       graph.meshUp ? "success" : graph.meshDown ? "error" : "info",
       Boolean(graph.meshProbed && graph.meshUp));
+  }
+  for (const group of peerGroups) {
+    if (group.host && byId[group.hostId]) {
+      addEdge(group.hostId, "mesh", "nebula", "info", Boolean(group.host.connected));
+    }
+    for (const radio of group.radios) {
+      if (byId[group.hostId] && byId[radio.id]) {
+        addEdge(group.hostId, radio.id, radio.edgeLens, radio.tone, Boolean(radio.connected));
+      }
+    }
   }
   return { width, height, compact, nodes, edges, byId };
 }
@@ -865,7 +998,7 @@ export default function NetworkTopology({ data }) {
           </Stack>
         </Stack>
 
-        <Box ref={wrapRef} sx={{ position: "relative", border: "1px solid", borderColor: "divider", borderRadius: 2, bgcolor: "background.default", overflow: "hidden", mt: 0.75, height: isCompact ? 520 : 440 }}>
+        <Box ref={wrapRef} sx={{ position: "relative", border: "1px solid", borderColor: "divider", borderRadius: 2, bgcolor: "background.default", overflow: "hidden", mt: 0.75, height: Math.min(1400, Math.max(isCompact ? 520 : 440, Math.round(layout.height * (isCompact ? 0.8 : 0.88)))) }}>
             <svg ref={svgRef} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img"
               aria-label="Interactive network connection map: host, Wi-Fi radios, access point, gateway, and mesh target"
               style={{ width: "100%", height: "100%", display: "block", touchAction: "none", cursor: "grab" }}>
