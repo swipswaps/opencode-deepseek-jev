@@ -65,10 +65,39 @@ def operator_home():
     return Path.home(), None
 
 
-def ssh_ok(target):
-    rc, out, err = fedora_mesh.run(["ssh"] + SSH_OPTS + [target, "sudo -n true"], timeout=10)
-    return rc == 0
+def ssh_prefix():
+    sudo_user = os.environ.get("SUDO_USER")
+    if os.geteuid() == 0 and sudo_user and sudo_user != "root":
+        runuser = shutil.which("runuser")
+        if runuser:
+            return [runuser, "-u", sudo_user, "--", "env", "HOME=/home/%s" % sudo_user, "ssh"]
+    return ["ssh"]
 
+
+def ssh_run(target, remote_cmd, timeout=10, stdin_data=None):
+    argv = ssh_prefix() + SSH_OPTS + [target, remote_cmd]
+    return fedora_mesh.run(argv, timeout=timeout, stdin_data=stdin_data)
+
+
+def ssh_probe(target):
+    rc, out, err = ssh_run(target, "sudo -n true", timeout=10)
+    if rc == 0:
+        return True, "ok (as %s)" % (os.environ.get("SUDO_USER") or os.environ.get("USER") or "current user")
+    detail = (err or out).strip().splitlines()
+    reason = detail[-1] if detail else "rc=%d" % rc
+    return False, reason[:180]
+
+
+def ssh_ok(target):
+    return ssh_probe(target)[0]
+
+
+def local_context():
+    return {
+        "host": os.uname().nodename,
+        "mesh_ip": fedora_mesh.detect_iface_ip("nebula0") or "none",
+        "lighthouse_ca": local_lighthouse(),
+    }
 
 def local_lighthouse():
     return (Path("/etc/nebula/ca.key").is_file()
@@ -89,14 +118,13 @@ def existing_offer_ips_local():
 
 
 def existing_offer_ips_remote(target):
-    cmd = "sudo -n sh -c 'for f in /var/lib/mesh-onboard/offers/*.tar.gz; do tar -xOzf \"$f\" offer.env 2>/dev/null || true; done'"
-    rc, out, err = fedora_mesh.run(["ssh"] + SSH_OPTS + [target, cmd], timeout=20)
+    cmd = "sudo -n sh -c 'for f in /var/lib/mesh-onboard/offers/*.tar.gz; do tar -xOzf \"$f\" offer.env || true; done'"
+    rc, out, err = ssh_run(target, cmd, timeout=20)
     used = set()
     for line in out.splitlines():
         if line.startswith("NODE_IP="):
             used.add(line.split("=", 1)[1].split("/")[0].strip())
     return {ip for ip in used if ip}
-
 
 def suggest_ip(used):
     if "10.100.0.25" not in used:
@@ -115,8 +143,8 @@ def ping_responds(ip):
 
 def ssh_mint(target, node_name, mesh_ip, groups):
     source = Path(fedora_mesh.__file__).read_bytes()
-    remote_argv = [
-        "ssh", *SSH_OPTS, target,
+    remote_argv = ssh_prefix() + SSH_OPTS + [
+        target,
         "sudo -n python3 - --mint-local --node-name %s --mesh-ip %s --groups %s --out-dir /var/lib/mesh-onboard/offers" % (node_name, mesh_ip, groups),
     ]
     proc = subprocess.Popen(remote_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -126,7 +154,7 @@ def ssh_mint(target, node_name, mesh_ip, groups):
     lines = [line for line in out.decode("utf-8", "replace").splitlines() if line.strip()]
     info = json.loads(lines[-1])
     remote_bundle = info["bundle"]
-    proc2 = subprocess.Popen(["ssh", *SSH_OPTS, target, "sudo -n cat %s" % remote_bundle],
+    proc2 = subprocess.Popen(ssh_prefix() + SSH_OPTS + [target, "sudo -n cat %s" % remote_bundle],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     data, err2 = proc2.communicate(timeout=60)
     if proc2.returncode != 0:
@@ -312,24 +340,37 @@ def main():
     if args.self_test:
         return self_test()
     role = args.role
+    ctx = local_context()
+    ctx["ssh_target"] = args.lighthouse
+    ctx["ssh_ok"] = False
+    ctx["ssh_detail"] = "not checked"
     if role == "auto":
-        if local_lighthouse():
+        if ctx["lighthouse_ca"]:
             role = "lighthouse"
         elif args.bundle:
             role = "client"
-        elif sys.stdin.isatty() and not args.non_interactive:
-            remote = ssh_ok(args.lighthouse)
-            say("Onboarding wizard from %s" % REPO)
-            say("Detected: %s" % ("Lighthouse access via ssh " + args.lighthouse if remote else
-                                  ("local Lighthouse" if local_lighthouse() else "client laptop (no ssh lighthouse access)")))
-            say("  1) Mint a new client bundle (choose node name + mesh IP)")
-            say("  2) Join and provision this laptop from an existing bundle")
-            choice = ask("Choose mode", "1" if remote else "2")
-            role = "lighthouse" if choice == "1" else "client"
-        elif ssh_ok(args.lighthouse):
-            role = "lighthouse"
         else:
-            role = "client"
+            remote, ssh_detail = ssh_probe(args.lighthouse)
+            ctx["ssh_ok"], ctx["ssh_detail"] = remote, ssh_detail
+            if sys.stdin.isatty() and not args.non_interactive:
+                say("Onboarding wizard from %s" % REPO)
+                say("Detected host: %s" % ctx["host"])
+                say("Detected local nebula0 IP: %s" % ctx["mesh_ip"])
+                say("Local Lighthouse CA key (/etc/nebula/ca.key): %s" % ("present" if ctx["lighthouse_ca"] else "absent"))
+                say("SSH Lighthouse %s (as %s): %s" % (
+                    args.lighthouse, os.environ.get("SUDO_USER") or os.environ.get("USER") or "current user",
+                    ssh_detail))
+                say("  1) Mint a new client bundle%s" % (" via ssh " + args.lighthouse if remote else " (needs local Lighthouse or working SSH)"))
+                say("  2) Join and provision this laptop from an existing bundle")
+                choice = ask("Choose mode", "1" if remote else "2")
+                role = "lighthouse" if choice == "1" else "client"
+            elif remote:
+                role = "lighthouse"
+            else:
+                role = "client"
+    say("Role: %s · host=%s · nebula0=%s · lighthouse=%s" % (
+        role, ctx["host"], ctx["mesh_ip"],
+        ("local CA" if ctx["lighthouse_ca"] else "%s (%s)" % (args.lighthouse, "ok" if ctx["ssh_ok"] else ctx["ssh_detail"]))))
     if role == "lighthouse":
         if local_lighthouse():
             return mint_flow(args, remote=False)
