@@ -864,7 +864,7 @@ export default function Network() {
                     ["other", "other"],
                   ].map(([id, label]) => (
                     <Button key={id} size="small" variant={eventFilter === id ? "contained" : "outlined"}
-                      onClick={() => setEventFilter(id)} sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 11 }}>
+                      onClick={() => setEventFilter(id)} sx={{ minWidth: 44, minHeight: 44, px: 1.25, py: 0.25, fontSize: 11 }}>
                       {label}
                     </Button>
                   ))}
