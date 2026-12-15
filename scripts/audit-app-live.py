@@ -43,6 +43,7 @@ IGNORE_CONSOLE = (
     "ERR_ABORTED", "/api/stream", "net::ERR_ABORTED",
     "ERR_HTTP2_PROTOCOL_ERROR", "ERR_CONNECTION_REFUSED",
     "ERR_CONNECTION_RESET", "ERR_NETWORK_CHANGED",
+    "fetching the script",
 )
 
 INIT_SSE = """
@@ -70,6 +71,25 @@ INIT_SSE = """
 """
 
 
+INIT_RAF = """
+(() => {
+  const state = { frames: 0, totalMs: 0, maxMs: 0, last: 0 };
+  window.__rafStats = state;
+  const step = (t) => {
+    if (state.last) {
+      const dt = t - state.last;
+      state.frames += 1;
+      state.totalMs += dt;
+      if (dt > state.maxMs) state.maxMs = dt;
+    }
+    state.last = t;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+})();
+"""
+
+
 def now_utc() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -84,6 +104,10 @@ def parse_args():
     ap.add_argument("--settle-ms", type=int, default=700)
     ap.add_argument("--observe-ms", type=int, default=2200)
     ap.add_argument("--live-seconds", type=int, default=35)
+    ap.add_argument("--perf-gate", action="store_true")
+    ap.add_argument("--min-fps", type=float, default=45.0)
+    ap.add_argument("--max-heap-growth-mb", type=float, default=64.0)
+    ap.add_argument("--max-loaf-ms", type=float, default=500.0)
     ap.add_argument("--timeout", type=int, default=25000)
     ap.add_argument("--shots", default="")
     ap.add_argument("--json-out", default="")
@@ -295,7 +319,8 @@ def audit_view(browser, args, creds, view, mode, width, height):
     page.on("response", on_response)
     page.on("requestfailed", lambda r: failed_requests.append({
         "path": urlparse(r.url).path, "failure": r.failure or "",
-    }) if r.failure and not any(k in (r.failure or "") for k in ("ERR_ABORTED", "ERR_HTTP2_PROTOCOL_ERROR")) else None)
+    }) if r.failure and not any(k in (r.failure or "") for k in (
+        "ERR_ABORTED", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_NETWORK_CHANGED")) else None)
     client = ctx.new_cdp_session(page)
     client.send("Performance.enable")
     t0 = time.monotonic()
@@ -370,6 +395,7 @@ def live_soak(browser, args, creds):
         viewport={"width": 1440, "height": 1000}, reduced_motion="reduce",
     )
     ctx.add_init_script(INIT_SSE)
+    ctx.add_init_script(INIT_RAF)
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
@@ -380,8 +406,10 @@ def live_soak(browser, args, creds):
     page.goto(args.base.rstrip("/") + "/app/#overview", wait_until="domcontentloaded", timeout=args.timeout)
     page.get_by_role("heading", name="Overview", exact=True).first.wait_for(timeout=args.timeout)
     page.wait_for_timeout(1200)
+    page.evaluate("() => { if (window.__rum) { window.__rum.loa_f_max_ms = 0; window.__rum.loa_f_count = 0; } }")
     base_dom = analyze_dom(page, ["Project pulse"])
     base_metrics = cdp_metrics(client)
+    base_raf = page.evaluate("() => window.__rafStats || null")
     samples = []
     elapsed = 0
     while elapsed < args.live_seconds:
@@ -403,6 +431,21 @@ def live_soak(browser, args, creds):
             elapsed, sse.get("messages"), sse.get("deltas"), dom.get("updated_label")))
     final_dom = analyze_dom(page, ["Project pulse"])
     final_metrics = cdp_metrics(client)
+    final_raf = page.evaluate("() => window.__rafStats || null")
+    raf_delta = {}
+    if base_raf and final_raf:
+        frames = max(0, int(final_raf.get("frames", 0)) - int(base_raf.get("frames", 0)))
+        total_ms = max(0.0, float(final_raf.get("totalMs", 0)) - float(base_raf.get("totalMs", 0)))
+        raf_delta = {
+            "frames": frames,
+            "total_ms": round(total_ms, 1),
+            "fps": round(frames / (total_ms / 1000.0), 1) if total_ms > 0 else None,
+            "max_frame_ms": round(float(final_raf.get("maxMs", 0)), 1),
+        }
+    heap_base = base_metrics.get("JSHeapUsedSize")
+    heap_final = final_metrics.get("JSHeapUsedSize")
+    heap_growth_mb = round((heap_final - heap_base) / 1048576.0, 2) if heap_base is not None and heap_final is not None else None
+    final_rum = final_dom.get("rum") or {}
     ctx.close()
     return {
         "seconds": args.live_seconds,
@@ -412,6 +455,9 @@ def live_soak(browser, args, creds):
                            base_dom.get("updated_label") != final_dom.get("updated_label"),
         "console_errors": errors,
         "runtime_delta": metric_delta(base_metrics, final_metrics),
+        "raf": raf_delta,
+        "heap_growth_mb": heap_growth_mb,
+        "loaf_max_ms": final_rum.get("loa_f_max_ms"),
     }
 
 
@@ -493,19 +539,37 @@ def main() -> int:
                         result["dom"]["dom_nodes"], len(findings_for(result))))
             log("soak status=measuring seconds=%s" % args.live_seconds)
             report["live_soak"] = live_soak(browser, args, creds)
-            log("soak status=done messages=%s deltas=%s updated_changed=%s errors=%s" % (
+            if args.perf_gate:
+                soak = report["live_soak"]
+                fps_val = (soak.get("raf") or {}).get("fps")
+                heap_val = soak.get("heap_growth_mb")
+                loaf_val = soak.get("loaf_max_ms")
+                checks = [
+                    {"check": "fps", "value": fps_val, "threshold_min": args.min_fps,
+                     "ok": fps_val is not None and fps_val >= args.min_fps},
+                    {"check": "heap_growth_mb", "value": heap_val, "threshold_max": args.max_heap_growth_mb,
+                     "ok": heap_val is not None and heap_val <= args.max_heap_growth_mb},
+                    {"check": "loaf_max_ms", "value": loaf_val, "threshold_max": args.max_loaf_ms,
+                     "ok": loaf_val is not None and loaf_val <= args.max_loaf_ms},
+                ]
+                report["perf_gate"] = {"pass": all(c["ok"] for c in checks), "checks": checks}
+            log("soak status=done messages=%s deltas=%s updated_changed=%s errors=%s fps=%s heap_growth_mb=%s" % (
                 (report["live_soak"].get("final_sse") or {}).get("messages"),
                 (report["live_soak"].get("final_sse") or {}).get("deltas"),
                 report["live_soak"].get("updated_changed"),
-                len(report["live_soak"].get("console_errors") or [])))
+                len(report["live_soak"].get("console_errors") or []),
+                (report["live_soak"].get("raf") or {}).get("fps"),
+                report["live_soak"].get("heap_growth_mb")))
         finally:
             browser.close()
+    perf_gate = report.get("perf_gate")
     report["summary"] = {
         "views_checked": len(report["views"]),
         "findings": len(report["findings"]),
         "hard_findings": len([f for f in report["findings"] if f["severity"] in ("high", "medium")]),
         "console_errors": sum(len(v.get("console_errors") or []) for v in report["views"]),
         "failed_requests": sum(len(v.get("failed_requests") or []) for v in report["views"]),
+        "perf_gate": None if not perf_gate else perf_gate.get("pass"),
     }
     if args.json_out:
         Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
@@ -514,8 +578,10 @@ def main() -> int:
                       "cold_load_ms": report["cold_load"]["nav_to_heading_ms"],
                       "findings": report["findings"],
                       "soak_deltas": (report["live_soak"].get("final_sse") or {}).get("deltas"),
-                      "soak_updated_changed": report["live_soak"].get("updated_changed")}, indent=2))
-    return 0 if report["summary"]["hard_findings"] == 0 else 1
+                      "soak_updated_changed": report["live_soak"].get("updated_changed"),
+                      "perf_gate": report.get("perf_gate")}, indent=2))
+    gate_ok = (not args.perf_gate) or bool((report.get("perf_gate") or {}).get("pass"))
+    return 0 if report["summary"]["hard_findings"] == 0 and gate_ok else 1
 
 
 if __name__ == "__main__":

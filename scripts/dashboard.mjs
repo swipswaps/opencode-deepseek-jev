@@ -4693,14 +4693,28 @@ const server = http.createServer(async (req, res) => {
         const value = Number(doc[key]);
         return Number.isFinite(value) && value >= 0 && value <= max ? Math.round(value * 1000) / 1000 : null;
       };
+      const str = (key, max = 160) => (typeof doc[key] === "string" ? doc[key].slice(0, max) : "");
       const entry = {
         ts: new Date().toISOString(),
+        schema: num("schema", 10) || 1,
         route: String(doc.route || "").slice(0, 80),
         lcp_ms: num("lcp_ms", 120000),
         fcp_ms: num("fcp_ms", 120000),
         cls: num("cls", 100),
         inp_ms: num("inp_ms", 120000),
         ttfb_ms: num("ttfb_ms", 120000),
+        lcp_rating: str("lcp_rating", 24) || null,
+        cls_rating: str("cls_rating", 24) || null,
+        inp_rating: str("inp_rating", 24) || null,
+        inp_target: str("inp_target", 180) || null,
+        inp_interaction_type: str("inp_interaction_type", 24) || null,
+        inp_input_delay_ms: num("inp_input_delay_ms", 120000),
+        inp_processing_ms: num("inp_processing_ms", 120000),
+        inp_presentation_ms: num("inp_presentation_ms", 120000),
+        inp_load_state: str("inp_load_state", 40) || null,
+        inp_longest_script_ms: num("inp_longest_script_ms", 120000),
+        inp_longest_script_subpart: str("inp_longest_script_subpart", 40) || null,
+        nav_type: str("nav_type", 40) || null,
         loa_f_max_ms: num("loa_f_max_ms", 120000),
         loa_f_count: num("loa_f_count", 10000),
       };

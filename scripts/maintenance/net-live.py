@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -42,7 +43,9 @@ DEFAULTS = {
     "live.interval_ms": "1000",
     "live.ping_enabled": "1",
     "live.mesh_ping_enabled": "1",
+    "live.mesh_tcp_fallback": "1",
     "nebula.lighthouse_mesh": "",
+    "nebula.probe_tcp_port": "4242",
 }
 
 
@@ -211,18 +214,48 @@ def compute_rates(cur, prev, dt):
     }
 
 
-def mesh_probe_doc(target, rtt=None, probed=False, reason=""):
+def mesh_probe_doc(target, rtt=None, probed=False, reason="", method="icmp", fallback=""):
     target = (target or "").strip()
     if not target:
         return {"configured": False, "target": None, "probed": False, "up": None,
-                "rtt_ms": None, "reason": "not configured", "source": "nebula.lighthouse_mesh"}
+                "rtt_ms": None, "reason": "not configured", "method": method,
+                "fallback": fallback, "source": "nebula.lighthouse_mesh"}
     if not probed:
         return {"configured": True, "target": target, "probed": False, "up": None,
-                "rtt_ms": None, "reason": reason or "not probed", "source": "nebula.lighthouse_mesh"}
+                "rtt_ms": None, "reason": reason or "not probed", "method": method,
+                "fallback": fallback, "source": "nebula.lighthouse_mesh"}
     up = rtt is not None
     return {"configured": True, "target": target, "probed": True, "up": up,
             "rtt_ms": rtt, "reason": "" if up else (reason or "no reply"),
-            "source": "net-live.py bounded ping"}
+            "method": method, "fallback": fallback,
+            "source": "net-live.py %s probe" % method}
+
+
+def tcp_probe_target(target, port, timeout=0.8):
+    if not target or not port:
+        return None
+    host = target
+    try:
+        if ":" in target and target.rsplit(":", 1)[1].isdigit():
+            host, target_port = target.rsplit(":", 1)
+            port = int(target_port)
+        port = int(port)
+        if port <= 0 or port > 65535:
+            return None
+    except ValueError:
+        return None
+    start = time.monotonic()
+    try:
+        sock = socket.create_connection((host, port), timeout=timeout)
+        sock.close()
+        return {"up": True, "rtt_ms": round((time.monotonic() - start) * 1000, 2),
+                "method": "tcp-fallback", "reason": "tcp connect ok"}
+    except ConnectionRefusedError:
+        return {"up": True, "rtt_ms": round((time.monotonic() - start) * 1000, 2),
+                "method": "tcp-fallback", "reason": "tcp refused (host reachable)"}
+    except OSError as exc:
+        return {"up": False, "rtt_ms": None, "method": "tcp-fallback",
+                "reason": "tcp probe failed: %s" % str(exc)[:100]}
 
 
 def read_host_metrics():
@@ -395,6 +428,16 @@ def sample_once(prev, prev_ts, settings):
             mesh_proc.communicate()
         mesh_doc = mesh_probe_doc(mesh_target, rtt=mesh_rtt, probed=True,
                                   reason="" if mesh_rtt is not None else "no reply within 1 s")
+    if mesh_target and settings.get("mesh_tcp_fallback", True) and not mesh_doc.get("up"):
+        tcp_result = tcp_probe_target(mesh_target, settings.get("mesh_tcp_port", 4242))
+        if tcp_result:
+            icmp_reason = mesh_doc.get("reason") or "no reply"
+            mesh_doc.update(tcp_result)
+            mesh_doc["probed"] = True
+            mesh_doc["fallback"] = "icmp failed: %s" % icmp_reason
+            mesh_doc["source"] = "net-live.py TCP fallback"
+    elif mesh_target and settings.get("mesh_tcp_fallback", True) and mesh_doc.get("up"):
+        mesh_doc["fallback"] = ""
     return {
         "source": "net-live.py",
         "ts": now_iso(),
@@ -427,8 +470,14 @@ def read_settings(db_path):
     interval_ms = max(250, min(10000, interval_ms))
     mesh_target = get_setting(db_path, "nebula.lighthouse_mesh", "").strip()
     mesh_ping_enabled = get_setting(db_path, "live.mesh_ping_enabled", "1") != "0"
+    mesh_tcp_fallback = get_setting(db_path, "live.mesh_tcp_fallback", "1") != "0"
+    try:
+        mesh_tcp_port = int(get_setting(db_path, "nebula.probe_tcp_port", "4242"))
+    except ValueError:
+        mesh_tcp_port = 4242
     return {"ifaces": iface_setting, "enabled": enabled, "ping_enabled": ping_enabled,
-            "mesh_ping_enabled": mesh_ping_enabled, "mesh_target": mesh_target,
+            "mesh_ping_enabled": mesh_ping_enabled, "mesh_tcp_fallback": mesh_tcp_fallback,
+            "mesh_tcp_port": mesh_tcp_port, "mesh_target": mesh_target,
             "interval_ms": interval_ms}
 
 
@@ -510,6 +559,10 @@ def self_test():
     not_probed = mesh_probe_doc("10.100.0.1", probed=False, reason="ping disabled")
     check("mesh not probed", not_probed["configured"] and not not_probed["probed"] and
           not_probed["reason"] == "ping disabled")
+    fallback_doc = mesh_probe_doc("10.100.0.1", rtt=1.2, probed=True,
+                                  method="tcp-fallback", fallback="icmp failed: no reply")
+    check("mesh tcp fallback doc", fallback_doc["up"] and fallback_doc["method"] == "tcp-fallback" and
+          "icmp failed" in fallback_doc["fallback"])
     rates = compute_rates(
         {"rx_bytes": 2000, "tx_bytes": 4000, "rx_packets": 20, "tx_packets": 40, "rx_drop": 1, "tx_drop": 2},
         {"rx_bytes": 1000, "tx_bytes": 2000, "rx_packets": 10, "tx_packets": 20, "rx_drop": 0, "tx_drop": 2}, 2.0)

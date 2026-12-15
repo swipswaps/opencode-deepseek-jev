@@ -8,6 +8,7 @@ import {
   Chip,
   Divider,
   Stack,
+  TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
@@ -383,14 +384,16 @@ function buildGraph(data, live, history, lens) {
       tooltipLines: [
         `target ${meshTarget} · ${meshProbed ? (meshUp ? "measured reachable" : "measured unreachable") : "probe not provisioned"}`,
         meshProbed ? (meshRtt != null ? `bounded ping RTT ${fmtNum(meshRtt, 1)} ms` : `bounded ping: ${meshReason}`) : "Run net-live.py --once or restart net-live.service to add the mesh probe to live.json.",
-        `source ${meshProbed ? "net-live.py bounded ICMP ping" : "settings.nebula.lighthouse_mesh"}`,
+        `source ${meshProbed ? `live.json · ${liveMesh?.source || "net-live.py"}${liveMesh?.fallback ? ` · ${liveMesh.fallback}` : ""}` : "settings.nebula.lighthouse_mesh"}`,
         `query interval ${settings["nebula.query_interval"] || "—"} · try interval ${settings["nebula.try_interval"] || "—"}`,
       ],
       details: [
         ["target", meshTarget],
         ["measurement", meshProbed ? (meshUp ? "bounded ping: up" : "bounded ping: down") : "not provisioned"],
         ["rtt", meshRtt != null ? `${fmtNum(meshRtt, 1)} ms` : "—"],
-        ["source", meshProbed ? "live.json · net-live.py bounded ping" : "settings.nebula.lighthouse_mesh"],
+        ["source", meshProbed ? `live.json · ${liveMesh?.source || "net-live.py"}` : "settings.nebula.lighthouse_mesh"],
+        ["method", liveMesh?.method || (meshProbed ? "icmp" : "—")],
+        ["fallback", liveMesh?.fallback || "—"],
         ["reason", meshProbed ? (meshUp ? "reachable" : meshReason) : meshReason],
         ["query interval", settings["nebula.query_interval"] || "—"],
         ["try interval", settings["nebula.try_interval"] || "—"],
@@ -598,6 +601,8 @@ export default function NetworkTopology({ data }) {
     }
   });
   const [provisionCopied, setProvisionCopied] = useState("");
+  const [meshEditorOpen, setMeshEditorOpen] = useState(false);
+  const [meshDraft, setMeshDraft] = useState("");
   const detailZoomRef = useRef(false);
   const initializedRef = useRef(false);
 
@@ -795,6 +800,28 @@ export default function NetworkTopology({ data }) {
             Mesh probe not provisioned in <code>live.json</code> for {configuredMeshTarget}. Run <code>{cmdMesh}</code> or <code>python3 scripts/maintenance/net-live.py --once</code>, then press Retry. {provisionCopied}
           </Alert>
         )}
+        {meshEditorOpen && (() => {
+          const draft = meshDraft.trim();
+          const valid = /^[A-Za-z0-9_.:-]{1,253}$/.test(draft);
+          const cmd = `python3 scripts/maintenance/network-settings.py set nebula.lighthouse_mesh ${draft || "<target>"}`;
+          return (
+            <Box sx={{ mt: 1.25, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+              <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ xs: "stretch", md: "center" }}>
+                <TextField size="small" label="Nebula lighthouse mesh target" value={meshDraft}
+                  onChange={(event) => setMeshDraft(event.target.value)}
+                  error={!valid}
+                  helperText={valid ? "IPv4 address or hostname; net-live.py probes it every second." : "Enter an IP address or hostname."}
+                  sx={{ flex: 1, minWidth: 220 }} />
+                <Button size="small" variant="outlined" disabled={!valid}
+                  onClick={() => copyProvision(cmd)} sx={{ minHeight: 44 }}>Copy set command</Button>
+                <Button size="small" variant="text" onClick={() => setMeshEditorOpen(false)} sx={{ minHeight: 44 }}>Close</Button>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
+                The dashboard reads syswatch settings read-only. Run this on the host; the sampler then writes the measured probe: <code>{cmd}</code> {provisionCopied}
+              </Typography>
+            </Box>
+          );
+        })()}
 
         <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1.5, flexWrap: "wrap", alignItems: "center" }}>
           <ToggleButtonGroup size="small" exclusive value={lens} onChange={(_e, next) => next && setLens(next)}
@@ -818,6 +845,11 @@ export default function NetworkTopology({ data }) {
             })}
             sx={{ minHeight: 44 }}>
             Flow {animateFlow ? "on" : "off"}
+          </Button>
+          <Button size="small" variant="outlined"
+            onClick={() => { setMeshDraft(configuredMeshTarget); setMeshEditorOpen((v) => !v); }}
+            aria-expanded={meshEditorOpen} sx={{ minHeight: 44 }}>
+            Mesh target
           </Button>
           <Stack direction="row" spacing={0.75} alignItems="center"
             sx={{ width: { xs: "100%", md: "auto" }, ml: { md: "auto" }, justifyContent: "space-between", flexWrap: "wrap" }}>
