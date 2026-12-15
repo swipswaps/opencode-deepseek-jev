@@ -157,6 +157,8 @@ def discover_hosts(node_hint=""):
     candidates -= own_ips
     for iface, net in local_networks():
         for addr in net.hosts():
+            if str(addr) in own_ips:
+                continue
             candidates.add(str(addr))
     local_ips = set()
     for iface, net in local_networks():

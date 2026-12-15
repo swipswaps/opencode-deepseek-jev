@@ -16,7 +16,21 @@ The wizard shows known/reserved mesh addresses (`10.100.0.1` lighthouse,
 `10.100.0.24` ws24), suggests the next free address (`.25`, `.26`, ...), asks
 for node name/groups, mints the signed bundle (locally on the Lighthouse or
 via SSH to `10.100.0.1`), copies it to the invoking user's home with mode
-`0600`, and prints the exact command for the new laptop.
+`0600`, then offers to **find the laptop on the LAN and provision it
+automatically**:
+
+- scans local LAN neighbors plus port 22 (SSH) and lists reachable devices;
+- lets you choose a numbered device or enter its IP/hostname;
+- copies your SSH key with `ssh-copy-id` when needed (prompts for the laptop password once);
+- transfers the bundle, `/usr/local/bin/nebula`, and the provisioning kit over SCP;
+- runs `provision-fedora-client.py` remotely over SSH with sudo (prompts on the laptop if needed);
+- verifies ping and SSH over the new mesh IP.
+
+To provision an already-minted bundle later (for example `Darkhouse`):
+
+```bash
+sudo ./scripts/onboard-client.py --provision-bundle /home/owner/Darkhouse.tar.gz
+```
 
 On a new Fedora laptop after cloning this repo:
 
