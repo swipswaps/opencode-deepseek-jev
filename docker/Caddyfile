@@ -45,6 +45,7 @@
 		output stdout
 		format json
 	}
+	encode zstd gzip
 	# No caching here: :5099 serves the live observability dashboard (inline
 	# HTML + dynamic /api/* JSON); stale responses would be wrong. Only the
 	# opencode-web SPA on :4096 has cacheable static assets.

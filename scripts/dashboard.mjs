@@ -4535,6 +4535,7 @@ function apiNetwork(limit = 300) {
   let db;
   try {
     db = new DatabaseSync(SYSWATCH_DB_PATH, { readOnly: true });
+    try { db.exec("PRAGMA busy_timeout = 8000"); } catch { /* old sqlite */ }
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
     if (!tables.has("samples") || !tables.has("events") || !tables.has("settings")) {
       out.error = "missing tables (samples/events/settings)";
