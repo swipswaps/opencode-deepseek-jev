@@ -542,6 +542,29 @@
     ]
   },
   {
+    "id": "accton-rf-lab",
+    "title": "Accton SMCWUSB-G RF mitigation and firmware lab",
+    "where": "lighthouse",
+    "purpose": "Traffic-loaded A/B sweep of rate caps and fixed txpower with ping load plus optional uph/uphm firmware-variant tests under backup/rollback; models signal as 0..100 driver quality, flags invalid values, never invents dBm; writes /tmp/accton-rf-lab-<ts>.json and restores all state.",
+    "commands": [
+      "python3 scripts/maintenance/accton-rf-lab.py --self-test",
+      "ssh 10.100.0.1 'sudo -n python3 - --mode software' < scripts/maintenance/accton-rf-lab.py",
+      "ssh 10.100.0.1 'sudo -n python3 - --mode firmware' < scripts/maintenance/accton-rf-lab.py",
+      "ssh 10.100.0.1 'sudo -n python3 - --mode all' < scripts/maintenance/accton-rf-lab.py"
+    ]
+  },
+  {
+    "id": "radio-link-model",
+    "title": "zd1211rw radio signal model and log analyzer",
+    "where": "host",
+    "purpose": "Parses accton-diag logs or accton-rf-lab JSON: treats zd1211rw signal as 0..100 quality (SIGNAL_UNSPEC), flags out-of-range values, computes counter deltas and 802.11bg rate sensitivity thresholds, and refuses to convert to dBm without calibration.",
+    "commands": [
+      "python3 scripts/maintenance/radio-link-model.py --self-test",
+      "python3 scripts/maintenance/radio-link-model.py /tmp/accton-diag-*.log",
+      "python3 scripts/maintenance/radio-link-model.py /tmp/accton-rf-lab-*.json"
+    ]
+  },
+  {
     "id": "wifi-reconcile",
     "title": "Hardware-agnostic Wi-Fi profile reconcile",
     "where": "host",
