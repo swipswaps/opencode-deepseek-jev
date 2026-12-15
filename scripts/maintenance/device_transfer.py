@@ -481,6 +481,53 @@ def fix_wifi_drivers_remote(target, ssh_user):
     return rc
 
 
+def remote_wifi_devices(target, ssh_user):
+    validate_ssh_target(target, ssh_user)
+    rc, out, err = ssh_batch("%s@%s" % (ssh_user, target),
+                             "nmcli -t -f DEVICE,TYPE device status", timeout=15)
+    if rc != 0:
+        return []
+    devices = []
+    for line in out.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 2 and parts[1].strip() == "wifi":
+            devices.append(parts[0].strip())
+    return devices
+
+
+def remote_wl_bound(target, ssh_user):
+    validate_ssh_target(target, ssh_user)
+    rc, out, err = ssh_batch("%s@%s" % (ssh_user, target), "lspci -nnk", timeout=15)
+    if rc != 0:
+        return False
+    lines = out.splitlines()
+    for idx, line in enumerate(lines):
+        if "14e4:4365" in line:
+            block = "\n".join(lines[idx:idx + 6])
+            return "Kernel driver in use: wl" in block
+    return False
+
+
+def reboot_and_wait(target, ssh_user, timeout=240):
+    validate_ssh_target(target, ssh_user)
+    say("Rebooting %s@%s now; will reconnect automatically..." % (ssh_user, target))
+    cmd = tool_prefix("ssh") + ["-t", "-o", "ConnectTimeout=8",
+                                "%s@%s" % (ssh_user, target), "sudo systemctl reboot"]
+    subprocess.Popen(cmd).wait()
+    time.sleep(3)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rc, out, err = ssh_batch("%s@%s" % (ssh_user, target), "true", timeout=5)
+        if rc == 0:
+            say("target SSH is back online status=ready")
+            time.sleep(2)
+            return True
+        say("waiting for target SSH after reboot status=pending")
+        time.sleep(5)
+    say("FAIL: target SSH did not return within %ds after reboot" % timeout)
+    return False
+
+
 def update_remote_client(args, target, ssh_user):
     validate_ssh_target(target, ssh_user)
     if not ensure_ssh_access(target, ssh_user):

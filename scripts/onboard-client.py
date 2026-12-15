@@ -443,11 +443,33 @@ def main():
             return 2
         target = args.target
         ssh_user = args.ssh_user or "owner"
+        device_transfer.validate_ssh_target(target, ssh_user)
         if args.fix_wifi_drivers or args.repair_client:
             if device_transfer.fix_wifi_drivers_remote(target, ssh_user) != 0:
-                say("WARN wifi driver command returned non-zero; continuing")
+                say("WARN wifi driver command returned non-zero; checking actual radio state")
+            if args.repair_client:
+                devices = device_transfer.remote_wifi_devices(target, ssh_user)
+                wl_bound = device_transfer.remote_wl_bound(target, ssh_user)
+                say("wifi after driver install: wl_bound=%s devices=%s" % (wl_bound, ",".join(devices) or "none"))
+                if not wl_bound or len(devices) < 2:
+                    if not device_transfer.ask_yes(
+                            "Broadcom wl is not active yet; reboot %s now and continue provisioning automatically?" % target, True):
+                        say("FAIL repair paused before reboot; rerun --repair-client when ready (no manual steps required after reboot).")
+                        return 1
+                    if not device_transfer.reboot_and_wait(target, ssh_user):
+                        return 1
+                    devices = device_transfer.remote_wifi_devices(target, ssh_user)
+                    wl_bound = device_transfer.remote_wl_bound(target, ssh_user)
+                    say("wifi after reboot: wl_bound=%s devices=%s" % (wl_bound, ",".join(devices) or "none"))
         if args.update_client or args.repair_client:
-            return device_transfer.update_remote_client(args, target, ssh_user)
+            rc = device_transfer.update_remote_client(args, target, ssh_user)
+            if args.repair_client:
+                devices = device_transfer.remote_wifi_devices(target, ssh_user)
+                wl_bound = device_transfer.remote_wl_bound(target, ssh_user)
+                say("repair verify: wl_bound=%s wifi_devices=%s" % (wl_bound, ",".join(devices) or "none"))
+                if rc == 0 and (not wl_bound or len(devices) < 2):
+                    say("WARN repair finished but second radio is still not present; inspect dnf/akmods output above")
+            return rc
         return 0
     if args.cleanup_bundle or args.cleanup_node:
         return cleanup_flow(args)

@@ -69,8 +69,10 @@ scripted use (`--skip-wifi`, `--skip-mesh`, `--skip-packages`, `--skip-agents`,
   unbound Broadcom PCI Wi-Fi controllers and installs `akmod-wl` when available.
 - For an existing client:
   `sudo ./scripts/onboard-client.py --repair-client --target 10.100.0.25 --ssh-user owner`
-  installs the Broadcom `wl` driver, refreshes `/opt/opencode-deepseek-jev`,
-  reinstalls agents including device-manager, and keeps the existing mesh join.
+  installs the Broadcom `wl` driver, detects if a reboot is required, prompts
+  and executes the reboot itself, waits for SSH to return, refreshes
+  `/opt/opencode-deepseek-jev`, reinstalls agents including device-manager,
+  and verifies both Wi-Fi radios — no manual reboot/rerun commands.
 - Bundles contain the private host key: keep mode `0600`, transfer securely.
   Successful provisioning automatically wipes the local bundle, Lighthouse
   offer/b64, and remote `/tmp/opencode-onboard-*` copies unless
