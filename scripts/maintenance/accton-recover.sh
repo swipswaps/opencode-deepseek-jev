@@ -9,6 +9,8 @@
 # --once: if the Accton (083a:4505 / wlp0s20u1) is enumerated but missing or
 #         disconnected, try nmcli connect, usbreset, then driver reload.
 #         If the USB device is absent from the bus, reports physical replug.
+# --hard-reset: unbind/bind the xHCI PCI controller (0000:00:14.0) when the
+#         xHCI buses have no non-root USB devices, then retry recovery.
 # --fix-monitor: back up wifi-monitor.service and replace its stale
 #         --secondary-if wlp0s20u2 with wlp0s20u1; reload/restart the unit.
 # --install: --fix-monitor + copy self to /usr/local/sbin and enable a 60s timer.
@@ -28,12 +30,13 @@ PRIMARY_IF="${ACCTON_PRIMARY_IF:-wlp2s0b1}"
 MONITOR_UNIT="${ACCTON_MONITOR_UNIT:-/etc/systemd/system/wifi-monitor.service}"
 LOG="${ACCTON_RECOVER_LOG:-/var/log/accton-recover.log}"
 USB_SYSFS_DIR="${ACCTON_USB_SYSFS_DIR:-/sys/bus/usb/devices}"
+XHCI_PCI="${ACCTON_XHCI_PCI:-0000:00:14.0}"
 MODE="once"
 
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log() { printf '[%s] %s\n' "$(ts)" "$*" | tee -a "$LOG"; }
-usage() { say "usage: $0 [--once|--install|--uninstall|--fix-monitor|--self-test]"; }
+usage() { say "usage: $0 [--once|--hard-reset|--install|--uninstall|--fix-monitor|--self-test]"; }
 
 need_root() {
     [ "$(id -u)" -eq 0 ] || { say "FAIL: run as root on the lighthouse"; return 2; }
@@ -105,6 +108,32 @@ try_reload_driver() {
         sleep 0.5
     done
     return 1
+}
+
+hard_reset_xhci() {
+    local base="/sys/bus/pci/drivers/xhci_hcd"
+    local others
+    if [ ! -d "$base/$XHCI_PCI" ]; then
+        log "xhci controller $XHCI_PCI not bound to xhci_hcd"
+        return 1
+    fi
+    others=$(ls /sys/bus/usb/devices/ 2>&1 | awk '/^[0-9]+-[1-9][0-9]*/ { print }' | head -n 1)
+    if [ -n "$others" ]; then
+        log "refusing xhci hard reset: other USB device present ($others)"
+        return 1
+    fi
+    log "hard reset xhci $XHCI_PCI (unbind/bind)"
+    if ! printf '%s\n' "$XHCI_PCI" > "$base/unbind"; then
+        log "xhci unbind failed"
+        return 1
+    fi
+    sleep 2
+    if ! printf '%s\n' "$XHCI_PCI" > "$base/bind"; then
+        log "xhci bind failed"
+        return 1
+    fi
+    sleep 4
+    return 0
 }
 
 recover_once() {
@@ -222,6 +251,7 @@ main() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --once) MODE=once ;;
+            --hard-reset) MODE=hardreset ;;
             --install) MODE=install ;;
             --uninstall) MODE=uninstall ;;
             --fix-monitor) MODE=fixmonitor ;;
@@ -235,6 +265,7 @@ main() {
     need_root || return $?
     case "$MODE" in
         once) recover_once ;;
+        hardreset) hard_reset_xhci; sleep 2; recover_once ;;
         fixmonitor) fix_monitor ;;
         install) fix_monitor; install_timer ;;
         uninstall) uninstall_timer ;;

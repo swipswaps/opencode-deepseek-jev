@@ -79,6 +79,19 @@ def median(vals):
     return statistics.median(vals) if vals else None
 
 
+def parse_nmcli_ssids(text):
+    out = {}
+    for line in (text or "").splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) < 2:
+            continue
+        ssid = parts[0].replace("\\:", ":").strip()
+        bssid = parts[1].replace("\\:", ":").strip().lower()
+        if ssid and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", bssid):
+            out[bssid] = ssid
+    return out
+
+
 def wifi_ifaces():
     base = "/sys/class/net"
     if not os.path.isdir(base):
@@ -149,6 +162,8 @@ def self_test():
     check("fit slope", fit is not None and fit["slope_dbm_per_quality"] == 0.8)
     check("fit intercept", fit is not None and fit["intercept_dbm"] == -98.0)
     check("single point underdetermined", linear_fit([(50, -40)]) is None)
+    smap = parse_nmcli_ssids("144caec:24\\:F3\\:E3\\:52\\:1A\\:03:11:100:1170 Mbit/s\n")
+    check("nmcli hidden ssid map", smap.get("24:f3:e3:52:1a:03") == "144caec")
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -197,6 +212,11 @@ def main():
         obs.append({"iface": slot["iface"], "bssid": slot["bssid"], "ssid": slot["ssid"],
                     "kind": slot["kind"], "value": round(statistics.mean(slot["values"]), 2),
                     "samples": len(slot["values"])})
+    rc_nm, out_nm, err_nm = run(["nmcli", "-t", "-f", "SSID,BSSID", "device", "wifi", "list"], 5)
+    ssid_map = parse_nmcli_ssids(out_nm) if rc_nm == 0 else {}
+    for o in obs:
+        if not o["ssid"] and o["bssid"] in ssid_map:
+            o["ssid"] = ssid_map[o["bssid"]]
     by_iface = {}
     for o in obs:
         by_iface.setdefault(o["iface"], []).append(o)
