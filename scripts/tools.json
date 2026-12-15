@@ -563,6 +563,28 @@
     ]
   },
   {
+    "id": "radio-calibrate",
+    "title": "External RF calibration from local Wi-Fi radios",
+    "where": "lighthouse",
+    "purpose": "Fresh scans all local radios, pairs same BSSIDs between a dBm reference (b43) and 0..100 quality target (zd1211rw), least-squares fits quality->dBm when >=2 distinct levels exist, reports reference landscape and refuses to invent dBm when underdetermined.",
+    "commands": [
+      "python3 scripts/maintenance/radio-calibrate.py --self-test",
+      "ssh 10.100.0.1 'sudo -n python3 -' < scripts/maintenance/radio-calibrate.py"
+    ]
+  },
+  {
+    "id": "accton-recover",
+    "title": "Lighthouse Accton reconnect and USB recovery",
+    "where": "lighthouse",
+    "purpose": "Recovers the Accton (083a:4505 / wlp0s20u1) when enumerated but disconnected via nmcli connect, usbreset, then driver reload; reports physical replug when absent; fixes stale wifi-monitor secondary-if wlp0s20u2 -> wlp0s20u1; installs a 60s recovery timer.",
+    "commands": [
+      "bash scripts/maintenance/accton-recover.sh --self-test",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --once' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --fix-monitor' < scripts/maintenance/accton-recover.sh",
+      "scp scripts/maintenance/accton-recover.sh 10.100.0.1:/tmp/accton-recover.sh && ssh 10.100.0.1 'sudo -n bash /tmp/accton-recover.sh --install'"
+    ]
+  },
+  {
     "id": "wifi-reconcile",
     "title": "Hardware-agnostic Wi-Fi profile reconcile",
     "where": "host",
