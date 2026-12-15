@@ -532,6 +532,16 @@
     ]
   },
   {
+    "id": "accton-diag",
+    "title": "Accton SMCWUSB-G bounded diagnostic",
+    "where": "lighthouse",
+    "purpose": "Run on the lighthouse as root (one command: ssh 10.100.0.1 'sudo -n bash -s' < scripts/maintenance/accton-diag.sh). Samples iw station dump every 200 ms, kernel/wpa events, survey/scan RSSI, and the working b43 comparison; restores prior autoconnect/disconnect state; writes a timestamped log.",
+    "commands": [
+      "bash scripts/maintenance/accton-diag.sh --self-test",
+      "ssh 10.100.0.1 'sudo -n bash -s' < scripts/maintenance/accton-diag.sh"
+    ]
+  },
+  {
     "id": "wifi-reconcile",
     "title": "Hardware-agnostic Wi-Fi profile reconcile",
     "where": "host",
