@@ -95,6 +95,14 @@ def process_running(name):
     return rc == 0 and bool(out.strip())
 
 
+def unit_loaded(scope, unit):
+    cmd = (["systemctl", "--user"] if scope == "user" else ["systemctl"]) + [
+        "show", "-p", "LoadState", "--value", unit,
+    ]
+    rc, out, err = run(cmd, timeout=5)
+    return rc == 0 and out.strip() in ("loaded", "masked", "static", "enabled", "linked")
+
+
 def service_active(scope, unit):
     if scope == "user":
         rc, out, err = run(["systemctl", "--user", "is-active", "--quiet", unit], timeout=5)
@@ -236,9 +244,13 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
     handle("nm-applet", running, "running" if running else "process absent",
            start_nm_applet)
 
-    active = service_active("user", "net-live.service")
-    handle("net-live.service", active, "active" if active else "inactive",
-           lambda: service_restart("user", "net-live.service"))
+    if unit_loaded("user", "net-live.service"):
+        active = service_active("user", "net-live.service")
+        handle("net-live.service", active, "active" if active else "inactive",
+               lambda: service_restart("user", "net-live.service"))
+    else:
+        checks["net-live.service"] = {"ok": True, "detail": "not installed (skipped)",
+                                      "performed": "", "circuit_until": 0, "recent_actions": 0}
 
     fresh = False
     age = None
@@ -253,22 +265,28 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
            ("fresh %.1fs" % age) if fresh else ("stale" if age is not None else "missing"),
            lambda: service_restart("user", "net-live.service"))
 
-    syswatch_active = service_active("user", "syswatch.timer")
-    handle("syswatch.timer", syswatch_active, "active" if syswatch_active else "inactive",
-           lambda: service_restart("user", "syswatch.timer"))
+    if unit_loaded("user", "syswatch.timer"):
+        syswatch_active = service_active("user", "syswatch.timer")
+        handle("syswatch.timer", syswatch_active, "active" if syswatch_active else "inactive",
+               lambda: service_restart("user", "syswatch.timer"))
+    else:
+        checks["syswatch.timer"] = {"ok": True, "detail": "not installed (skipped)",
+                                    "performed": "", "circuit_until": 0, "recent_actions": 0}
 
-    nm_active = service_active("system", "NetworkManager.service")
+    nm_ok = service_active("system", "NetworkManager.service") if unit_loaded("system", "NetworkManager.service") else True
     checks["NetworkManager.service"] = {
-        "ok": bool(nm_active),
-        "detail": "active" if nm_active else "inactive (system unit needs root; no auto restart)",
+        "ok": bool(nm_ok),
+        "detail": "active" if nm_ok else "inactive (system unit needs root; no auto restart)",
         "performed": "",
         "circuit_until": 0,
         "recent_actions": 0,
     }
-    dm_active = service_active("system", "device-manager-recover.timer")
+    dm_loaded = unit_loaded("system", "device-manager-recover.timer")
+    dm_ok = service_active("system", "device-manager-recover.timer") if dm_loaded else True
     checks["device-manager-recover.timer"] = {
-        "ok": bool(dm_active),
-        "detail": "active" if dm_active else "inactive (system unit needs root; check with systemctl)",
+        "ok": bool(dm_ok),
+        "detail": ("active" if dm_ok else "inactive (system unit needs root; check with systemctl)")
+        if dm_loaded else "not installed (skipped)",
         "performed": "",
         "circuit_until": 0,
         "recent_actions": 0,
