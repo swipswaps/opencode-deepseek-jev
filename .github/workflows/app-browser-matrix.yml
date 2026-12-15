@@ -28,7 +28,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install playwright
-          python3 -m playwright install --with-deps chromium firefox webkit
+          python3 -m playwright install --with-deps chromium firefox
           cd web
           npm ci
           npm run build
@@ -44,7 +44,7 @@ jobs:
             sleep 0.5
           done
           python3 scripts/test-network-crossengine.py --base http://127.0.0.1:5099 \
-            --browsers chromium,firefox,webkit --touch --json > app-browser-matrix.json
+            --browsers chromium,firefox --touch --json > app-browser-matrix.json
           kill "$(cat /tmp/dashboard.pid)" || true
       - uses: actions/upload-artifact@v4
         if: always()

@@ -21,6 +21,7 @@ import { fetchJSON } from "../lib.js";
 import { useD3 } from "../d3Loader.js";
 import { useNetworkLive, liveKey } from "../useNetworkLive.js";
 import NetworkTopology from "./NetworkTopology.jsx";
+import AutoHealPanel from "./AutoHealPanel.jsx";
 
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 const LIVE_SIGNAL_THRESHOLDS = [{ value: -70, label: "weak < -70 dBm" }];
@@ -809,6 +810,7 @@ export default function Network() {
       </Stack>
 
       <NetworkTopology data={data} />
+      <AutoHealPanel />
       <CollapsibleSection id="live" title="Live telemetry & trend charts"
         caption="1-second client ring, thresholds, per-interface cards and stall logic."
         defaultExpanded

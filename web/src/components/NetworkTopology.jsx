@@ -594,10 +594,9 @@ export default function NetworkTopology({ data }) {
   const [animateFlow, setAnimateFlow] = useState(() => {
     try {
       const saved = window.localStorage.getItem("network.flow");
-      if (saved != null) return saved === "1";
-      return !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      return saved === "1";
     } catch {
-      return true;
+      return false;
     }
   });
   const [provisionCopied, setProvisionCopied] = useState("");

@@ -269,6 +269,8 @@ function apiProviders() {
 // ---------------------------------------------------------------------------
 const SETTINGS_STATE_PATH = fileURLToPath(new URL("../data/observability/settings-state.json", import.meta.url));
 const RUM_PATH = fileURLToPath(new URL("../data/observability/rum.jsonl", import.meta.url));
+const AUTOHEAL_PATH = process.env.HOST_AUTOHEAL_STATE || "/mnt/nvme/syswatch/autoheal.json";
+const AUTOHEAL_REQUEST_PATH = fileURLToPath(new URL("../data/observability/autoheal-request.json", import.meta.url));
 const KNOWN_PROVIDER_ENV = {
   anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", gemini: "GEMINI_API_KEY",
   subq: "SUBQ_API_KEY", jev: "JEV_API_KEY", litellm: "LITELLM_MASTER_KEY",
@@ -4907,6 +4909,29 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(apiSettings()), "application/json");
   } else if (url === "/api/solutions") {
     send(res, 200, JSON.stringify(apiSolutions()), "application/json");
+  } else if (req.method === "GET" && url === "/api/autoheal") {
+    let doc = null;
+    try { doc = JSON.parse(readFileSync(AUTOHEAL_PATH, "utf8")); } catch { doc = null; }
+    let queued = false;
+    try { queued = existsSync(AUTOHEAL_REQUEST_PATH); } catch {}
+    send(res, 200, JSON.stringify({ available: Boolean(doc), path: AUTOHEAL_PATH, queued, ...(doc || {}) }), "application/json");
+  } else if (req.method === "POST" && url === "/api/autoheal/run") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 2048);
+      const doc = raw ? JSON.parse(raw) : {};
+      const allowed = new Set(["check_all", "restart_nm_applet", "restart_net_live", "restart_syswatch_timer"]);
+      const action = allowed.has(doc.action) ? doc.action : "check_all";
+      const payload = { action, requested_at: new Date().toISOString(), request_id: Date.now() };
+      mkdirSync(fileURLToPath(new URL("../data/observability", import.meta.url)), { recursive: true });
+      writeFileSync(AUTOHEAL_REQUEST_PATH, JSON.stringify(payload) + "\n", { encoding: "utf8", mode: 0o600 });
+      send(res, 200, JSON.stringify({ ok: true, queued: true, action }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
   } else if (req.method === "GET" && url === "/api/rum") {
     let entries = [];
     try {

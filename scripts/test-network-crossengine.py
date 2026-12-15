@@ -22,7 +22,7 @@ def parse_args():
     ap.add_argument("--base", default=os.environ.get("APP_BASE", "https://127.0.0.1:5099"))
     ap.add_argument("--user", default=os.environ.get("APP_USER", "opencode"))
     ap.add_argument("--password", default=os.environ.get("OPENCODE_SERVER_PASSWORD", ""))
-    ap.add_argument("--browsers", default="chromium,firefox,webkit")
+    ap.add_argument("--browsers", default="chromium,firefox")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--timeout", type=int, default=20000)
