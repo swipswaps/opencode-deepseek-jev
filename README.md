@@ -12,6 +12,74 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
+## Current state — 2026-12-15
+
+### How we got here
+
+- Replaced hardcoded per-radio Wi-Fi recovery assumptions with SQLite-managed
+  device policy (`scripts/maintenance/device-manager.py`) and a rate-limited
+  host self-heal timer (`scripts/maintenance/host-autoheal.py`).
+- Added measured mesh probing (ICMP with TCP fallback and provisioning
+  prompts), an interactive Network connection-map hero, collapsible persistent
+  sections, lazy plotting, web-vitals RUM p75 metrics, and flow animation
+  controls (default off; measured ~58 vs ~57 FPS in a short local run).
+- Fixed dashboard reliability/performance issues: SQLite busy timeout for the
+  read-only reader, zstd/gzip API compression, visibility-aware polling,
+  stable SVG nodes, RUM/Plot history charts, and responsive/a11y fixes.
+- Moved onboarding into this repo clone (`scripts/onboard-client.py` and
+  `scripts/maintenance/fedora_mesh.py`): interactive mesh-IP selection,
+  self-contained Nebula bundle mint/join, LAN SSH device discovery, remote kit
+  transfer, CA trust, package/Wi-Fi/agent setup, persistent `/opt` kit, and
+  scripted secure cleanup. No separate mesh repo is required.
+- Brought up three mesh nodes: Lighthouse `10.100.0.1`, ws24 `10.100.0.24`,
+  and Darkhouse `10.100.0.25` (hostname `fedora`, LAN `192.168.4.28`).
+
+### Where we are
+
+- Dashboard: `https://10.100.0.24:5099/app/` (Basic auth `opencode` +
+  `.env.local`). Darkhouse reaches it over Nebula with the dashboard CA
+  trusted (`/app/` and `/api/rev` return `401` auth challenge, not TLS errors).
+- Darkhouse has `nebula`, `net-live.service`, and `host-autoheal.timer` active.
+  Its USB Ralink RT2501USB radio (`rt73usb`, `wlp0s18u1u1`) is connected; the
+  onboard Broadcom BCM43142 (`14e4:4365`) currently has no bound driver. RPM
+  Fusion provides `akmod-wl`; use the scripted `--repair-client` flow below to
+  install it, resync `/opt/opencode-deepseek-jev`, and install the generic
+  client device-manager policy.
+- Darkhouse SSH/onboarding facts: Lighthouse LAN firewall `home` zone allows
+  `4242/udp`; bundles/offers are cleaned after successful join; CA trust is
+  installed in system anchors + Chrome/Chromium NSS DB + Firefox profiles.
+- Multi-node dashboard rendering remains future work, documented in
+  [`docs/topology-scale.md`](docs/topology-scale.md) (100+ nodes / 32+ radios
+  target), while provisioning already uses per-client generic policies.
+- Security posture: no private keys or credential assignments tracked;
+  `.env*`, observability data, keys/certs are ignored; PSK logging is
+  redacted; bundle `NODE_NAME`/offer fields are validated before shell/config
+  use; SSH targets are validated; bundles/offers/remote temp copies are wiped
+  by script unless `--keep-bundle`.
+
+### How to use
+
+- **Onboard a new laptop** (from ws24 or a clone of this repo):
+  ```bash
+  sudo ./scripts/onboard-client.py
+  ```
+  Choose **1** to mint and auto-discover/provision, **3** to provision an
+  existing bundle, or **2** on the new laptop to join from a copied bundle.
+  See [`docs/client-provisioning.md`](docs/client-provisioning.md).
+- **Repair an existing client** (Broadcom `wl` driver + persistent kit/agents +
+  device-manager, then CA trust if needed):
+  ```bash
+  sudo ./scripts/onboard-client.py --repair-client --target 10.100.0.25 --ssh-user owner
+  sudo ./scripts/onboard-client.py --trust-ca --target 10.100.0.25 --ssh-user owner
+  ```
+- **Cleanup:** `--cleanup-bundle <path>` or
+  `--cleanup-node <name> --mesh-ip <ip> --target <ip>`.
+- **Useful checks:** `scripts/audit-app-live.py`, `scripts/audit-app-ux.py`,
+  `scripts/test-app-playwright.py`, `scripts/test-network-crossengine.py`,
+  `scripts/maintenance/host-autoheal.py --self-test`,
+  `scripts/maintenance/net-live.py --self-test`; broader runbook in
+  [`docs/ANYWHERE.md`](docs/ANYWHERE.md).
+
 ## Guard evidence — 2026-12-04
 
 ![Blacklist-guard blocks](docs/evidence/guard-evidence.svg)

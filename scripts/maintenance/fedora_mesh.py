@@ -219,12 +219,28 @@ def read_bundle(bundle_path):
         return data
 
 
+def valid_host_or_ip(value):
+    return bool(re.match(r"^[A-Za-z0-9_.:-]{1,253}$", value or ""))
+
+
 def join_bundle(bundle_path, dry_run=False):
     offer = read_bundle(bundle_path)
+    node_name = offer.get("NODE_NAME", "")
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", node_name):
+        raise ValueError("invalid NODE_NAME in offer.env")
     node_ip = offer.get("NODE_IP", "")
+    ok_ip, why = valid_mesh_ip(node_ip.split("/")[0] if "/" in node_ip else node_ip)
+    if not ok_ip:
+        raise ValueError("invalid NODE_IP in offer.env: %s" % why)
     lighthouse = offer.get("LIGHTHOUSE_MESH", "10.100.0.1")
+    if not valid_host_or_ip(lighthouse):
+        raise ValueError("invalid LIGHTHOUSE_MESH in offer.env")
     lantern = offer.get("LIGHTHOUSE_LAN", "")
     public = offer.get("LIGHTHOUSE_PUBLIC", "")
+    if lantern and not valid_host_or_ip(lantern):
+        raise ValueError("invalid LIGHTHOUSE_LAN in offer.env")
+    if public and not valid_host_or_ip(public):
+        raise ValueError("invalid LIGHTHOUSE_PUBLIC in offer.env")
     use = lighthouse
     if lantern and lantern != lighthouse:
         rc, out, err = run(["ip", "route", "get", lantern], timeout=4)

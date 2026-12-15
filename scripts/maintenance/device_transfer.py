@@ -5,6 +5,7 @@ import concurrent.futures
 import ipaddress
 import os
 import pwd
+import re
 import shlex
 import shutil
 import socket
@@ -25,6 +26,8 @@ KIT_FILES = [
     "scripts/maintenance/net-live.py",
     "scripts/maintenance/network-settings.py",
     "scripts/maintenance/host-autoheal.py",
+    "scripts/maintenance/device-manager.py",
+    "scripts/maintenance/device-manager-install.sh",
 ]
 
 
@@ -74,7 +77,31 @@ def tool_prefix(tool):
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 
 
+def valid_target(value):
+    value = (value or "").strip()
+    if not value or value.startswith("-") or len(value) > 253:
+        return False
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", value))
+
+
+def valid_user(value):
+    return bool(re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$", value or ""))
+
+
+def validate_ssh_target(target, user=""):
+    if not valid_target(target):
+        raise ValueError("invalid SSH target: %r" % target)
+    if user and not valid_user(user):
+        raise ValueError("invalid SSH user: %r" % user)
+
+
 def ssh_batch(target, cmd, timeout=20):
+    if target.startswith("-"):
+        raise ValueError("invalid SSH target")
     return fedora_mesh.run(tool_prefix("ssh") + SSH_OPTS + [target, cmd], timeout=timeout)
 
 
@@ -219,6 +246,10 @@ def secure_remove(path):
 
 
 def cleanup_artifacts(node_name, bundle_path, lighthouse, target, ssh_user, mesh_ip):
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", node_name or ""):
+        raise ValueError("unsafe cleanup node name: %r" % node_name)
+    if target or ssh_user:
+        validate_ssh_target(target or "placeholder", ssh_user)
     results = {}
     if bundle_path:
         results["local_bundle"] = "ok" if secure_remove(bundle_path) else "failed: missing or unlink error"
@@ -263,13 +294,16 @@ def select_target(node_name, preset_ip="", preset_user=""):
         target = targets[int(choice) - 1]["ip"]
     else:
         target = choice
-    while not target:
-        target = ask("Target laptop IP / hostname (required)", "")
+    while not target or not valid_target(target):
+        target = ask("Target laptop IP / hostname (required, no leading dash)", "" if target else target)
     ssh_user = preset_user or ask("SSH username on target", "owner")
+    while not valid_user(ssh_user):
+        ssh_user = ask("Valid SSH username on target", "owner")
     return target, ssh_user
 
 
 def ensure_ssh_access(target, user):
+    validate_ssh_target(target, user)
     rc, out, err = ssh_batch("%s@%s" % (user, target), "true", timeout=10)
     if rc == 0:
         say("SSH access ok: %s@%s" % (user, target))
@@ -400,6 +434,7 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
 
 
 def trust_ca_remote(target, ssh_user, ca_path):
+    validate_ssh_target(target, ssh_user)
     ca = Path(ca_path) if ca_path else REPO / "docker/certs/ca.crt"
     if not ca.is_file():
         say("FAIL CA certificate not found: %s" % ca)
@@ -428,6 +463,64 @@ def trust_ca_remote(target, ssh_user, ca_path):
         return 1
     say("CA trusted on %s. Relaunch the browser/Chrome and open https://10.100.0.24:5099/app/" % target)
     return 0
+
+
+def fix_wifi_drivers_remote(target, ssh_user):
+    validate_ssh_target(target, ssh_user)
+    cmd = (
+        "if lspci -nnk | grep -q '14e4:4365'; then "
+        "sudo dnf install -y akmod-wl && sudo akmods --force; "
+        "sudo modprobe wl; fi; nmcli -t -f DEVICE,TYPE,STATE device status"
+    )
+    say("Installing Broadcom wl driver on %s@%s (sudo may prompt)..." % (ssh_user, target))
+    ssh_cmd = tool_prefix("ssh") + ["-t", "-o", "ConnectTimeout=8", "%s@%s" % (ssh_user, target), cmd]
+    proc = subprocess.Popen(ssh_cmd)
+    rc = proc.wait()
+    if rc != 0:
+        say("WARN driver repair rc=%d (deadline or reboot may be required)" % rc)
+    return rc
+
+
+def update_remote_client(args, target, ssh_user):
+    validate_ssh_target(target, ssh_user)
+    if not ensure_ssh_access(target, ssh_user):
+        return 1
+    remote_dir = "/tmp/opencode-update-%d" % int(time.time())
+    persistent_root = "/opt/opencode-deepseek-jev"
+    tmp = tempfile.mkdtemp(prefix="onboard-kit.")
+    try:
+        info = operator()
+        os.chmod(tmp, 0o755)
+        if os.geteuid() == 0:
+            os.chown(tmp, info.pw_uid, info.pw_gid)
+        kit = build_kit(tmp)
+        if os.geteuid() == 0:
+            os.chown(kit, info.pw_uid, info.pw_gid)
+        os.chmod(kit, 0o600)
+        rc, out, err = ssh_batch("%s@%s" % (ssh_user, target), "mkdir -p %s" % shlex.quote(remote_dir), timeout=10)
+        if rc != 0:
+            raise RuntimeError("remote mkdir failed: %s" % ((err or out).strip()[-160:]))
+        scp = tool_prefix("scp") + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                                    str(kit), "%s@%s:%s/" % (ssh_user, target, remote_dir)]
+        if subprocess.Popen(scp).wait() != 0:
+            raise RuntimeError("scp kit failed")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    remote_script = "%s/scripts/maintenance/provision-fedora-client.py" % persistent_root
+    cmd = (
+        "sudo mkdir -p %s && sudo tar -xzf %s/opencode-provision-kit.tar.gz -C /opt && "
+        "sudo python3 %s --skip-mesh --skip-wifi --skip-wifi-drivers --skip-packages "
+        "--skip-ca --node-name client --mesh-ip 10.100.0.254"
+        % (shlex.quote(persistent_root), shlex.quote(remote_dir), shlex.quote(remote_script))
+    )
+    say("Updating /opt kit and agents on %s@%s..." % (ssh_user, target))
+    ssh_cmd = tool_prefix("ssh") + ["-t", "-o", "ConnectTimeout=8", "%s@%s" % (ssh_user, target), cmd]
+    rc = subprocess.Popen(ssh_cmd).wait()
+    if rc != 0:
+        say("FAIL update-client rc=%d" % rc)
+    elif ssh_batch("%s@%s" % (ssh_user, target), "rm -f %s" % shlex.quote(remote_dir + "/opencode-provision-kit.tar.gz"), timeout=10)[0] != 0:
+        say("WARN could not remove remote update kit")
+    return rc
 
 
 def guide_and_provision(args, node_name, mesh_ip, bundle_path):

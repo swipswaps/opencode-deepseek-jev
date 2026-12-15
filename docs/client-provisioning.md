@@ -64,6 +64,13 @@ scripted use (`--skip-wifi`, `--skip-mesh`, `--skip-packages`, `--skip-agents`,
 
 - Wi-Fi PSK is read from a root-readable file and never printed; profiles are
   `belkin2-<iface>` with 2.4 GHz band and power save disabled.
+- New clients receive `device-manager.py` with a generic `--host client` policy
+  so all detected onboard/USB radios are managed; provisioning also detects
+  unbound Broadcom PCI Wi-Fi controllers and installs `akmod-wl` when available.
+- For an existing client:
+  `sudo ./scripts/onboard-client.py --repair-client --target 10.100.0.25 --ssh-user owner`
+  installs the Broadcom `wl` driver, refreshes `/opt/opencode-deepseek-jev`,
+  reinstalls agents including device-manager, and keeps the existing mesh join.
 - Bundles contain the private host key: keep mode `0600`, transfer securely.
   Successful provisioning automatically wipes the local bundle, Lighthouse
   offer/b64, and remote `/tmp/opencode-onboard-*` copies unless

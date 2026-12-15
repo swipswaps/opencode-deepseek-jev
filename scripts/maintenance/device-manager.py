@@ -86,6 +86,7 @@ SEEDS = {
             "recover_methods": DEFAULT_RECOVER_USB, "xhci_pci": "0000:00:14.0",
         },
     ],
+    "client": [],
 }
 
 

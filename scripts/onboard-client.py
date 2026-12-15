@@ -415,6 +415,9 @@ def main():
     ap.add_argument("--cleanup-bundle", default="", help="securely wipe a minted bundle + lighthouse offer + remote temp files")
     ap.add_argument("--cleanup-node", default="", help="cleanup Lighthouse offer/remote temp for a node by name when local bundle is gone")
     ap.add_argument("--trust-ca", action="store_true", help="install dashboard CA trust on --target and exit")
+    ap.add_argument("--fix-wifi-drivers", action="store_true", help="install missing Broadcom wl driver on --target")
+    ap.add_argument("--update-client", action="store_true", help="sync /opt kit and reinstall agents on --target")
+    ap.add_argument("--repair-client", action="store_true", help="fix missing wifi drivers then sync kit/agents on --target")
     ap.add_argument("--keep-bundle", action="store_true", help="do not auto-clean after successful provisioning")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--skip-wifi", action="store_true")
@@ -434,6 +437,18 @@ def main():
             say("FAIL --trust-ca requires --target <ip-or-host>")
             return 2
         return device_transfer.trust_ca_remote(args.target, args.ssh_user or "owner", "")
+    if args.fix_wifi_drivers or args.update_client or args.repair_client:
+        if not args.target:
+            say("FAIL --fix-wifi-drivers/--update-client/--repair-client requires --target <ip-or-host>")
+            return 2
+        target = args.target
+        ssh_user = args.ssh_user or "owner"
+        if args.fix_wifi_drivers or args.repair_client:
+            if device_transfer.fix_wifi_drivers_remote(target, ssh_user) != 0:
+                say("WARN wifi driver command returned non-zero; continuing")
+        if args.update_client or args.repair_client:
+            return device_transfer.update_remote_client(args, target, ssh_user)
+        return 0
     if args.cleanup_bundle or args.cleanup_node:
         return cleanup_flow(args)
     if args.provision_bundle:

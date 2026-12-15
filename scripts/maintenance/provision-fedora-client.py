@@ -44,7 +44,17 @@ def say(msg):
 
 
 def run(argv, timeout=600, env=None):
-    say("run: " + " ".join(argv))
+    shown = []
+    redact = False
+    for arg in argv:
+        if redact:
+            shown.append("<redacted>")
+            redact = False
+            continue
+        shown.append(arg)
+        if arg == "wifi-sec.psk":
+            redact = True
+    say("run: " + " ".join(shown))
     try:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, env=env)
@@ -219,6 +229,60 @@ def provision_packages(dry_run):
     return True
 
 
+def detect_unbound_wifi():
+    rc, out, err = run(["lspci", "-nnk"], timeout=15)
+    if rc != 0:
+        return []
+    missing = []
+    current = None
+    for line in out.splitlines():
+        if not line.startswith(("\t", " ")):
+            if current is not None:
+                if "Kernel driver in use:" not in current["text"]:
+                    missing.append(current)
+                current = None
+            if "Network controller" in line or "Ethernet controller" in line:
+                current = {"line": line.strip(), "text": line}
+        elif current is not None:
+            current["text"] += "\n" + line
+    if current is not None and "Kernel driver in use:" not in current["text"]:
+        missing.append(current)
+    return [item for item in missing if "Network controller" in item["line"]]
+
+
+def provision_wifi_drivers(args, dry_run):
+    missing = detect_unbound_wifi()
+    if not missing:
+        say("wifi drivers: all PCI network controllers have a bound driver")
+        return True
+    for item in missing:
+        say("wifi drivers: unbound controller: %s" % item["line"])
+    if getattr(args, "skip_wifi_drivers", False):
+        say("wifi drivers: skipped by --skip-wifi-drivers")
+        return True
+    broadcom = any("14e4:" in item["line"] or "Broadcom" in item["line"] for item in missing)
+    if not broadcom:
+        say("WARN wifi drivers: no automatic driver mapping for these controllers")
+        return True
+    if dry_run:
+        say("would install akmod-wl (RPM Fusion), run akmods --force, modprobe wl")
+        return True
+    rc, out, err = run(["dnf", "install", "-y", "akmod-wl"], timeout=900)
+    if rc != 0:
+        say("FAIL wifi drivers: akmod-wl install rc=%d %s" % (rc, (err or out).strip()[-240:]))
+        return False
+    rc, out, err = run(["akmods", "--force"], timeout=300)
+    if rc != 0:
+        say("WARN wifi drivers: akmods --force rc=%d %s" % (rc, (err or out).strip()[-200:]))
+    rc, out, err = run(["modprobe", "wl"], timeout=30)
+    if rc != 0:
+        say("WARN wifi drivers: modprobe wl failed; reboot may be required: %s" % (err or out).strip()[-160:])
+    else:
+        say("wifi drivers: wl module loaded; second radio should appear in nmcli")
+        time.sleep(2)
+    return True
+
+
 def provision_wifi(args, dry_run):
     if args.skip_wifi:
         say("wifi: skipped by flag")
@@ -349,9 +413,10 @@ def provision_agents(args, owner, dry_run):
     settings = scripts / "network-settings.py"
     net_live = scripts / "net-live.py"
     autoheal = scripts / "host-autoheal.py"
+    dm_install = scripts / "device-manager-install.sh"
     if dry_run:
         say("would initialize syswatch settings as %s" % owner.pw_name)
-        say("would install net-live.service + host-autoheal.timer as %s" % owner.pw_name)
+        say("would install net-live.service + device-manager + host-autoheal.timer as %s" % owner.pw_name)
         return True
     for script, argv in (
         (settings, ["init"]),
@@ -365,6 +430,14 @@ def provision_agents(args, owner, dry_run):
                                                     (err or out).strip()[-250:]))
             return False
         say("agent %s %s: ok" % (script.name, " ".join(argv)))
+    if dm_install.is_file():
+        rc, out, err = run(["bash", str(dm_install), "--host", "client"], timeout=180)
+        if rc != 0:
+            say("FAIL device-manager install rc=%d %s" % (rc, (err or out).strip()[-250:]))
+            return False
+        say("agent device-manager install: ok")
+    else:
+        say("WARN device-manager-install.sh missing from kit")
     rc, out, err = run_as_user(owner, [sys.executable, str(autoheal), "--once"], timeout=60)
     if rc != 0:
         say("WARN autoheal initial pass rc=%d %s" % (rc, (err or out).strip()[-200:]))
@@ -428,6 +501,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-packages", action="store_true")
     ap.add_argument("--skip-wifi", action="store_true")
+    ap.add_argument("--skip-wifi-drivers", action="store_true")
     ap.add_argument("--skip-mesh", action="store_true")
     ap.add_argument("--skip-agents", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -452,10 +526,13 @@ def main():
         return 0 if provision_ca(owner, args.dry_run, args.ca_cert) else 1
     if not args.skip_ca:
         provision_ca(owner, args.dry_run, args.ca_cert)
-    check_updates(args.dry_run)
-    if not args.skip_wifi and not provision_wifi(args, args.dry_run):
-        return 1
+    if not args.skip_packages:
+        check_updates(args.dry_run)
     if not args.skip_packages and not provision_packages(args.dry_run):
+        return 1
+    if not args.skip_wifi_drivers and not provision_wifi_drivers(args, args.dry_run):
+        return 1
+    if not args.skip_wifi and not provision_wifi(args, args.dry_run):
         return 1
     if not args.skip_mesh and not provision_mesh(args, args.dry_run):
         return 1
