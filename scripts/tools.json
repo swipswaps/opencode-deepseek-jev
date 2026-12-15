@@ -577,12 +577,13 @@
     "id": "accton-recover",
     "title": "Lighthouse Accton reconnect and USB recovery",
     "where": "lighthouse",
-    "purpose": "Recovers the Accton (083a:4505 / wlp0s20u1) when enumerated but disconnected via nmcli connect, usbreset, then driver reload; reports physical replug when absent; fixes stale wifi-monitor secondary-if wlp0s20u2 -> wlp0s20u1; installs a 60s recovery timer.",
+    "purpose": "Recovers the Accton (083a:4505 / wlp0s20u1) when enumerated but disconnected via nmcli connect, usbreset, then driver reload; reports physical replug when absent; fixes stale wifi-monitor secondary-if wlp0s20u2 -> wlp0s20u1; installs a 60s recovery timer; installs NetworkManager dispatcher rate cap legacy-2.4 1 2 5.5 11 6 9 12 (trial-proven best) and applies it immediately.",
     "commands": [
       "bash scripts/maintenance/accton-recover.sh --self-test",
       "ssh 10.100.0.1 'sudo -n bash -s -- --once' < scripts/maintenance/accton-recover.sh",
       "ssh 10.100.0.1 'sudo -n bash -s -- --hard-reset' < scripts/maintenance/accton-recover.sh",
       "ssh 10.100.0.1 'sudo -n bash -s -- --fix-monitor' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --ratecap' < scripts/maintenance/accton-recover.sh",
       "scp scripts/maintenance/accton-recover.sh 10.100.0.1:/tmp/accton-recover.sh && ssh 10.100.0.1 'sudo -n bash /tmp/accton-recover.sh --install'"
     ]
   },
