@@ -64,8 +64,11 @@ scripted use (`--skip-wifi`, `--skip-mesh`, `--skip-packages`, `--skip-agents`,
 
 - Wi-Fi PSK is read from a root-readable file and never printed; profiles are
   `belkin2-<iface>` with 2.4 GHz band and power save disabled.
-- Bundles contain the private host key: keep mode `0600`, transfer securely,
-  then `shred -u` locally and remove the offer on the Lighthouse after join.
+- Bundles contain the private host key: keep mode `0600`, transfer securely.
+  Successful provisioning automatically wipes the local bundle, Lighthouse
+  offer/b64, and remote `/tmp/opencode-onboard-*` copies unless
+  `--keep-bundle` is passed. Manual cleanup is also scripted:
+  `sudo ./scripts/onboard-client.py --cleanup-bundle /path/to/bundle.tar.gz`.
 - `host-autoheal.py` skips units that are not installed on the client and
   restarts installed failed units with a 3/10 min limit and 15 min circuit
   breaker.

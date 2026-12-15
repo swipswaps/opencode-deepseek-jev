@@ -193,6 +193,57 @@ def discover_hosts(node_hint=""):
              "iface": by_ip.get(ip, {}).get("iface", "")} for ip in open_ips], neighbors
 
 
+def secure_remove(path):
+    path = Path(path)
+    if not path.exists():
+        return False
+    if shutil.which("shred"):
+        rc, out, err = fedora_mesh.run(["shred", "-u", str(path)], timeout=30)
+        if rc == 0 and not path.exists():
+            return True
+    try:
+        size = path.stat().st_size
+        if size:
+            with open(path, "r+b") as fh:
+                remaining = size
+                while remaining > 0:
+                    chunk = os.urandom(min(65536, remaining))
+                    fh.write(chunk)
+                    remaining -= len(chunk)
+                fh.flush()
+                os.fsync(fh.fileno())
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def cleanup_artifacts(node_name, bundle_path, lighthouse, target, ssh_user, mesh_ip):
+    results = {}
+    results["local_bundle"] = secure_remove(bundle_path)
+    for suffix in (b".b64",):
+        alt = Path(str(bundle_path) + ".b64")
+        if alt.exists():
+            secure_remove(alt)
+    offer_cmd = (
+        "sudo -n sh -c 'for f in /var/lib/mesh-onboard/offers/%s.tar.gz "
+        "/var/lib/mesh-onboard/offers/%s.b64; do [ -e \"$f\" ] && shred -u \"$f\"; done'"
+        % (node_name, node_name)
+    )
+    rc, out, err = ssh_batch(lighthouse, offer_cmd, timeout=20)
+    results["lighthouse_offer"] = rc == 0
+    remote_target = target or mesh_ip
+    if remote_target:
+        remote_cmd = (
+            "python3 -c \"import glob,shutil; "
+            "[shutil.rmtree(p, ignore_errors=True) for p in glob.glob('/tmp/opencode-onboard-%s-*')]\""
+            % node_name
+        )
+        rc2, out2, err2 = ssh_batch("%s@%s" % (ssh_user or "owner", remote_target), remote_cmd, timeout=15)
+        results["remote_temp"] = rc2 == 0
+    return results
+
+
 def select_target(node_name, preset_ip="", preset_user=""):
     targets, neighbors = discover_hosts(node_name)
     say("Discovered SSH-reachable devices on local LAN:")
@@ -335,8 +386,13 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
     else:
         say("WARN ssh over mesh to %s@%s not ready: %s" % (
             ssh_user, mesh_ip, (ssh_err or ssh_out).strip()[-160:]))
-    say("joined %s (%s). Cleanup when ready: shred -u %s and remove the matching lighthouse offer." % (
-        node_name, mesh_ip, bundle_path))
+    if getattr(args, "keep_bundle", False):
+        say("joined %s (%s). Bundle retained (--keep-bundle): %s" % (node_name, mesh_ip, bundle_path))
+    else:
+        cleaned = cleanup_artifacts(node_name, bundle_path, args.lighthouse, target, ssh_user, mesh_ip)
+        say("joined %s (%s). cleanup: %s" % (
+            node_name, mesh_ip,
+            " ".join("%s=%s" % (k, "ok" if v else "failed") for k, v in cleaned.items())))
     return 0
 
 

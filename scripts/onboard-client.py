@@ -240,13 +240,6 @@ def mint_flow(args, remote):
             except Exception as exc:  # noqa: BLE001
                 say("FAIL device transfer: %s" % exc)
                 rc = 1
-            if rc == 0:
-                if not args.non_interactive and ask_yes("Shred local bundle %s now?" % dest, False):
-                    try:
-                        os.unlink(dest)
-                        say("removed %s" % dest)
-                    except OSError as exc:
-                        say("WARN could not remove %s: %s" % (dest, exc))
             return rc
     say("next: copy it to %s, then on that laptop run:" % node_name)
     say("  scp %s %s:/tmp/%s.tar.gz" % (dest, "owner@<laptop-ip>", node_name))
@@ -343,6 +336,31 @@ def existing_bundle_flow(args):
         return 1
 
 
+def cleanup_flow(args):
+    bundle = args.cleanup_bundle
+    if not bundle or not Path(bundle).is_file():
+        say("FAIL cleanup bundle not found: %s" % bundle)
+        return 1
+    try:
+        offer = fedora_mesh.read_bundle(bundle)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL read bundle before cleanup: %s" % exc)
+        return 1
+    node_name = offer.get("NODE_NAME", "")
+    mesh_ip = offer.get("NODE_IP", "").split("/")[0]
+    target = args.target or mesh_ip
+    ssh_user = args.ssh_user or "owner"
+    try:
+        result = device_transfer.cleanup_artifacts(
+            node_name, bundle, args.lighthouse, target, ssh_user, mesh_ip)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL cleanup: %s" % exc)
+        return 1
+    say("cleanup %s: %s" % (
+        node_name, " ".join("%s=%s" % (k, "ok" if v else "failed") for k, v in result.items())))
+    return 0 if all(result.values()) else 1
+
+
 def self_test():
     fails = 0
 
@@ -371,6 +389,9 @@ def self_test():
                 tar.add(Path(tmp) / name, arcname=name)
         data = fedora_mesh.read_bundle(tgz)
         check("bundle parse", data.get("NODE_IP") == "10.100.0.25/24")
+        scratch = Path(tmp) / "wipe-test"
+        scratch.write_text("secret", encoding="utf-8")
+        check("secure remove", device_transfer.secure_remove(scratch) and not scratch.exists())
     parsed = device_transfer.parse_neighbors("192.168.4.50 dev wlp5s0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n10.100.0.1 dev nebula0 lladdr 00:00:00:00:00:00 REACHABLE\n")
     check("neighbor parse filters nebula", len(parsed) == 1 and parsed[0]["ip"] == "192.168.4.50")
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
@@ -385,6 +406,8 @@ def main():
     ap.add_argument("--groups", default="")
     ap.add_argument("--bundle", default="")
     ap.add_argument("--provision-bundle", default="", help="find/provision a laptop using an existing minted bundle")
+    ap.add_argument("--cleanup-bundle", default="", help="securely wipe a minted bundle + lighthouse offer + remote temp files")
+    ap.add_argument("--keep-bundle", action="store_true", help="do not auto-clean after successful provisioning")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--skip-wifi", action="store_true")
     ap.add_argument("--lighthouse", default=os.environ.get("ONBOARD_LIGHTHOUSE", "10.100.0.1"))
@@ -398,6 +421,8 @@ def main():
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.cleanup_bundle:
+        return cleanup_flow(args)
     if args.provision_bundle:
         return existing_bundle_flow(args)
     role = args.role
