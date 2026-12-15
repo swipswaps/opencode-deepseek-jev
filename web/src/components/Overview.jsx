@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { useRemote } from "../useLive.js";
+import RumPanel from "./RumPanel.jsx";
 import {
   dateStr,
   fmtCompact,
@@ -149,6 +150,8 @@ export default function Overview({ cost, onNavigate, lineageRev }) {
         <Kpi label="Cache read" value={fmtCompact(totals.cr)} hint="prompt cache" color="secondary.main" />
         <Kpi label="Health findings" value={health ? String(findings.length) : "…"} hint={health ? `${counts.running_tools || 0} running tools` : "loading"} color={findings.length ? "warning.main" : "success.main"} />
       </Box>
+
+      <RumPanel />
 
       <Card sx={{ mt: 2 }}>
         <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>

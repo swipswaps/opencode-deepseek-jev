@@ -5,7 +5,7 @@ const pageHidden = () => typeof document !== "undefined" && document.visibilityS
 
 export const liveKey = (iface) => String(iface).replace(/[^A-Za-z0-9_]/g, "_");
 
-const emptyState = { live: null, error: null, history: [] };
+const emptyState = { live: null, error: null, history: [], attempted: false };
 let state = emptyState;
 const listeners = new Set();
 let alive = false;
@@ -61,13 +61,13 @@ async function tick() {
         history = [...history, row].slice(-120);
       }
       nextMs = Math.max(500, Math.min(5000, Number(d.interval_ms) || 1000));
-      emit({ live: d, error: null, history });
+      emit({ live: d, error: null, history, attempted: true });
     } else {
-      emit({ live: d, error: (d && d.error) || "live sampler unavailable", history });
+      emit({ live: d, error: (d && d.error) || "live sampler unavailable", history, attempted: true });
     }
   } catch (e) {
     if (alive) {
-      emit({ ...state, error: e.message || "live endpoint unavailable" });
+      emit({ ...state, error: e.message || "live endpoint unavailable", attempted: true });
       nextMs = 2000;
     }
   } finally {
@@ -111,4 +111,10 @@ function getSnapshot() {
 
 export function useNetworkLive() {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function refreshNetworkLive() {
+  if (!alive) return;
+  clearTimer();
+  if (!busy) tick();
 }

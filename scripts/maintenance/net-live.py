@@ -11,6 +11,8 @@ Settings come from the shared syswatch SQLite settings table:
   live.enabled       1 | 0
   live.interval_ms   1000 (clamped 250..10000)
   live.ping_enabled  1 | 0
+  live.mesh_ping_enabled 1 | 0
+  nebula.lighthouse_mesh  configured mesh target (e.g. 10.100.0.1)
 
 Usage:
   python3 scripts/maintenance/net-live.py --once
@@ -39,6 +41,8 @@ DEFAULTS = {
     "live.enabled": "1",
     "live.interval_ms": "1000",
     "live.ping_enabled": "1",
+    "live.mesh_ping_enabled": "1",
+    "nebula.lighthouse_mesh": "",
 }
 
 
@@ -207,6 +211,20 @@ def compute_rates(cur, prev, dt):
     }
 
 
+def mesh_probe_doc(target, rtt=None, probed=False, reason=""):
+    target = (target or "").strip()
+    if not target:
+        return {"configured": False, "target": None, "probed": False, "up": None,
+                "rtt_ms": None, "reason": "not configured", "source": "nebula.lighthouse_mesh"}
+    if not probed:
+        return {"configured": True, "target": target, "probed": False, "up": None,
+                "rtt_ms": None, "reason": reason or "not probed", "source": "nebula.lighthouse_mesh"}
+    up = rtt is not None
+    return {"configured": True, "target": target, "probed": True, "up": up,
+            "rtt_ms": rtt, "reason": "" if up else (reason or "no reply"),
+            "source": "net-live.py bounded ping"}
+
+
 def read_host_metrics():
     out = {"load1": None, "io_full": None, "mem_avail_kb": None,
            "swap_used_kb": None, "dstate": None}
@@ -294,6 +312,19 @@ def sample_once(prev, prev_ts, settings):
     dt = max(0.001, now_ts - prev_ts) if prev_ts else 0
     info = {}
     pings = []
+    mesh_target = (settings.get("mesh_target") or "").strip()
+    mesh_proc = None
+    mesh_reason = ""
+    if mesh_target and settings.get("mesh_ping_enabled", True) and settings.get("ping_enabled", True):
+        try:
+            mesh_proc = subprocess.Popen(["ping", "-c", "1", "-W", "1", "-n", mesh_target],
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as exc:
+            mesh_reason = "ping unavailable: %s" % exc
+    elif mesh_target and not settings.get("ping_enabled", True):
+        mesh_reason = "ping disabled"
+    elif mesh_target and not settings.get("mesh_ping_enabled", True):
+        mesh_reason = "mesh ping disabled"
     for iface in ifaces:
         st = nm.get(iface, {})
         rc_link, link_out, _ = run(["iw", "dev", iface, "link"], 1.2)
@@ -353,6 +384,17 @@ def sample_once(prev, prev_ts, settings):
         if iface in info:
             info[iface]["gw_up"] = rtt is not None
             info[iface]["rtt_ms"] = rtt
+    mesh_doc = mesh_probe_doc(mesh_target, probed=False, reason=mesh_reason)
+    if mesh_proc is not None:
+        mesh_rtt = None
+        try:
+            out, err = mesh_proc.communicate(timeout=1.4)
+            mesh_rtt = parse_ping_rtt(out) if mesh_proc.returncode == 0 else None
+        except subprocess.TimeoutExpired:
+            mesh_proc.kill()
+            mesh_proc.communicate()
+        mesh_doc = mesh_probe_doc(mesh_target, rtt=mesh_rtt, probed=True,
+                                  reason="" if mesh_rtt is not None else "no reply within 1 s")
     return {
         "source": "net-live.py",
         "ts": now_iso(),
@@ -360,6 +402,7 @@ def sample_once(prev, prev_ts, settings):
         "host": os.uname().nodename,
         "interval_ms": int(settings.get("interval_ms", 1000)),
         "ifaces": info,
+        "mesh": mesh_doc,
         "host_metrics": read_host_metrics(),
     }, counters, now_ts
 
@@ -382,7 +425,10 @@ def read_settings(db_path):
     except ValueError:
         interval_ms = 1000
     interval_ms = max(250, min(10000, interval_ms))
+    mesh_target = get_setting(db_path, "nebula.lighthouse_mesh", "").strip()
+    mesh_ping_enabled = get_setting(db_path, "live.mesh_ping_enabled", "1") != "0"
     return {"ifaces": iface_setting, "enabled": enabled, "ping_enabled": ping_enabled,
+            "mesh_ping_enabled": mesh_ping_enabled, "mesh_target": mesh_target,
             "interval_ms": interval_ms}
 
 
@@ -456,6 +502,14 @@ def self_test():
     routes = parse_default_routes("default via 192.168.4.1 dev wlp5s0 metric 50\ndefault via 192.168.4.1 dev wlp0s16f0u2 metric 100\n")
     check("parse default routes", routes.get("wlp5s0") == "192.168.4.1" and len(routes) == 2)
     check("parse ping rtt", parse_ping_rtt("64 bytes from 192.168.4.1: icmp_seq=1 ttl=64 time=1.628 ms") == 1.628)
+    unconfigured = mesh_probe_doc("")
+    check("mesh unconfigured", unconfigured["configured"] is False and unconfigured["probed"] is False)
+    probed_mesh = mesh_probe_doc("10.100.0.1", rtt=2.5, probed=True)
+    check("mesh probed up", probed_mesh["configured"] and probed_mesh["probed"] and
+          probed_mesh["up"] is True and probed_mesh["rtt_ms"] == 2.5)
+    not_probed = mesh_probe_doc("10.100.0.1", probed=False, reason="ping disabled")
+    check("mesh not probed", not_probed["configured"] and not not_probed["probed"] and
+          not_probed["reason"] == "ping disabled")
     rates = compute_rates(
         {"rx_bytes": 2000, "tx_bytes": 4000, "rx_packets": 20, "tx_packets": 40, "rx_drop": 1, "tx_drop": 2},
         {"rx_bytes": 1000, "tx_bytes": 2000, "rx_packets": 10, "tx_packets": 20, "rx_drop": 0, "tx_drop": 2}, 2.0)
@@ -496,7 +550,10 @@ def main():
         settings = read_settings(db_path)
         snap, _counters, _ts = sample_once(None, None, settings)
         write_json(out_path, snap)
-        print("wrote %s ifaces=%d" % (out_path, len(snap.get("ifaces", {}))))
+        mesh = snap.get("mesh", {})
+        mesh_text = "probed up" if mesh.get("probed") and mesh.get("up") else (
+            "probed down" if mesh.get("probed") else (mesh.get("reason") or "not configured"))
+        print("wrote %s ifaces=%d mesh=%s" % (out_path, len(snap.get("ifaces", {})), mesh_text))
         return 0
     stop = {"flag": False}
 

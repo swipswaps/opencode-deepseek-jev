@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 ROUTES = [
-    {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost"]},
+    {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost", "Real User Monitoring (RUM)"]},
     {"id": "network", "heading": "Network & devices", "must": ["Connection map", "Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this"]},
     {"id": "activity", "heading": "Activity timeline", "must": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "must": ["Sessions"]},

@@ -4454,6 +4454,7 @@ function apiNetworkLive() {
     ts_ms: null,
     host: null,
     ifaces: {},
+    mesh: null,
     host_metrics: {},
   };
   try {
@@ -4472,6 +4473,7 @@ function apiNetworkLive() {
     out.host = doc.host || null;
     out.ifaces = doc.ifaces || {};
     out.host_metrics = doc.host_metrics || {};
+    out.mesh = doc.mesh && typeof doc.mesh === "object" ? doc.mesh : null;
     return out;
   } catch (e) {
     out.error = String((e && e.message) || e);

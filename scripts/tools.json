@@ -522,7 +522,7 @@
     "id": "net-live",
     "title": "1 s live network/device sampler",
     "where": "host",
-    "purpose": "User service writing /mnt/nvme/syswatch/live.json every second from /proc/net/dev counters, iw station dump, nmcli state, host load/IO/memory, and bounded gateway ping. No packet capture or payloads; settings live.interval_ms/enabled/ping_enabled from the shared DB; dashboard /api/network/live reads it.",
+    "purpose": "User service writing /mnt/nvme/syswatch/live.json every second from /proc/net/dev counters, iw station dump, nmcli state, host load/IO/memory, bounded gateway ping, and a bounded ping probe to configured nebula.lighthouse_mesh (mesh target). No packet capture or payloads; settings live.interval_ms/enabled/ping_enabled from the shared DB; dashboard /api/network/live reads it.",
     "commands": [
       "python3 scripts/maintenance/net-live.py --once",
       "python3 scripts/maintenance/net-live.py --loop",

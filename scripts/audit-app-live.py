@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 VIEWS = [
-    {"id": "overview", "heading": "Overview", "markers": ["Project pulse", "Cost"]},
+    {"id": "overview", "heading": "Overview", "markers": ["Project pulse", "Cost", "Real User Monitoring (RUM)"]},
     {"id": "network", "heading": "Network & devices",
      "markers": ["Connection map", "Live network", "Live signal", "Live gateway RTT",
                  "Live throughput", "What the code does with this"]},

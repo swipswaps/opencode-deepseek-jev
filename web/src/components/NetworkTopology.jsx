@@ -15,7 +15,8 @@ import {
   useTheme,
 } from "@mui/material";
 import { useD3 } from "../d3Loader.js";
-import { useNetworkLive, liveKey } from "../useNetworkLive.js";
+import { useNetworkLive, liveKey, refreshNetworkLive } from "../useNetworkLive.js";
+import "../network.css";
 
 function fmtNum(v, digits = 1) {
   if (typeof v !== "number" || !Number.isFinite(v)) return "—";
@@ -247,10 +248,12 @@ function buildGraph(data, live, history, lens) {
     const policyLine = dev
       ? `m${dev.metric ?? "—"} · ${methodCount} method${methodCount === 1 ? "" : "s"}${capVal > 0 ? ` · ≤${fmtNum(capVal)} Mbps` : ""}`
       : "no policy row";
+    const extraLine = `${retries ?? "—"}/${failed ?? "—"} retries/failed · beacon ${beaconLoss ?? "—"} · ps ${powerSave || "—"}`;
     ifaceNodes.push({
       id: `iface:${name}`, kind: "iface", iface: name, title: name,
       subtitle: `${state} · ${connection || ssid || "no profile"}`,
-      meta: lensLine, tone, levels, edgeLens, liveItem: raw,
+      meta: lensLine, tone, levels, edgeLens, liveItem: raw, connected: Boolean(connected),
+      extraLine,
       spark: raw ? deriveSpark(history, lens, name) : [],
       tooltipLines, details, policy: dev, policyLine,
       sortTone: levels.includes("blocker") ? "error" : levels.includes("bottleneck") ? "warning" : "success",
@@ -355,34 +358,61 @@ function buildGraph(data, live, history, lens) {
   };
 
   let mesh = null;
-  const meshTarget = settings["nebula.lighthouse_mesh"] || "";
+  let meshProbed = false;
+  let meshUp = false;
+  let meshDown = false;
+  let meshRtt = null;
+  const liveMesh = live?.mesh && typeof live.mesh === "object" ? live.mesh : null;
+  const settingMeshTarget = (settings["nebula.lighthouse_mesh"] || "").trim();
+  const meshTarget = (liveMesh?.target || settingMeshTarget || "").trim();
   if (meshTarget) {
+    meshProbed = Boolean(liveMesh?.probed);
+    meshUp = meshProbed && liveMesh?.up === true;
+    meshDown = meshProbed && liveMesh?.up === false;
+    meshRtt = numberOrNull(liveMesh?.rtt_ms);
+    const meshReason = liveMesh?.reason || (meshProbed ? "no reply" : "probe missing from live.json");
+    const meshMeta = meshProbed
+      ? (meshUp ? `measured · RTT ${fmtNum(meshRtt, 1)} ms` : "measured · unreachable")
+      : "probe not provisioned";
     mesh = {
       id: "mesh", kind: "mesh", title: "Nebula lighthouse", subtitle: meshTarget,
-      meta: "configured mesh target",
-      tone: "info", levels: [], spark: [],
+      meta: meshMeta,
+      tone: meshProbed ? (meshUp ? "success" : "error") : "info",
+      levels: meshDown ? ["bottleneck"] : [],
+      spark: [],
       tooltipLines: [
-        `configured target ${meshTarget}`,
-        `query interval ${settings["nebula.query_interval"] || "—"}`,
-        `try interval ${settings["nebula.try_interval"] || "—"}`,
-        "Configured from syswatch settings; no direct RTT probe in live.json.",
+        `target ${meshTarget} · ${meshProbed ? (meshUp ? "measured reachable" : "measured unreachable") : "probe not provisioned"}`,
+        meshProbed ? (meshRtt != null ? `bounded ping RTT ${fmtNum(meshRtt, 1)} ms` : `bounded ping: ${meshReason}`) : "Run net-live.py --once or restart net-live.service to add the mesh probe to live.json.",
+        `source ${meshProbed ? "net-live.py bounded ICMP ping" : "settings.nebula.lighthouse_mesh"}`,
+        `query interval ${settings["nebula.query_interval"] || "—"} · try interval ${settings["nebula.try_interval"] || "—"}`,
       ],
       details: [
         ["target", meshTarget],
-        ["config source", "settings table"],
+        ["measurement", meshProbed ? (meshUp ? "bounded ping: up" : "bounded ping: down") : "not provisioned"],
+        ["rtt", meshRtt != null ? `${fmtNum(meshRtt, 1)} ms` : "—"],
+        ["source", meshProbed ? "live.json · net-live.py bounded ping" : "settings.nebula.lighthouse_mesh"],
+        ["reason", meshProbed ? (meshUp ? "reachable" : meshReason) : meshReason],
         ["query interval", settings["nebula.query_interval"] || "—"],
         ["try interval", settings["nebula.try_interval"] || "—"],
-        ["probe status", "not measured in this view"],
       ],
     };
+    if (meshDown) {
+      addIssue("bottleneck", "mesh", "", "Mesh lighthouse unreachable",
+        `target ${meshTarget} did not answer bounded ping${meshReason ? ` (${meshReason})` : ""}`,
+        "Check the Nebula route/tunnel or nebula.lighthouse_mesh setting; fix and run net-live.py --once to verify.");
+    } else if (live?.available && !meshProbed) {
+      addIssue("diagnostic", "mesh", "", "Mesh probe not provisioned",
+        `target ${meshTarget} configured, but live.json has no mesh measurement`,
+        "Run python3 scripts/maintenance/net-live.py --once or restart net-live.service, then press Retry in the Connection map.");
+    }
   }
 
   issues.sort((a, b) => (LEVEL_RANK[a.level] ?? 9) - (LEVEL_RANK[b.level] ?? 9));
   const counts = { blocker: 0, bottleneck: 0, policy: 0, diagnostic: 0 };
   for (const issue of issues) counts[issue.level] = (counts[issue.level] || 0) + 1;
   return {
-    lens, names, host, ap, gateway, mesh, interfaces: ifaceNodes, issues, counts,
-    connectedCount, gatewayDown, gatewayRtt, liveAvailable: Boolean(live?.available),
+    lens, names, host, ap, gateway, mesh, meshProbed, meshUp, meshDown, meshRtt,
+    interfaces: ifaceNodes, issues, counts, connectedCount, gatewayDown, gatewayRtt, liveAvailable: Boolean(live?.available),
     liveError: live?.error || null, liveAge: live?.age_ms ?? null,
   };
 }
@@ -460,18 +490,29 @@ function layoutGraph(graph, compact) {
     });
   }
   const edges = [];
-  const addEdge = (source, target, label, tone) => {
-    if (byId[source] && byId[target]) edges.push({ source, target, label, tone });
+  const addEdge = (source, target, label, tone, active) => {
+    if (byId[source] && byId[target]) edges.push({ source, target, label, tone, active });
   };
+  let anyConnected = false;
   for (const iface of graph.interfaces) {
+    anyConnected = anyConnected || Boolean(iface.connected);
     const dev = iface.policy;
     const cap = dev && Number(dev.rate_max_mbps || 0) > 0 ? ` · cap ${fmtNum(Number(dev.rate_max_mbps))} Mbps` : "";
     const role = dev ? `${dev.role || "radio"} ${dev.metric ?? ""}`.trim() : "radio";
-    addEdge("host", iface.id, `${role}${cap}`, iface.tone);
-    addEdge(iface.id, "ap", iface.edgeLens, iface.tone);
+    addEdge("host", iface.id, `${role}${cap}`, iface.tone, Boolean(iface.connected));
+    addEdge(iface.id, "ap", iface.edgeLens, iface.tone, Boolean(iface.connected));
   }
-  addEdge("ap", "gateway", graph.gatewayDown ? "gateway down" : (graph.gatewayRtt != null ? `RTT ${fmtNum(graph.gatewayRtt, 1)} ms` : "gateway"), graph.gatewayDown ? "error" : "success");
-  if (graph.mesh) addEdge("gateway", "mesh", "mesh", "info");
+  addEdge("ap", "gateway",
+    graph.gatewayDown ? "gateway down" : (graph.gatewayRtt != null ? `RTT ${fmtNum(graph.gatewayRtt, 1)} ms` : "gateway"),
+    graph.gatewayDown ? "error" : "success", anyConnected && !graph.gatewayDown);
+  if (graph.mesh) {
+    const meshLabel = graph.meshProbed
+      ? (graph.meshUp ? `mesh ${fmtNum(graph.meshRtt, 1)} ms` : "mesh down")
+      : "mesh unprobed";
+    addEdge("gateway", "mesh", meshLabel,
+      graph.meshUp ? "success" : graph.meshDown ? "error" : "info",
+      Boolean(graph.meshProbed && graph.meshUp));
+  }
   return { width, height, compact, nodes, edges, byId };
 }
 
@@ -532,7 +573,7 @@ function sparkPoints(node) {
 export default function NetworkTopology({ data }) {
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
-  const { live, history, error: liveError } = useNetworkLive();
+  const { live, history, attempted } = useNetworkLive();
   const { d3, error: d3Error } = useD3();
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
@@ -546,6 +587,18 @@ export default function NetworkTopology({ data }) {
   const [issueMode, setIssueMode] = useState("all");
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [hover, setHover] = useState(null);
+  const [detailZoom, setDetailZoom] = useState(false);
+  const [animateFlow, setAnimateFlow] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem("network.flow");
+      if (saved != null) return saved === "1";
+      return !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch {
+      return true;
+    }
+  });
+  const [provisionCopied, setProvisionCopied] = useState("");
+  const detailZoomRef = useRef(false);
   const initializedRef = useRef(false);
 
   const graph = useMemo(
@@ -564,6 +617,8 @@ export default function NetworkTopology({ data }) {
   useEffect(() => {
     initializedRef.current = false;
     currentTransformRef.current = null;
+    detailZoomRef.current = false;
+    setDetailZoom(false);
   }, [isCompact]);
 
   useEffect(() => {
@@ -648,6 +703,11 @@ export default function NetworkTopology({ data }) {
         currentTransformRef.current = event.transform;
         if (rootRef.current) rootRef.current.setAttribute("transform", event.transform);
         if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(event.transform.k * 100)}%`;
+        const detailed = event.transform.k >= 1.2;
+        if (detailed !== detailZoomRef.current) {
+          detailZoomRef.current = detailed;
+          setDetailZoom(detailed);
+        }
       });
     svg.call(zoom).on("dblclick.zoom", null);
     zoomRef.current = zoom;
@@ -659,11 +719,34 @@ export default function NetworkTopology({ data }) {
     if (zoomLabelRef.current) {
       zoomLabelRef.current.textContent = `${Math.round((currentTransformRef.current?.k ?? 1) * 100)}%`;
     }
+    const restoredDetailed = (currentTransformRef.current?.k ?? 1) >= 1.2;
+    if (restoredDetailed !== detailZoomRef.current) {
+      detailZoomRef.current = restoredDetailed;
+      setDetailZoom(restoredDetailed);
+    }
     return () => {
       svg.on(".zoom", null);
       zoomRef.current = null;
     };
   }, [d3, layout.compact, layout.width, layout.height, graph.names.join("|"), Boolean(graph.mesh)]);
+
+  const configuredMeshTarget = useMemo(
+    () => String((data?.settings || []).find((item) => item.key === "nebula.lighthouse_mesh")?.value || "").trim(),
+    [data],
+  );
+  const needsLiveProvision = attempted && (!live || !live.available);
+  const needsMeshProbe = attempted && live?.available && Boolean(configuredMeshTarget)
+    && !(live?.mesh && live.mesh.probed);
+  const cmdLive = "python3 scripts/maintenance/net-live.py --install-service";
+  const cmdMesh = "systemctl --user restart net-live.service";
+  const copyProvision = useCallback(async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setProvisionCopied("copied");
+    } catch {
+      setProvisionCopied("copy failed — run: " + text);
+    }
+  }, []);
 
   const toneLabel = selectedNode ? (selectedNode.levels?.length ? LEVEL_LABEL[selectedNode.levels[0]] : "Healthy") : "Focus";
   const selectedTone = selectedNode ? selectedNode.tone : "success";
@@ -685,10 +768,31 @@ export default function NetworkTopology({ data }) {
           </Stack>
         </Stack>
 
-        {(liveError || d3Error) && (
+        {d3Error && (
           <Alert severity="info" sx={{ mt: 1.25 }}>
-            {liveError ? `Live sampler: ${liveError}. Showing snapshot data where available. ` : ""}
-            {d3Error ? `Graph library: ${d3Error}. Use the detail sections below.` : ""}
+            Graph library: {d3Error}. Use the detail sections below.
+          </Alert>
+        )}
+        {needsLiveProvision && (
+          <Alert severity="warning" sx={{ mt: 1.25 }}
+            action={
+              <Stack direction="row" spacing={0.75}>
+                <Button color="inherit" size="small" onClick={refreshNetworkLive} sx={{ minHeight: 44 }}>Retry</Button>
+                <Button color="inherit" size="small" onClick={() => copyProvision(cmdLive)} sx={{ minHeight: 44 }}>Copy command</Button>
+              </Stack>
+            }>
+            Live sampler is not provisioned{live?.path ? ` at ${live.path}` : ""}: {live?.error || "live.json unavailable"}. Run <code>{cmdLive}</code> (or <code>python3 scripts/maintenance/net-live.py --once</code>) from the repo root, then press Retry. {provisionCopied}
+          </Alert>
+        )}
+        {needsMeshProbe && (
+          <Alert severity="info" sx={{ mt: 1.25 }}
+            action={
+              <Stack direction="row" spacing={0.75}>
+                <Button color="inherit" size="small" onClick={refreshNetworkLive} sx={{ minHeight: 44 }}>Retry</Button>
+                <Button color="inherit" size="small" onClick={() => copyProvision(cmdMesh)} sx={{ minHeight: 44 }}>Copy command</Button>
+              </Stack>
+            }>
+            Mesh probe not provisioned in <code>live.json</code> for {configuredMeshTarget}. Run <code>{cmdMesh}</code> or <code>python3 scripts/maintenance/net-live.py --once</code>, then press Retry. {provisionCopied}
           </Alert>
         )}
 
@@ -706,6 +810,15 @@ export default function NetworkTopology({ data }) {
             <ToggleButton value="bottlenecks">Bottlenecks {graph.counts.bottleneck}</ToggleButton>
             <ToggleButton value="policy">Policy {graph.counts.policy}</ToggleButton>
           </ToggleButtonGroup>
+          <Button size="small" variant={animateFlow ? "contained" : "outlined"} aria-pressed={animateFlow}
+            onClick={() => setAnimateFlow((prev) => {
+              const next = !prev;
+              try { window.localStorage.setItem("network.flow", next ? "1" : "0"); } catch {}
+              return next;
+            })}
+            sx={{ minHeight: 44 }}>
+            Flow {animateFlow ? "on" : "off"}
+          </Button>
           <Stack direction="row" spacing={0.75} alignItems="center"
             sx={{ width: { xs: "100%", md: "auto" }, ml: { md: "auto" }, justifyContent: "space-between", flexWrap: "wrap" }}>
             <Button size="small" variant="contained" onClick={focusBottleneck} disabled={!graph.issues.length}
@@ -731,7 +844,7 @@ export default function NetworkTopology({ data }) {
                   <path d="M 0 -5 L 10 0 L 0 5 z" fill={theme.palette.text.disabled} />
                 </marker>
               </defs>
-              <g ref={rootRef} className="network-map-root">
+              <g ref={rootRef} className={`network-map-root${detailZoom ? " is-detailed" : ""}`}>
                 <g className="network-links">
                   {layout.edges.map((edge) => {
                     const source = layout.byId[edge.source];
@@ -746,6 +859,9 @@ export default function NetworkTopology({ data }) {
                           strokeOpacity={0.75}
                           strokeDasharray={edge.tone === "info" ? "5 4" : undefined}
                           markerEnd="url(#network-map-arrow)" />
+                        {animateFlow && edge.active && (
+                          <path d={pathInfo.d} fill="none" stroke={color} strokeWidth={2.4} className="network-flow" />
+                        )}
                         <text x={pathInfo.lx} y={pathInfo.ly} textAnchor="middle"
                           fontSize={layout.compact ? 9 : 10} fill={theme.palette.text.secondary}
                           style={{ paintOrder: "stroke" }} stroke={theme.palette.background.default}
@@ -807,9 +923,14 @@ export default function NetworkTopology({ data }) {
                             strokeLinejoin="round" />
                         )}
                         {node.kind === "iface" && (
-                          <text x={10} y={node.h - 10} fontSize={9.5} fill={theme.palette.text.secondary}>
-                            {shortText(node.policyLine || "no policy row", 34)}
-                          </text>
+                          <>
+                            <text className="net-node-extra" x={10} y={node.h - 24} fontSize={8.5} fill={theme.palette.text.secondary}>
+                              {shortText(node.extraLine || "", 34)}
+                            </text>
+                            <text x={10} y={node.h - 10} fontSize={9.5} fill={theme.palette.text.secondary}>
+                              {shortText(node.policyLine || "no policy row", 34)}
+                            </text>
+                          </>
                         )}
                       </g>
                     );
@@ -828,7 +949,7 @@ export default function NetworkTopology({ data }) {
             )}
         </Box>
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
-          Interaction: drag to pan · scroll or pinch to zoom · click a node to pin details · Tab + Enter for keyboard · use − / Fit / + for precise control.
+          Interaction: drag to pan · scroll or pinch to zoom (≥120% reveals extra node detail) · click a node to pin details · Tab + Enter for keyboard · use − / Fit / + for precise control.
         </Typography>
 
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) minmax(0,1fr)" }, gap: 2, mt: 1.5 }}>

@@ -367,7 +367,7 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
   );
 }
 
-function CollapsibleSection({ id, title, caption, badges, defaultExpanded = false, children }) {
+function CollapsibleSection({ id, title, caption, badges, defaultExpanded = false, keepMounted = false, children }) {
   const [expanded, setExpanded] = useState(() => {
     try {
       const saved = window.localStorage.getItem(`network.section.${id}`);
@@ -393,7 +393,9 @@ function CollapsibleSection({ id, title, caption, badges, defaultExpanded = fals
         {badges}
       </AccordionSummary>
       <AccordionDetails id={`network-section-${id}`} sx={{ pt: 0 }}>
-        {expanded ? children : null}
+        {keepMounted
+          ? <Box sx={{ display: expanded ? "block" : "none" }}>{children}</Box>
+          : (expanded ? children : null)}
       </AccordionDetails>
     </Accordion>
   );
@@ -949,6 +951,7 @@ export default function Network() {
                     ["other", "other"],
                   ].map(([id, label]) => (
                     <Button key={id} size="small" variant={eventFilter === id ? "contained" : "outlined"}
+                      aria-pressed={eventFilter === id}
                       onClick={() => setEventFilter(id)} sx={{ minWidth: 44, minHeight: 44, px: 1.25, py: 0.25, fontSize: 11 }}>
                       {label}
                     </Button>
@@ -989,7 +992,7 @@ export default function Network() {
 
           <DetailPanel selected={selected} theme={theme} onClose={closeDetail} />
 
-          <CollapsibleSection id="settings" title="DB-managed settings"
+          <CollapsibleSection id="settings" title="DB-managed settings" keepMounted
             caption="Shared settings table in syswatch.db (the same values read by syswatch, wifi-reconcile, and nebula-roam-tune)."
             badges={<Chip size="small" variant="outlined" label={`${(data.settings || []).length} keys`} />}>
           <Card sx={{ mt: 0 }} variant="outlined">
