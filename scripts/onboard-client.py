@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""onboard-client.py — interactive one-command Fedora mesh onboarding wizard.
+
+Run from this repo clone on either side:
+
+  sudo ./scripts/onboard-client.py
+
+It detects whether you are on the Lighthouse or can SSH to it, guides you
+through node name and mesh-IP choice (showing reserved/used addresses), mints
+the bundle in this clone without needing a separate mesh repo, and prints the
+one command to run on the new laptop. On a new laptop, choose "Join this
+laptop" and the wizard discovers the bundle offer, prompts for the Wi-Fi PSK
+file, then runs provision-fedora-client.py with no manual flags.
+
+Flags for automation: --role auto|lighthouse|client, --node-name, --mesh-ip,
+--groups, --bundle, --wifi-psk-file, --skip-wifi, --lighthouse USER@HOST,
+--dry-run, --self-test.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts/maintenance"))
+import fedora_mesh
+
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+
+
+def say(msg):
+    print("[onboard] " + msg, flush=True)
+
+
+def ask(prompt, default=""):
+    suffix = " [%s]" % default if default else ""
+    try:
+        value = input("%s%s: " % (prompt, suffix)).strip()
+    except EOFError:
+        return default
+    return value or default
+
+
+def ask_yes(prompt, default=True):
+    value = ask(prompt + (" [Y/n]" if default else " [y/N]"), "")
+    if not value:
+        return default
+    return value.lower() in ("y", "yes")
+
+
+def operator_home():
+    user = os.environ.get("SUDO_USER")
+    if user and user != "root":
+        try:
+            import pwd
+            return Path(pwd.getpwnam(user).pw_dir), pwd.getpwnam(user)
+        except KeyError:
+            pass
+    return Path.home(), None
+
+
+def ssh_ok(target):
+    rc, out, err = fedora_mesh.run(["ssh"] + SSH_OPTS + [target, "sudo -n true"], timeout=10)
+    return rc == 0
+
+
+def local_lighthouse():
+    return (Path("/etc/nebula/ca.key").is_file()
+            and Path("/etc/nebula/ca.crt").is_file()
+            and shutil.which("nebula-cert") is not None)
+
+
+def existing_offer_ips_local():
+    used = set()
+    root = Path("/var/lib/mesh-onboard/offers")
+    if root.is_dir():
+        for tar_path in sorted(root.glob("*.tar.gz")):
+            try:
+                used.add(fedora_mesh.read_bundle(tar_path).get("NODE_IP", "").split("/")[0])
+            except (OSError, ValueError, tarfile.TarError):
+                pass
+    return {ip for ip in used if ip}
+
+
+def existing_offer_ips_remote(target):
+    cmd = "sudo -n sh -c 'for f in /var/lib/mesh-onboard/offers/*.tar.gz; do tar -xOzf \"$f\" offer.env 2>/dev/null || true; done'"
+    rc, out, err = fedora_mesh.run(["ssh"] + SSH_OPTS + [target, cmd], timeout=20)
+    used = set()
+    for line in out.splitlines():
+        if line.startswith("NODE_IP="):
+            used.add(line.split("=", 1)[1].split("/")[0].strip())
+    return {ip for ip in used if ip}
+
+
+def suggest_ip(used):
+    if "10.100.0.25" not in used:
+        return "10.100.0.25"
+    for last in range(25, 255):
+        candidate = "10.100.0.%d" % last
+        if candidate not in used and candidate not in fedora_mesh.RESERVED_IPS:
+            return candidate
+    return fedora_mesh.next_free_ip(used)
+
+
+def ping_responds(ip):
+    rc, out, err = fedora_mesh.run(["ping", "-c", "1", "-W", "1", ip], timeout=3)
+    return rc == 0
+
+
+def ssh_mint(target, node_name, mesh_ip, groups):
+    source = Path(fedora_mesh.__file__).read_bytes()
+    remote_argv = [
+        "ssh", *SSH_OPTS, target,
+        "sudo -n python3 - --mint-local --node-name %s --mesh-ip %s --groups %s --out-dir /var/lib/mesh-onboard/offers" % (node_name, mesh_ip, groups),
+    ]
+    proc = subprocess.Popen(remote_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = proc.communicate(source, timeout=60)
+    if proc.returncode != 0:
+        raise RuntimeError("remote mint failed: %s" % ((err or out).decode("utf-8", "replace").strip()[-300:]))
+    lines = [line for line in out.decode("utf-8", "replace").splitlines() if line.strip()]
+    info = json.loads(lines[-1])
+    remote_bundle = info["bundle"]
+    proc2 = subprocess.Popen(["ssh", *SSH_OPTS, target, "sudo -n cat %s" % remote_bundle],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    data, err2 = proc2.communicate(timeout=60)
+    if proc2.returncode != 0:
+        raise RuntimeError("remote bundle copy failed: %s" % err2.decode("utf-8", "replace").strip()[-200:])
+    info["bundle_bytes"] = data
+    return info
+
+
+def deliver_bundle(info, node_name):
+    home, passwd = operator_home()
+    if info.get("bundle_bytes") is not None:
+        dest = home / (node_name + ".tar.gz")
+        dest.write_bytes(info["bundle_bytes"])
+    else:
+        src = Path(info["bundle"])
+        dest = home / (node_name + ".tar.gz")
+        shutil.copyfile(src, dest)
+    os.chmod(dest, 0o600)
+    if passwd is not None and os.geteuid() == 0:
+        try:
+            os.chown(dest, passwd.pw_uid, passwd.pw_gid)
+        except OSError:
+            pass
+    return dest
+
+
+def mint_flow(args, remote):
+    target = args.lighthouse or "10.100.0.1"
+    used = set(fedora_mesh.RESERVED_IPS)
+    if remote:
+        used |= existing_offer_ips_remote(target)
+    else:
+        used |= existing_offer_ips_local()
+    say("Known/used mesh IPs: " + ", ".join(sorted(used)) if used else "No known mesh IPs")
+    node_name = args.node_name or ""
+    while not node_name or not __import__("re").match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", node_name):
+        node_name = ask("New node name", node_name or "laptop-new")
+    default_ip = args.mesh_ip or suggest_ip(used)
+    mesh_ip = args.mesh_ip or ""
+    while True:
+        if not mesh_ip:
+            mesh_ip = ask("New node mesh IP", default_ip).strip()
+        ok, why = fedora_mesh.valid_mesh_ip(mesh_ip)
+        if not ok:
+            say("invalid: %s" % why)
+            mesh_ip = ""
+            continue
+        if mesh_ip in used:
+            say("%s is already reserved/used; pick another." % mesh_ip)
+            if args.mesh_ip:
+                return 1
+            mesh_ip = ""
+            continue
+        if not remote and ping_responds(mesh_ip):
+            say("%s already responds to ping; choose another address." % mesh_ip)
+            mesh_ip = ""
+            continue
+        break
+    groups = args.groups or ask("Node groups", "agents,telemetry")
+    say("Plan: node=%s mesh_ip=%s groups=%s via=%s" % (
+        node_name, mesh_ip, groups, "local Lighthouse" if not remote else "ssh " + target))
+    if not args.non_interactive and not ask_yes("Create onboarding bundle now?", True):
+        return 0
+    if args.dry_run:
+        say("dry-run: would mint %s for %s via %s" % (mesh_ip, node_name, "local" if not remote else target))
+        return 0
+    try:
+        if remote:
+            info = ssh_mint(target, node_name, mesh_ip, groups)
+        else:
+            info = fedora_mesh.mint_bundle_local(node_name, mesh_ip, groups)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL mint: %s" % exc)
+        return 1
+    dest = deliver_bundle(info, node_name)
+    say("bundle ready: %s (mode 0600, contains private key)" % dest)
+    say("next: copy it to %s, then on that laptop run:" % node_name)
+    say("  scp %s %s:/tmp/%s.tar.gz" % (dest, node_name, node_name))
+    say("  sudo ./scripts/onboard-client.py --role client --bundle /tmp/%s.tar.gz" % node_name)
+    say("after join: shred -u %s locally and shred the lighthouse offer" % dest)
+    return 0
+
+
+def find_bundle(default=""):
+    if default and Path(default).is_file():
+        return default
+    home, _ = operator_home()
+    for pattern in ("laptop-*.tar.gz", "*.tar.gz"):
+        matches = sorted(home.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+        matches += sorted(Path.cwd().glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+        if matches:
+            return str(matches[0])
+    return ""
+
+
+def client_flow(args):
+    bundle = args.bundle or find_bundle(args.bundle)
+    while not bundle or not Path(bundle).is_file():
+        bundle = ask("Onboarding bundle path", bundle or "")
+        if not bundle:
+            say("FAIL: bundle path required")
+            return 2
+    try:
+        offer = fedora_mesh.read_bundle(bundle)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL bundle: %s" % exc)
+        return 1
+    node_name = offer.get("NODE_NAME", args.node_name or "client")
+    node_ip = offer.get("NODE_IP", args.mesh_ip or "")
+    say("Bundle offer: node=%s mesh_ip=%s lighthouse=%s" % (
+        node_name, node_ip, offer.get("LIGHTHOUSE_MESH")))
+    psk = args.wifi_psk_file or ""
+    skip_wifi = args.skip_wifi
+    if not skip_wifi and not psk:
+        if not args.non_interactive:
+            psk = ask("Wi-Fi PSK file path (leave blank if already connected / skip Wi-Fi)", "")
+        if not psk:
+            skip_wifi = True
+    if not args.non_interactive and not ask_yes("Join and provision this laptop now?", True):
+        return 0
+    cmd = [
+        sys.executable, str(REPO / "scripts/maintenance/provision-fedora-client.py"),
+        "--node-name", node_name, "--mesh-ip", node_ip,
+        "--bundle", bundle,
+    ]
+    if skip_wifi:
+        cmd.append("--skip-wifi")
+    else:
+        cmd.extend(["--wifi-psk-file", psk])
+    if args.dry_run:
+        cmd.append("--dry-run")
+    say("run: " + " ".join(cmd))
+    proc = subprocess.Popen(cmd)
+    return proc.wait()
+
+
+def self_test():
+    fails = 0
+
+    def check(name, cond):
+        nonlocal fails
+        if cond:
+            print("PASS %s" % name)
+        else:
+            print("FAIL %s" % name)
+            fails += 1
+
+    check("suggest .25", suggest_ip(set()) == "10.100.0.25")
+    check("suggest .26", suggest_ip({"10.100.0.25"}) == "10.100.0.26")
+    check("suggest skips reserved", suggest_ip({"10.100.0.25", "10.100.0.26"}) == "10.100.0.27")
+    check("valid ip", fedora_mesh.valid_mesh_ip("10.100.0.25")[0])
+    check("reserved rejected", not fedora_mesh.valid_mesh_ip("10.100.0.24")[0])
+    with tempfile.TemporaryDirectory(prefix="onboard-selftest.") as tmp:
+        tgz = Path(tmp) / "test.tar.gz"
+        offer = "NODE_NAME=test\nNODE_IP=10.100.0.25/24\nLIGHTHOUSE_MESH=10.100.0.1\n"
+        offer_path = Path(tmp) / "offer.env"
+        offer_path.write_text(offer, encoding="utf-8")
+        for name in ("ca.crt", "host.crt", "host.key"):
+            (Path(tmp) / name).write_text("x", encoding="utf-8")
+        with tarfile.open(tgz, "w:gz") as tar:
+            for name in ("ca.crt", "host.crt", "host.key", "offer.env"):
+                tar.add(Path(tmp) / name, arcname=name)
+        data = fedora_mesh.read_bundle(tgz)
+        check("bundle parse", data.get("NODE_IP") == "10.100.0.25/24")
+    print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
+    return 0 if fails == 0 else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Interactive Fedora mesh onboarding wizard")
+    ap.add_argument("--role", choices=("auto", "lighthouse", "client"), default="auto")
+    ap.add_argument("--node-name", default="")
+    ap.add_argument("--mesh-ip", default="")
+    ap.add_argument("--groups", default="")
+    ap.add_argument("--bundle", default="")
+    ap.add_argument("--wifi-psk-file", default="")
+    ap.add_argument("--skip-wifi", action="store_true")
+    ap.add_argument("--lighthouse", default=os.environ.get("ONBOARD_LIGHTHOUSE", "10.100.0.1"))
+    ap.add_argument("--non-interactive", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    role = args.role
+    if role == "auto":
+        if local_lighthouse():
+            role = "lighthouse"
+        elif args.bundle:
+            role = "client"
+        elif sys.stdin.isatty() and not args.non_interactive:
+            remote = ssh_ok(args.lighthouse)
+            say("Onboarding wizard from %s" % REPO)
+            say("Detected: %s" % ("Lighthouse access via ssh " + args.lighthouse if remote else
+                                  ("local Lighthouse" if local_lighthouse() else "client laptop (no ssh lighthouse access)")))
+            say("  1) Mint a new client bundle (choose node name + mesh IP)")
+            say("  2) Join and provision this laptop from an existing bundle")
+            choice = ask("Choose mode", "1" if remote else "2")
+            role = "lighthouse" if choice == "1" else "client"
+        elif ssh_ok(args.lighthouse):
+            role = "lighthouse"
+        else:
+            role = "client"
+    if role == "lighthouse":
+        if local_lighthouse():
+            return mint_flow(args, remote=False)
+        target = args.lighthouse or "10.100.0.1"
+        if not ssh_ok(target):
+            say("FAIL: not a Lighthouse locally and cannot run sudo over ssh to %s" % target)
+            return 2
+        return mint_flow(args, remote=True)
+    return client_flow(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,48 +1,57 @@
 # Fedora mesh/observability client provisioning
 
-## Prepare on the lighthouse (mesh repo)
+## One command in this clone
 
-Mint one bundle per laptop with a unique address in `10.100.0.0/24`.
-Existing nodes: `10.100.0.1` lighthouse and `10.100.0.24` ws24. Use `.25`,
-`.26`, etc. for the two new laptops.
+The onboarding/minting/joining logic lives in this repo now; no separate
+`proxmox-dual-plane-mesh` clone is required.
+
+On ws24 or the Lighthouse (starts on the host with the clone):
 
 ```bash
-sudo ./scripts/mesh.sh onboard laptop-new1 10.100.0.25/24 "agents,telemetry"
-sudo ./scripts/mesh.sh onboard laptop-new2 10.100.0.26/24 "agents,telemetry"
+cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+sudo ./scripts/onboard-client.py
 ```
 
-Copy the bundle and the repo to each laptop (or use the mesh repo's
-`join-from` form). Do not paste private keys into chat.
+The wizard shows known/reserved mesh addresses (`10.100.0.1` lighthouse,
+`10.100.0.24` ws24), suggests the next free address (`.25`, `.26`, ...), asks
+for node name/groups, mints the signed bundle (locally on the Lighthouse or
+via SSH to `10.100.0.1`), copies it to the invoking user's home with mode
+`0600`, and prints the exact command for the new laptop.
 
-## One-shot on each Fedora laptop
+On a new Fedora laptop after cloning this repo:
 
 ```bash
 git clone https://github.com/swipswaps/opencode-deepseek-jev.git
 cd opencode-deepseek-jev
-sudo python3 scripts/maintenance/provision-fedora-client.py \
-  --node-name laptop-new1 --mesh-ip 10.100.0.25 \
-  --bundle ~/laptop-new1.tar.gz --wifi-psk-file ~/wifi.psk --dry-run
-sudo python3 scripts/maintenance/provision-fedora-client.py \
-  --node-name laptop-new1 --mesh-ip 10.100.0.25 \
+sudo ./scripts/onboard-client.py
+# choose "2) Join and provision this laptop from an existing bundle"
+```
+
+The wizard finds the bundle offer, shows its node/IP, asks for the Wi-Fi PSK
+file (or skips Wi-Fi when already connected), then runs the one-shot
+provisioner: targeted package updates, optional dual-radio Wi-Fi profiles,
+self-contained Nebula join (no mesh repo), user `net-live.service` and
+`host-autoheal.timer`, and verification (`nebula0`, ping lighthouse/ws24).
+
+Non-interactive automation remains available:
+
+```bash
+sudo ./scripts/onboard-client.py --role lighthouse \
+  --node-name laptop-new1 --mesh-ip 10.100.0.25 --groups agents,telemetry
+sudo ./scripts/onboard-client.py --role client \
   --bundle ~/laptop-new1.tar.gz --wifi-psk-file ~/wifi.psk
 ```
 
-The tool is idempotent: package baseline install plus targeted networking
-updates (`NetworkManager`, `network-manager-applet`, `libnma`, `p11-kit`,
-`p11-kit-trust`, `opensc`, `pcsc-lite`), optional dual-radio Wi-Fi profiles,
-`mesh.sh join`, user `net-live.service` + `host-autoheal.timer` installation,
-then verification (`nebula` active, `nebula0` has the requested IP, pings to
-`10.100.0.1` and `10.100.0.24`, user timers active).
-
-Options: `--skip-wifi` (Ethernet/already connected), `--skip-mesh` (only
-packages/Wi-Fi/agents), `--skip-packages`, `--skip-agents`, `--owner USER`.
+The underlying `provision-fedora-client.py` flags remain available for
+scripted use (`--skip-wifi`, `--skip-mesh`, `--skip-packages`, `--skip-agents`,
+`--owner USER`).
 
 ## Notes
 
-- `mesh.sh` is provided by the sibling `proxmox-dual-plane-mesh` repo; pass
-  `--mesh-dir /path/to/proxmox-dual-plane-mesh` if it is not beside this repo.
-- Wi-Fi PSK is read from a root-readable file and never printed; create profiles
+- Wi-Fi PSK is read from a root-readable file and never printed; profiles are
   `belkin2-<iface>` with 2.4 GHz band and power save disabled.
+- Bundles contain the private host key: keep mode `0600`, transfer securely,
+  then `shred -u` locally and remove the offer on the Lighthouse after join.
 - `host-autoheal.py` skips units that are not installed on the client and
   restarts installed failed units with a 3/10 min limit and 15 min circuit
   breaker.

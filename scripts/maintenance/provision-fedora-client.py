@@ -8,11 +8,11 @@ Run from a cloned opencode-deepseek-jev repo (root for apply, no root for dry-ru
     --bundle /path/to/laptop-new1.tar.gz --wifi-psk-file /root/wifi.psk
 
 Order: package baseline + targeted networking updates, optional Wi-Fi profiles,
-mesh join through proxmox-dual-plane-mesh's mesh.sh join, then user agents
-(net-live + host-autoheal) and connectivity verification.
+self-contained mesh bundle join (no separate mesh repo required), then user
+agents (net-live + host-autoheal) and connectivity verification.
 
 Flags: --dry-run, --skip-packages, --skip-wifi, --skip-mesh, --skip-agents,
---owner USER, --wifi-ssid SSID, --mesh-dir DIR, --self-test.
+--owner USER, --wifi-ssid SSID, --self-test.
 """
 
 import argparse
@@ -23,6 +23,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fedora_mesh
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGES = [
@@ -251,41 +254,25 @@ def provision_mesh(args, dry_run):
         say("FAIL mesh: --bundle /path/to/<node>.tar.gz is required")
         return False
     bundle = Path(args.bundle)
-    if not dry_run and not bundle.is_file():
+    if not bundle.is_file():
         say("FAIL mesh: bundle not found: %s" % bundle)
         return False
-    mesh_script = find_mesh_script(args.mesh_dir)
-    if not mesh_script:
-        say("FAIL mesh: mesh.sh not found; clone proxmox-dual-plane-mesh or pass --mesh-dir")
+    try:
+        offer = fedora_mesh.read_bundle(bundle)
+    except (ValueError, OSError) as exc:
+        say("FAIL mesh: %s" % exc)
         return False
-    say("mesh: using %s" % mesh_script)
-    if dry_run:
-        say("would run: bash %s join %s" % (mesh_script, bundle))
-        return True
-    rc, out, err = run(["bash", str(mesh_script), "join", str(bundle)], timeout=300)
-    if rc != 0:
-        say("FAIL mesh join rc=%d %s" % (rc, (err or out).strip()[-400:]))
+    if args.mesh_ip and args.mesh_ip not in (offer.get("NODE_IP", ""), offer.get("NODE_IP", "").split("/")[0]):
+        say("FAIL mesh: bundle NODE_IP %s does not match --mesh-ip %s" % (offer.get("NODE_IP"), args.mesh_ip))
         return False
-    deadline = time.time() + 20
-    seen = False
-    while time.time() < deadline:
-        rc, out, err = run(["ip", "-4", "-brief", "addr", "show", "nebula0"], timeout=5)
-        if args.mesh_ip in out:
-            seen = True
-            break
-        say("waiting for nebula0 to acquire %s status=pending" % args.mesh_ip)
-        time.sleep(1)
-    if not seen:
-        say("FAIL mesh: nebula0 did not acquire %s" % args.mesh_ip)
+    say("mesh: bundle node=%s ip=%s lighthouse=%s" % (
+        offer.get("NODE_NAME"), offer.get("NODE_IP"), offer.get("LIGHTHOUSE_MESH")))
+    try:
+        ok = fedora_mesh.join_bundle(bundle, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL mesh join: %s" % exc)
         return False
-    for target in ("10.100.0.1", "10.100.0.24"):
-        rc, out, err = run(["ping", "-c", "1", "-W", "2", target], timeout=5)
-        if rc != 0:
-            say("WARN mesh: ping %s failed" % target)
-        else:
-            say("mesh: ping %s ok" % target)
-    return True
-
+    return bool(ok)
 
 def provision_agents(args, owner, dry_run):
     if args.skip_agents:
@@ -367,7 +354,6 @@ def main():
     ap.add_argument("--wifi-ssid", default="belkin2")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--owner", default="")
-    ap.add_argument("--mesh-dir", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-packages", action="store_true")
     ap.add_argument("--skip-wifi", action="store_true")
