@@ -1,5 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
@@ -11,10 +14,13 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import WifiIcon from "@mui/icons-material/Wifi";
 import { fetchJSON } from "../lib.js";
 import { useD3 } from "../d3Loader.js";
+import { useNetworkLive, liveKey } from "../useNetworkLive.js";
+import NetworkTopology from "./NetworkTopology.jsx";
 
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 const LIVE_SIGNAL_THRESHOLDS = [{ value: -70, label: "weak < -70 dBm" }];
@@ -361,83 +367,40 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
   );
 }
 
-const liveKey = (iface) => String(iface).replace(/[^A-Za-z0-9_]/g, "_");
+function CollapsibleSection({ id, title, caption, badges, defaultExpanded = false, children }) {
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(`network.section.${id}`);
+      return saved == null ? defaultExpanded : saved === "1";
+    } catch {
+      return defaultExpanded;
+    }
+  });
+  const onChange = (_event, next) => {
+    setExpanded(next);
+    try { window.localStorage.setItem(`network.section.${id}`, next ? "1" : "0"); } catch {}
+  };
+  return (
+    <Accordion disableGutters variant="outlined" expanded={expanded} onChange={onChange}
+      sx={{ mb: 2, borderRadius: 2, borderColor: "divider", boxShadow: "none", "&:before": { display: "none" }, bgcolor: "background.paper" }}>
+      <AccordionSummary expandIcon={<ExpandMoreIcon />} id={`network-section-${id}-header`}
+        aria-controls={`network-section-${id}`}
+        sx={{ minHeight: 56, "& .MuiAccordionSummary-content": { my: 1, minWidth: 0, alignItems: "center", flexWrap: "wrap", gap: 1 } }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography component="h2" variant="h6">{title}</Typography>
+          {caption && <Typography variant="caption" color="text.secondary" component="div">{caption}</Typography>}
+        </Box>
+        {badges}
+      </AccordionSummary>
+      <AccordionDetails id={`network-section-${id}`} sx={{ pt: 0 }}>
+        {expanded ? children : null}
+      </AccordionDetails>
+    </Accordion>
+  );
+}
 
 const LiveSection = memo(function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
-  const [live, setLive] = useState(null);
-  const [error, setError] = useState(null);
-  const [history, setHistory] = useState([]);
-
-  useEffect(() => {
-    let alive = true;
-    let timer = null;
-    let busy = false;
-    const clearTimer = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-    const schedule = (ms) => {
-      clearTimer();
-      if (!alive || pageHidden()) return;
-      timer = setTimeout(tick, ms);
-    };
-    const tick = async () => {
-      if (!alive || pageHidden() || busy) return;
-      clearTimer();
-      busy = true;
-      let nextMs = 1000;
-      try {
-        const d = await fetchJSON("/api/network/live", 2500);
-        if (!alive) return;
-        setLive(d);
-        if (d && d.available) {
-          setError(null);
-          nextMs = Math.max(500, Math.min(5000, Number(d.interval_ms) || 1000));
-          const row = { ts_ms: d.ts_ms || Date.now(), ts: d.ts || "" };
-          for (const [iface, info] of Object.entries(d.ifaces || {})) {
-            const k = liveKey(iface);
-            if (typeof info.signal_dbm === "number" && Number.isFinite(info.signal_dbm)) row["sig_" + k] = info.signal_dbm;
-            if (typeof info.rtt_ms === "number" && Number.isFinite(info.rtt_ms)) row["rtt_" + k] = info.rtt_ms;
-            if (info.rx_bps != null || info.tx_bps != null) {
-              const mbps = (Number(info.rx_bps || 0) + Number(info.tx_bps || 0)) / 1e6;
-              if (Number.isFinite(mbps)) row["rate_" + k] = Math.round(mbps * 1000) / 1000;
-            }
-          }
-          setHistory((prev) => {
-            if (prev.length && prev[prev.length - 1].ts_ms === row.ts_ms) {
-              const copy = prev.slice(0, -1);
-              copy.push(row);
-              return copy;
-            }
-            return [...prev, row].slice(-120);
-          });
-        } else {
-          setError((d && d.error) || "live sampler unavailable");
-        }
-      } catch (e) {
-        if (alive) {
-          setError(e.message || "live endpoint unavailable");
-          nextMs = 2000;
-        }
-      } finally {
-        busy = false;
-        if (alive) schedule(nextMs);
-      }
-    };
-    const onVisibility = () => {
-      if (pageHidden()) clearTimer();
-      else if (!busy && !timer) tick();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    if (!pageHidden()) tick();
-    return () => {
-      alive = false;
-      document.removeEventListener("visibilitychange", onVisibility);
-      clearTimer();
-    };
-  }, []);
+  const { live, error, history } = useNetworkLive();
 
   const namesKey = (dbIfaceNames || []).slice().sort().join("|");
   const liveNamesKey = Object.keys(live?.ifaces || {}).sort().join("|");
@@ -843,7 +806,13 @@ export default function Network() {
         </Stack>
       </Stack>
 
-      <LiveSection theme={theme} dbIfaceNames={ifaceNames} onInspectLive={onSelectLive} onInspectLiveRow={onSelectLiveRow} />
+      <NetworkTopology data={data} />
+      <CollapsibleSection id="live" title="Live telemetry & trend charts"
+        caption="1-second client ring, thresholds, per-interface cards and stall logic."
+        defaultExpanded
+        badges={<Chip size="small" variant="outlined" label="1 s ring" />}>
+        <LiveSection theme={theme} dbIfaceNames={ifaceNames} onInspectLive={onSelectLive} onInspectLiveRow={onSelectLiveRow} />
+      </CollapsibleSection>
 
       {state.error && (
         <Alert severity="warning" sx={{ mb: 2 }}>Network API error: {state.error} (retrying in 5 s)</Alert>
@@ -860,6 +829,9 @@ export default function Network() {
       )}
       {data?.available && (
         <>
+          <CollapsibleSection id="kpis" title="Snapshot KPIs"
+            caption="Interface online %, gateway history, window sample count and host resource peaks."
+            badges={<Chip size="small" variant="outlined" label={`${summary.online_now ?? 0}/${summary.interface_count ?? 0} online`} />}>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(3,minmax(0,1fr))", lg: "repeat(6,minmax(0,1fr))" }, gap: 2, mb: 2 }}>
             <Kpi label="Interfaces" value={`${summary.online_now ?? 0}/${summary.interface_count ?? 0}`}
               hint="connected + gateway up now" color={summary.online_now === summary.interface_count ? "success.main" : "warning.main"} />
@@ -872,8 +844,12 @@ export default function Network() {
             <Kpi label="Memory min" value={fmtGB(summary.mem_avail_min_kb)}
               hint={`swap max ${fmtGB(summary.swap_used_max_kb)} · D-state ${summary.dstate_max ?? "—"}`} color="success.main" />
           </Box>
+          </CollapsibleSection>
 
-          <Card sx={{ mb: 2 }}>
+          <CollapsibleSection id="timeline" title="Connectivity timeline"
+            caption="One bar per sample interval from syswatch.db; markers are syswatch events. Click any bar or marker to drill in."
+            badges={<><Chip size="small" variant="outlined" label={`${data.summary?.events_total ?? 0} events`} /><Chip size="small" variant="outlined" label={`${data.summary?.window_samples ?? 0} samples`} /></>}>
+          <Card sx={{ mb: 0 }}>
             <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
               <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} alignItems={{ xs: "flex-start", sm: "center" }}>
                 <Box>
@@ -893,8 +869,12 @@ export default function Network() {
               selected={selected?.type === "sample" || selected?.type === "event" ? selected : null} />
             </CardContent>
           </Card>
+          </CollapsibleSection>
 
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mb: 2 }}>
+          <CollapsibleSection id="resources" title="Host resources"
+            caption="IO pressure, load average, memory and swap from the shared syswatch samples."
+            badges={<Chip size="small" variant="outlined" label={`IO max ${fmtNum(summary.io_full_max)}%`} />}>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mb: 0 }}>
             <MetricChart title="IO pressure" subtitle="syswatch samples · device io_full (%)" rows={device} defs={defsIo}
               theme={theme} selected={selected?.type === "device" ? selected : null} onSelect={onSelectDevice} thresholds={DEVICE_IO_THRESHOLDS}
               formatValue={fmtPct} />
@@ -903,9 +883,13 @@ export default function Network() {
             <MetricChart title="Memory & swap" subtitle="syswatch samples · MemAvailable / SwapUsed (GB)" rows={memRows} defs={defsMem}
               theme={theme} selected={selected?.type === "device" ? selected : null} onSelect={onSelectDevice} formatValue={fmtGbChart} />
           </Box>
+          </CollapsibleSection>
 
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) minmax(0,1fr)" }, gap: 2, mb: 2 }}>
-            <Card>
+          <CollapsibleSection id="adapters-events" title="Adapters & stall/watchdog events"
+            caption="Latest sample per interface and syswatch events; click any row, event, or filter chip to inspect."
+            badges={<><Chip size="small" variant="outlined" label={`${(data.interfaces || []).length} adapters`} /><Chip size="small" variant="outlined" label={`${filteredEvents.length} shown events`} /></>}>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) minmax(0,1fr)" }, gap: 2, mb: 0 }}>
+            <Card variant="outlined">
               <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
                 <Typography component="h2" variant="h6">Wi-Fi adapters</Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -950,7 +934,7 @@ export default function Network() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card variant="outlined">
               <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
                 <Typography component="h2" variant="h6">Stall &amp; watchdog events</Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -1001,10 +985,14 @@ export default function Network() {
               </CardContent>
             </Card>
           </Box>
+          </CollapsibleSection>
 
           <DetailPanel selected={selected} theme={theme} onClose={closeDetail} />
 
-          <Card sx={{ mt: 2 }}>
+          <CollapsibleSection id="settings" title="DB-managed settings"
+            caption="Shared settings table in syswatch.db (the same values read by syswatch, wifi-reconcile, and nebula-roam-tune)."
+            badges={<Chip size="small" variant="outlined" label={`${(data.settings || []).length} keys`} />}>
+          <Card sx={{ mt: 0 }} variant="outlined">
             <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
               <Typography component="h2" variant="h6">DB-managed settings</Typography>
               <Typography variant="caption" color="text.secondary">
@@ -1023,6 +1011,7 @@ export default function Network() {
               </Typography>
             </CardContent>
           </Card>
+          </CollapsibleSection>
         </>
       )}
     </Box>

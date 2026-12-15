@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROUTES = [
     {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost"]},
-    {"id": "network", "heading": "Network & devices", "must": ["Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this", "Connectivity timeline"]},
+    {"id": "network", "heading": "Network & devices", "must": ["Connection map", "Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this"]},
     {"id": "activity", "heading": "Activity timeline", "must": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "must": ["Sessions"]},
     {"id": "todos", "heading": "Todos", "must": ["Todos"]},
@@ -151,6 +151,26 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
             for bad in ("Network API error", "syswatch database not available"):
                 if page.get_by_text(bad, exact=False).count():
                     errors.append("network: visible error alert (%s)" % bad)
+            for label in ("Zoom in", "Zoom out", "Fit graph", "Focus bottleneck"):
+                if page.get_by_role("button", name=label, exact=True).count() == 0:
+                    errors.append("network: missing control %s" % label)
+            if page.locator("g.net-node").count() < 3:
+                errors.append("network: connection map nodes missing")
+            else:
+                page.evaluate("() => document.querySelector('g.net-node')?.dispatchEvent(new MouseEvent('click', {bubbles: true}))")
+                page.wait_for_timeout(150)
+                if page.locator('g.net-node[data-selected="true"]').count() == 0:
+                    errors.append("network: clicking a connection-map node did not select it")
+            header = page.locator("#network-section-timeline-header")
+            if header.count() == 0:
+                errors.append("network: timeline collapsible header missing")
+            else:
+                header.evaluate("b => b.click()")
+                page.wait_for_timeout(250)
+                if header.get_attribute("aria-expanded") != "true":
+                    errors.append("network: timeline section did not expand")
+                header.evaluate("b => b.click()")
+                page.wait_for_timeout(150)
         shot = shots / ("%s-%d.png" % (route["id"], width))
         page.screenshot(path=str(shot), full_page=True)
         result["shot"] = str(shot)

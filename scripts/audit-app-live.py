@@ -29,8 +29,8 @@ from urllib.parse import urlparse
 VIEWS = [
     {"id": "overview", "heading": "Overview", "markers": ["Project pulse", "Cost"]},
     {"id": "network", "heading": "Network & devices",
-     "markers": ["Live network", "Live signal", "Live gateway RTT", "Live throughput",
-                 "What the code does with this"]},
+     "markers": ["Connection map", "Live network", "Live signal", "Live gateway RTT",
+                 "Live throughput", "What the code does with this"]},
     {"id": "activity", "heading": "Activity timeline", "markers": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "markers": ["Sessions"]},
     {"id": "lineage", "heading": "Failure / win lineage", "markers": ["Failure / win lineage"]},

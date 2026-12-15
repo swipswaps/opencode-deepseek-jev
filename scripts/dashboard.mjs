@@ -4526,6 +4526,7 @@ function apiNetwork(limit = 300) {
     event_counts: [],
     event_groups: {},
     settings: [],
+    devices: [],
     summary: {},
     window: {},
   };
@@ -4544,6 +4545,12 @@ function apiNetwork(limit = 300) {
     }
     const settings = db.prepare("SELECT key, value FROM settings ORDER BY key").all()
       .map((r) => ({ key: r.key, value: r.value }));
+    let devices = [];
+    if (tables.has("devices")) {
+      try {
+        devices = db.prepare("SELECT permanent_mac, host, iface, kind, driver, profile, ssid, role, metric, rate_max_mbps, txpower_mbm, powersave, band, bssid, autoconnect, enabled, recover_methods, last_state, last_action, last_error, last_seen FROM devices ORDER BY metric ASC, permanent_mac ASC").all();
+      } catch { devices = []; }
+    }
     const ifaceMeta = db.prepare("SELECT iface, MAX(rowid) AS last_rowid, COUNT(*) AS total_samples, MAX(ts) AS last_ts FROM samples GROUP BY iface ORDER BY iface").all();
     const series = {};
     const deviceMap = new Map();
@@ -4612,6 +4619,7 @@ function apiNetwork(limit = 300) {
     out.available = true;
     delete out.error;
     out.settings = settings;
+    out.devices = devices;
     out.interfaces = interfaces;
     out.latest = latest;
     out.series = series;
