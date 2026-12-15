@@ -2101,7 +2101,7 @@
     "id": "test-app-playwright",
     "title": "Real-browser test of every /app page and component",
     "where": "host",
-    "purpose": "Playwright Chromium battery for every /app hash route (overview, activity, sessions, todos, usability, settings): heading/content, no page or console errors (SSE aborts ignored), no page-level horizontal overflow at 1280x900 and 390x844, mobile bottom nav, the Settings typed-confirm guard, and the Usability link to /usability. Screenshots to logs/ (gitignored). Run with ./scripts/browser-python.sh scripts/test-app-playwright.py (--base, --password/$OPENCODE_SERVER_PASSWORD, --headed, --json, --shots).",
+    "purpose": "Playwright Chromium battery for every /app hash route (overview, network, activity, sessions, todos, usability, settings): heading/content, no page or console errors (SSE aborts ignored), network live charts/API alerts, no page-level horizontal overflow at 1280x900 and 390x844, desktop sidebar and mobile bottom-nav/More menu, the Settings typed-confirm guard, and the Usability link to /usability. Screenshots to logs/ (gitignored). Run with ./scripts/browser-python.sh scripts/test-app-playwright.py (--base, --password/$OPENCODE_SERVER_PASSWORD, --headed, --json, --shots).",
     "commands": [
       "./scripts/browser-python.sh scripts/test-app-playwright.py",
       "./scripts/browser-python.sh scripts/test-app-playwright.py --base https://localhost:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json",

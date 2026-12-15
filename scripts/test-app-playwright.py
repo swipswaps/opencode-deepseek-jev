@@ -38,6 +38,7 @@ from pathlib import Path
 
 ROUTES = [
     {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost"]},
+    {"id": "network", "heading": "Network & devices", "must": ["Live network", "Live signal", "Live gateway RTT", "Live throughput", "Connectivity timeline"]},
     {"id": "activity", "heading": "Activity timeline", "must": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "must": ["Sessions"]},
     {"id": "todos", "heading": "Todos", "must": ["Todos"]},
@@ -146,6 +147,10 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
             href = link.get_attribute("href") or ""
             if "/usability" not in href:
                 errors.append("usability link does not point at /usability (got %r)" % href)
+        if route["id"] == "network":
+            for bad in ("Network API error", "syswatch database not available"):
+                if page.get_by_text(bad, exact=False).count():
+                    errors.append("network: visible error alert (%s)" % bad)
         shot = shots / ("%s-%d.png" % (route["id"], width))
         page.screenshot(path=str(shot), full_page=True)
         result["shot"] = str(shot)
@@ -167,6 +172,7 @@ def check_route(context, base: str, route: dict, timeout: int, shots: Path, widt
         if result["ok"]:
             return result
         if attempt < retries:
+            print("  retry %s status=attempt-%d" % (route["id"], attempt + 2), flush=True)
             time.sleep(0.8)
     return result
 
@@ -227,11 +233,18 @@ def nav_check(browser, base: str, timeout: int, width: int, height: int, creds) 
         page.goto(base.rstrip("/") + "/app/#settings", wait_until="domcontentloaded", timeout=max(timeout, 60000))
         page.get_by_role("heading", name="Settings", exact=True).first.wait_for(timeout=timeout)
         sel = ".MuiListItemButton-root" if width >= 700 else ".MuiBottomNavigationAction-root"
-        nav = [("Overview", "overview", "Overview"), ("Activity", "activity", "Activity timeline"),
-               ("Sessions", "sessions", "Sessions"), ("Todos", "todos", "Todos"),
-               ("Usability", "usability", "Usability"), ("Settings", "settings", "Settings")]
+        nav = [("Overview", "overview", "Overview"), ("Network", "network", "Network & devices"),
+               ("Activity", "activity", "Activity timeline"), ("Sessions", "sessions", "Sessions"),
+               ("Todos", "todos", "Todos"), ("Usability", "usability", "Usability"),
+               ("Settings", "settings", "Settings")]
         for label, view, heading in nav:
             el = visible_control(page, sel, label)
+            if el is None and width < 700:
+                more = visible_control(page, sel, "More")
+                if more is not None:
+                    more.click()
+                    page.wait_for_timeout(250)
+                    el = visible_control(page, ".MuiMenuItem-root", label)
             if el is None:
                 errors.append("nav: no visible %r control" % label)
                 continue

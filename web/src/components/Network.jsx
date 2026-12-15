@@ -410,16 +410,46 @@ function LiveSection({ theme, dbIfaceNames }) {
   const hostMetrics = (live && live.host_metrics) || {};
   const stallSignals = [];
   if (available) {
+    const addStall = (item, text, logic) => {
+      stallSignals.push({ key: `${item.iface}:${text}`, text: `${item.iface}: ${text}`, logic });
+    };
     for (const item of ifaces) {
-      if (!item.connected) stallSignals.push(`${item.iface}: disconnected (${item.state || "unknown"})`);
-      if (item.connected && !item.gw_up) stallSignals.push(`${item.iface}: gateway ${item.gw || "?"} unreachable`);
-      if (item.rtt_ms != null && item.rtt_ms > 100) stallSignals.push(`${item.iface}: gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`);
-      if (item.signal_dbm != null && item.signal_dbm < -70) stallSignals.push(`${item.iface}: weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`);
-      if (item.tx_failed != null && item.tx_failed > 0) stallSignals.push(`${item.iface}: tx_failed ${item.tx_failed}`);
-      if (item.tx_retries != null && item.tx_retries > 10) stallSignals.push(`${item.iface}: tx_retries ${item.tx_retries}`);
-      if (item.beacon_loss != null && item.beacon_loss > 50) stallSignals.push(`${item.iface}: beacon_loss ${item.beacon_loss}`);
-      if ((item.rx_drop_delta || 0) > 0 || (item.tx_drop_delta || 0) > 0) stallSignals.push(`${item.iface}: drop delta rx +${item.rx_drop_delta || 0} / tx +${item.tx_drop_delta || 0}`);
-      if (item.power_save && item.power_save !== "off") stallSignals.push(`${item.iface}: power_save ${item.power_save}`);
+      if (!item.connected) {
+        addStall(item, `disconnected (${item.state || "unknown"})`,
+          "device-manager recover reconnects the stored profile; reset adds usbreset/driver-reload/xhci-reset when the radio stays absent.");
+      }
+      if (item.connected && !item.gw_up) {
+        addStall(item, `gateway ${item.gw || "?"} unreachable`,
+          "recover retries the profile and reapplies rate-cap/powersave policy; link-down dispatcher queues recovery.");
+      }
+      if (item.rtt_ms != null && item.rtt_ms > 100) {
+        addStall(item, `gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`,
+          "latency alone does not trigger a reset; failover uses metric order when the gateway or link actually drops.");
+      }
+      if (item.signal_dbm != null && item.signal_dbm < -70) {
+        addStall(item, `weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`,
+          "secondary radio can take over if the primary drops; optimize reapplies powersave and rate-cap policy.");
+      }
+      if (item.tx_failed != null && item.tx_failed > 0) {
+        addStall(item, `tx_failed ${item.tx_failed}`,
+          "recover reconnects and reapplies rate-cap/powersave; failed connects walk the allowed hardware reset methods.");
+      }
+      if (item.tx_retries != null && item.tx_retries > 10) {
+        addStall(item, `tx_retries ${item.tx_retries}`,
+          "recover reapplies the stored rate cap (Accton 12 Mbps) and powersave after reconnect.");
+      }
+      if (item.beacon_loss != null && item.beacon_loss > 50) {
+        addStall(item, `beacon_loss ${item.beacon_loss} (cumulative)`,
+          "diagnostic station counter, not a rate: automatic recovery triggers on disconnect/gateway-down, not this count; restore re-applies DB policy.");
+      }
+      if ((item.rx_drop_delta || 0) > 0 || (item.tx_drop_delta || 0) > 0) {
+        addStall(item, `drop delta rx +${item.rx_drop_delta || 0} / tx +${item.tx_drop_delta || 0}`,
+          "diagnostic counter delta; recovery triggers only when the link or gateway actually fails.");
+      }
+      if (item.power_save && item.power_save !== "off") {
+        addStall(item, `power_save ${item.power_save}`,
+          "optimize and the NetworkManager up dispatcher set power_save off from the device policy.");
+      }
     }
   }
 
@@ -462,14 +492,37 @@ function LiveSection({ theme, dbIfaceNames }) {
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>Live stall indicators ({stallSignals.length})</Typography>
                 <Box component="ul" sx={{ m: 0, pl: 2 }}>
                   {stallSignals.map((sig) => (
-                    <li key={sig}><Typography variant="caption">{sig}</Typography></li>
+                    <li key={sig.key}>
+                      <Typography variant="caption" component="div">{sig.text}</Typography>
+                      <Typography variant="caption" color="text.secondary" component="div">code logic: {sig.logic}</Typography>
+                    </li>
                   ))}
                 </Box>
               </>
             ) : (
               <Typography variant="body2">No live stall indicators (RTT ≤ 100 ms, signal ≥ −70 dBm, retries ≤ 10, tx_failed 0, beacon_loss ≤ 50, drop deltas 0, power_save off).</Typography>
             )}
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
+              What the code does with this: device-manager runs <code>recover</code> every 30s and on link-down (reconnect enabled devices from SQLite policy), <code>optimize</code> applies metric/autoconnect/rate-cap/power-save, <code>reset</code> runs allowed USB/driver/xHCI resets, and <code>restore</code> reapplies the full DB policy.
+            </Typography>
           </Alert>
+          {history.length < 2 ? (
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
+              Collecting live samples…
+            </Typography>
+          ) : (
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
+              <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
+                rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
+                formatValue={(v) => fmtNum(v, 0) + " dBm"} />
+              <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
+                rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
+                formatValue={(v) => fmtNum(v, 1) + " ms"} />
+              <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
+                rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
+                formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
+            </Box>
+          )}
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
             {ifaces.map((item) => {
               const mbps = item.rx_bps != null || item.tx_bps != null
@@ -527,23 +580,6 @@ function LiveSection({ theme, dbIfaceNames }) {
             <Chip size="small" variant="outlined" label={`swap ${fmtGB(hostMetrics.swap_used_kb)}`} />
             <Chip size="small" variant="outlined" label={`D-state ${hostMetrics.dstate ?? "—"}`} />
           </Stack>
-          {history.length < 2 ? (
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
-              Collecting live samples…
-            </Typography>
-          ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
-              <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
-                rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
-                formatValue={(v) => fmtNum(v, 0) + " dBm"} />
-              <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
-                rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
-                formatValue={(v) => fmtNum(v, 1) + " ms"} />
-              <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
-                rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
-                formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
-            </Box>
-          )}
         </>
       )}
     </Box>
