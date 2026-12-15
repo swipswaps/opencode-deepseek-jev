@@ -501,6 +501,7 @@ def remote_wl_bound(target, ssh_user):
     if rc != 0:
         return False
     lines = out.splitlines()
+    say("checking Broadcom driver binding status=inspecting")
     for idx, line in enumerate(lines):
         if "14e4:4365" in line:
             block = "\n".join(lines[idx:idx + 6])
