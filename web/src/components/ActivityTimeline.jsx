@@ -219,7 +219,10 @@ export default function ActivityTimeline({ activity, shed }) {
   // observable so a slow/stale index is visible without reading logs.
   useEffect(() => {
     let stop = false;
+    let timer = null;
+    const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
     const load = async () => {
+      if (stop || hidden()) return;
       try {
         const r = await fetchJSON("/api/resources", 8000);
         if (!stop) setFts(r && r.fts);
@@ -227,17 +230,54 @@ export default function ActivityTimeline({ activity, shed }) {
         /* telemetry only */
       }
     };
+    const schedule = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+      if (!stop && !hidden()) timer = setInterval(load, 30000);
+    };
+    const onVisibility = () => {
+      if (hidden()) {
+        if (timer) clearInterval(timer);
+        timer = null;
+      } else {
+        load();
+        schedule();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     load();
-    const timer = setInterval(load, 30000);
+    schedule();
     return () => {
       stop = true;
-      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timer) clearInterval(timer);
     };
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    let timer = null;
+    const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const start = () => {
+      if (timer || hidden()) return;
+      timer = setInterval(() => setNow(Date.now()), 1000);
+    };
+    const onVisibility = () => {
+      if (hidden()) stop();
+      else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    start();
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
+    };
   }, []);
 
   useEffect(() => {

@@ -7,7 +7,6 @@ import {
   CardContent,
   Chip,
   Divider,
-  Skeleton,
   Stack,
   Typography,
   useTheme,
@@ -15,6 +14,12 @@ import {
 import RefreshIcon from "@mui/icons-material/Refresh";
 import WifiIcon from "@mui/icons-material/Wifi";
 import { fetchJSON } from "../lib.js";
+import { useD3 } from "../d3Loader.js";
+
+const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const LIVE_SIGNAL_THRESHOLDS = [{ value: -70, label: "weak < -70 dBm" }];
+const LIVE_RTT_THRESHOLDS = [{ value: 100, label: "stall > 100 ms" }];
+const DEVICE_IO_THRESHOLDS = [{ value: 30, label: "IO pressure 30%" }];
 
 function fmtTs(ms, raw) {
   if (ms == null) return raw || "—";
@@ -86,7 +91,7 @@ function TimelineChart({ data, theme, selected, ifaceNames, onSelectSample, onSe
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
   const width = useWidth(wrapRef, 760);
-  const d3 = typeof window !== "undefined" ? window.d3 : null;
+  const { d3 } = useD3();
 
   useEffect(() => {
     if (!d3 || !svgRef.current) return;
@@ -189,11 +194,11 @@ function TimelineChart({ data, theme, selected, ifaceNames, onSelectSample, onSe
   );
 }
 
-function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatValue, selected, onSelect, zeroBased = true }) {
+function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatValue, selected, onSelect, zeroBased = true, thresholds = [], emptyText = "No device samples." }) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
   const width = useWidth(wrapRef, 380);
-  const d3 = typeof window !== "undefined" ? window.d3 : null;
+  const { d3 } = useD3();
 
   useEffect(() => {
     if (!d3 || !svgRef.current) return;
@@ -201,9 +206,10 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
     svg.selectAll("*").remove();
     const clean = (rows || []).filter((r) => r.ts_ms != null);
     if (!clean.length) {
-      svg.attr("viewBox", `0 0 ${width} 80`).attr("width", width).attr("height", 80);
-      svg.append("text").attr("x", 12).attr("y", 42).attr("font-size", 12).attr("fill", theme.palette.text.secondary)
-        .text("No device samples.");
+      svg.attr("viewBox", `0 0 ${width} ${height}`).attr("width", width).attr("height", height)
+        .attr("role", "img").attr("aria-label", `${title} time series`);
+      svg.append("text").attr("x", 12).attr("y", height / 2).attr("font-size", 12).attr("fill", theme.palette.text.secondary)
+        .text(emptyText);
       return;
     }
     const m = { top: 10, right: 12, bottom: 22, left: 42 };
@@ -251,6 +257,16 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
     for (const t of xTicks) {
       svg.append("text").attr("x", x(t)).attr("y", height - 6).attr("text-anchor", "middle")
         .attr("font-size", 9.5).attr("fill", theme.palette.text.secondary).text(d3.timeFormat("%H:%M")(t));
+    }
+    for (const th of thresholds) {
+      const tv = Number(th.value);
+      if (!Number.isFinite(tv) || tv < lo || tv > hi) continue;
+      const ty = y(tv);
+      const color = th.color || theme.palette.warning.main;
+      svg.append("line").attr("x1", m.left).attr("x2", m.left + plotW).attr("y1", ty).attr("y2", ty)
+        .attr("stroke", color).attr("stroke-width", 1).attr("stroke-dasharray", "4 3").attr("opacity", 0.8);
+      svg.append("text").attr("x", m.left + plotW - 2).attr("y", Math.max(m.top + 10, ty - 4))
+        .attr("text-anchor", "end").attr("font-size", 9.5).attr("fill", color).text(th.label);
     }
 
     for (const def of defs) {
@@ -316,13 +332,20 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
       const row = nearest(ev);
       if (row && onSelect) onSelect(row);
     });
-  }, [d3, rows, defs, theme, width, height, formatValue, selected, onSelect, zeroBased]);
+  }, [d3, rows, defs, theme, width, height, formatValue, selected, onSelect, zeroBased, thresholds, title, emptyText]);
 
   return (
     <Card sx={{ height: "100%" }}>
       <CardContent sx={{ p: 1.75, "&:last-child": { pb: 1.5 } }}>
         <Typography component="h3" variant="h6">{title}</Typography>
-        {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
+        {subtitle && <Typography variant="caption" color="text.secondary" component="div">{subtitle}</Typography>}
+        {thresholds.length > 0 && (
+          <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 0.25, flexWrap: "wrap" }}>
+            {thresholds.map((th) => (
+              <Typography key={th.label} variant="caption" color="text.secondary">threshold: {th.label}</Typography>
+            ))}
+          </Stack>
+        )}
         <Box ref={wrapRef} sx={{ width: "100%", overflowX: "auto", mt: 0.5 }}>
           <svg ref={svgRef} style={{ display: "block" }} />
         </Box>
@@ -333,7 +356,7 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
 
 const liveKey = (iface) => String(iface).replace(/[^A-Za-z0-9_]/g, "_");
 
-function LiveSection({ theme, dbIfaceNames }) {
+function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
   const [live, setLive] = useState(null);
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
@@ -341,7 +364,22 @@ function LiveSection({ theme, dbIfaceNames }) {
   useEffect(() => {
     let alive = true;
     let timer = null;
+    let busy = false;
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const schedule = (ms) => {
+      clearTimer();
+      if (!alive || pageHidden()) return;
+      timer = setTimeout(tick, ms);
+    };
     const tick = async () => {
+      if (!alive || pageHidden() || busy) return;
+      clearTimer();
+      busy = true;
       let nextMs = 1000;
       try {
         const d = await fetchJSON("/api/network/live", 2500);
@@ -376,13 +414,21 @@ function LiveSection({ theme, dbIfaceNames }) {
           setError(e.message || "live endpoint unavailable");
           nextMs = 2000;
         }
+      } finally {
+        busy = false;
+        if (alive) schedule(nextMs);
       }
-      if (alive) timer = setTimeout(tick, nextMs);
     };
-    tick();
+    const onVisibility = () => {
+      if (pageHidden()) clearTimer();
+      else if (!busy && !timer) tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!pageHidden()) tick();
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimer();
     };
   }, []);
 
@@ -508,23 +554,20 @@ function LiveSection({ theme, dbIfaceNames }) {
               What the code does with this: the 30s timer and link-down dispatcher run <code>recover</code>, which reconnects enabled devices that nmcli reports disconnected and then walks allowed <code>usbreset</code>/<code>driver_reload</code>/<code>xhci_reset</code> recovery methods. While connected, it only reapplies <code>optimize</code> policy: metric, autoconnect, rate cap, power save, and txpower. Gateway/RTT/signal/tx counters and cumulative beacon loss are diagnostic and do not trigger recovery; <code>optimize</code>, <code>reset</code>, and <code>restore</code> remain explicit actions.
             </Typography>
           </Alert>
-          {history.length < 2 ? (
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
-              Collecting live samples…
-            </Typography>
-          ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
-              <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
-                rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
-                formatValue={(v) => fmtNum(v, 0) + " dBm"} />
-              <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
-                rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
-                formatValue={(v) => fmtNum(v, 1) + " ms"} />
-              <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
-                rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
-                formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
-            </Box>
-          )}
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
+            <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
+              rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
+              thresholds={LIVE_SIGNAL_THRESHOLDS} onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
+              formatValue={(v) => fmtNum(v, 0) + " dBm"} />
+            <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
+              rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
+              thresholds={LIVE_RTT_THRESHOLDS} onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
+              formatValue={(v) => fmtNum(v, 1) + " ms"} />
+            <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
+              rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
+              onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
+              formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
+          </Box>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
             {ifaces.map((item) => {
               const mbps = item.rx_bps != null || item.tx_bps != null
@@ -552,6 +595,12 @@ function LiveSection({ theme, dbIfaceNames }) {
                           label={item.state || (item.connected ? "connected" : "down")} />
                         <Chip size="small" variant="outlined" color={item.gw_up ? "success" : "error"}
                           label={item.gw_up ? `gw ${fmtNum(item.rtt_ms, 1)} ms` : "gw down"} />
+                        {onInspectLive && (
+                          <Button size="small" variant="text" onClick={() => onInspectLive({ ...item, ts_ms: live.ts_ms, ts: live.ts })}
+                            aria-label={`Inspect raw live data for ${item.iface}`} sx={{ minWidth: 44, minHeight: 44 }}>
+                            Inspect
+                          </Button>
+                        )}
                       </Stack>
                     </Stack>
                     <Typography variant="caption" color="text.secondary">
@@ -614,6 +663,20 @@ function DetailPanel({ selected, theme, onClose }) {
     rows.push(["IO pressure", fmtNum(d.io_full) + "%"], ["load 1m", fmtNum(d.load1)],
       ["mem available", fmtGB(d.mem_avail_kb)], ["swap used", fmtGB(d.swap_used_kb)],
       ["D-state procs", d.dstate ?? "—"], ["D-state GUI", d.dstate_gui ?? "—"]);
+  } else if (selected.type === "live") {
+    const it = selected.item || {};
+    title = `Live interface · ${it.iface || "?"} · ${fmtClock(it.ts_ms)}`;
+    source = "live.json · 1 s net-live sampler";
+    for (const [key, value] of Object.entries(it)) {
+      rows.push([key, value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)]);
+    }
+  } else if (selected.type === "liveRow") {
+    const row = selected.row || {};
+    title = `Live ring point · ${fmtClock(row.ts_ms)}`;
+    source = "live.json · 1 s client-side ring (last 120 s)";
+    for (const [key, value] of Object.entries(row)) {
+      rows.push([key, value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)]);
+    }
   }
   return (
     <Card sx={{ mt: 1.5 }}>
@@ -651,22 +714,47 @@ export default function Network() {
   useEffect(() => {
     let alive = true;
     let timer = null;
+    let busy = false;
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const schedule = (ms) => {
+      clearTimer();
+      if (!alive || pageHidden()) return;
+      timer = setTimeout(run, ms);
+    };
     const run = async () => {
+      if (!alive || pageHidden() || busy) return;
+      clearTimer();
+      busy = true;
+      let nextMs = 15000;
       try {
         const next = await fetchJSON("/api/network?limit=300", 12000);
         if (!alive) return;
         setState({ data: next, error: null, loading: false, updated: Date.now() });
-        timer = setTimeout(run, 15000);
+        nextMs = 15000;
       } catch (e) {
         if (!alive) return;
         setState((s) => ({ ...s, error: e.message || "request failed", loading: false }));
-        timer = setTimeout(run, 5000);
+        nextMs = 5000;
+      } finally {
+        busy = false;
+        if (alive) schedule(nextMs);
       }
     };
-    run();
+    const onVisibility = () => {
+      if (pageHidden()) clearTimer();
+      else if (!busy && !timer) run();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!pageHidden()) run();
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimer();
     };
   }, [nonce]);
 
@@ -683,6 +771,12 @@ export default function Network() {
   }, []);
   const onSelectDevice = useCallback((row) => {
     setSelected({ type: "device", row, ts_ms: row.ts_ms });
+  }, []);
+  const onSelectLive = useCallback((item) => {
+    setSelected({ type: "live", item, ts_ms: item.ts_ms });
+  }, []);
+  const onSelectLiveRow = useCallback((row) => {
+    setSelected({ type: "liveRow", row, ts_ms: row.ts_ms });
   }, []);
   const closeDetail = useCallback(() => setSelected(null), []);
 
@@ -730,29 +824,27 @@ export default function Network() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }} alignItems="center">
-          <Chip size="small" variant="outlined" label={`db ${data?.source || "syswatch.db"}`} />
-          {data?.available && (
-            <Chip size="small" color={summary.online_now === summary.interface_count ? "success" : "warning"}
-              label={`${summary.online_now ?? 0}/${summary.interface_count ?? 0} online`} />
-          )}
-          <Chip size="small" variant="outlined" label={state.updated ? `updated ${fmtClock(state.updated)}` : "loading"} />
+          <Chip size="small" variant="outlined" label={`db ${data?.source || "syswatch.db"}`} sx={{ minWidth: 104, justifyContent: "center" }} />
+          <Chip size="small" color={!data?.available ? "default" : summary.online_now === summary.interface_count ? "success" : "warning"}
+            label={data?.available ? `${summary.online_now ?? 0}/${summary.interface_count ?? 0} online` : "online…"}
+            sx={{ minWidth: 96, justifyContent: "center" }} />
+          <Chip size="small" variant="outlined" label={state.updated ? `updated ${fmtClock(state.updated)}` : "loading"}
+            sx={{ minWidth: 122, justifyContent: "center" }} />
           <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={reload} disabled={state.loading}>
             Refresh
           </Button>
         </Stack>
       </Stack>
 
-      <LiveSection theme={theme} dbIfaceNames={ifaceNames} />
+      <LiveSection theme={theme} dbIfaceNames={ifaceNames} onInspectLive={onSelectLive} onInspectLiveRow={onSelectLiveRow} />
 
       {state.error && (
         <Alert severity="warning" sx={{ mb: 2 }}>Network API error: {state.error} (retrying in 5 s)</Alert>
       )}
       {!data && state.loading && (
-        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(3,minmax(0,1fr))" }, gap: 2 }}>
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <Card key={i}><CardContent><Skeleton variant="text" width="55%" /><Skeleton variant="text" width="35%" height={32} /></CardContent></Card>
-          ))}
-        </Box>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Loading syswatch snapshot…
+        </Typography>
       )}
       {data && dbMissing && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -796,7 +888,8 @@ export default function Network() {
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mb: 2 }}>
             <MetricChart title="IO pressure" subtitle="syswatch samples · device io_full (%)" rows={device} defs={defsIo}
-              theme={theme} selected={selected} onSelect={onSelectDevice} formatValue={(v) => fmtNum(v) + "%"} />
+              theme={theme} selected={selected} onSelect={onSelectDevice} thresholds={DEVICE_IO_THRESHOLDS}
+              formatValue={(v) => fmtNum(v) + "%"} />
             <MetricChart title="Load average" subtitle="syswatch samples · load1" rows={device} defs={defsLoad}
               theme={theme} selected={selected} onSelect={onSelectDevice} formatValue={(v) => fmtNum(v)} />
             <MetricChart title="Memory & swap" subtitle="syswatch samples · MemAvailable / SwapUsed (GB)" rows={memRows} defs={defsMem}

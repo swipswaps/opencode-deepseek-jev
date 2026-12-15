@@ -20,7 +20,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks, applyLiveAdjudication, liveStatus } from "./session-health.mjs";
@@ -268,6 +268,7 @@ function apiProviders() {
 // has .env.local masked) and recreates the container.
 // ---------------------------------------------------------------------------
 const SETTINGS_STATE_PATH = fileURLToPath(new URL("../data/observability/settings-state.json", import.meta.url));
+const RUM_PATH = fileURLToPath(new URL("../data/observability/rum.jsonl", import.meta.url));
 const KNOWN_PROVIDER_ENV = {
   anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", gemini: "GEMINI_API_KEY",
   subq: "SUBQ_API_KEY", jev: "JEV_API_KEY", litellm: "LITELLM_MASTER_KEY",
@@ -4669,7 +4670,37 @@ const server = http.createServer(async (req, res) => {
     res.end();
     return;
   }
-  if (req.method === "POST" && url === "/api/graph/edit") {
+  if (req.method === "POST" && url === "/api/rum") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 8192);
+      const doc = JSON.parse(raw || "{}");
+      const num = (key, max) => {
+        if (doc[key] == null || doc[key] === "") return null;
+        const value = Number(doc[key]);
+        return Number.isFinite(value) && value >= 0 && value <= max ? Math.round(value * 1000) / 1000 : null;
+      };
+      const entry = {
+        ts: new Date().toISOString(),
+        route: String(doc.route || "").slice(0, 80),
+        lcp_ms: num("lcp_ms", 120000),
+        fcp_ms: num("fcp_ms", 120000),
+        cls: num("cls", 100),
+        inp_ms: num("inp_ms", 120000),
+        ttfb_ms: num("ttfb_ms", 120000),
+        loa_f_max_ms: num("loa_f_max_ms", 120000),
+        loa_f_count: num("loa_f_count", 10000),
+      };
+      try { mkdirSync(fileURLToPath(new URL("../data/observability", import.meta.url)), { recursive: true }); } catch {}
+      appendFileSync(RUM_PATH, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600 });
+      send(res, 200, JSON.stringify({ ok: true }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "POST" && url === "/api/graph/edit") {
     if (!sameOriginMutation(req)) {
       send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
       return;
@@ -4852,6 +4883,17 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(apiSettings()), "application/json");
   } else if (url === "/api/solutions") {
     send(res, 200, JSON.stringify(apiSolutions()), "application/json");
+  } else if (req.method === "GET" && url === "/api/rum") {
+    let entries = [];
+    try {
+      const text = readFileSync(RUM_PATH, "utf8").trim();
+      const lines = text ? text.split("\n") : [];
+      const limit = Math.max(1, Math.min(500, Number(params.limit) || 100));
+      entries = lines.slice(-limit).map((line) => {
+        try { return JSON.parse(line); } catch { return null; }
+      }).filter(Boolean);
+    } catch {}
+    send(res, 200, JSON.stringify({ available: entries.length > 0, entries }), "application/json");
   } else if (url === "/api/network/live") {
     res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(apiNetworkLive()));

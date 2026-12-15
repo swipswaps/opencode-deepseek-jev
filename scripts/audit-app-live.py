@@ -161,11 +161,16 @@ def analyze_dom(page, markers: list):
         skeleton_count: [...document.querySelectorAll('.MuiSkeleton-root')].filter(vis).length,
         body_text_chars: text.length,
         updated_label: updateMatch ? updateMatch[0] : '',
+        rum: window.__rum || null,
         sse: window.__liveAudit || null,
-        errors_text: {
-          api: text.includes('Network API error'),
-          db: text.includes('syswatch database not available'),
-        },
+        errors_text: (() => {
+          const alerts = [...document.querySelectorAll('.MuiAlert-root')].filter(vis)
+            .map((el) => el.innerText || '');
+          return {
+            api: alerts.some((t) => t.includes('Network API error')),
+            db: alerts.some((t) => t.includes('syswatch database not available')),
+          };
+        })(),
       };
     }""", markers)
 
@@ -334,6 +339,7 @@ def audit_view(browser, args, creds, view, mode, width, height):
             "body_text_chars": dom1.get("body_text_chars"),
             "updated_label_before": dom0.get("updated_label"),
             "updated_label_after": dom1.get("updated_label"),
+            "rum": dom1.get("rum"),
             "errors_text": dom1.get("errors_text"),
         },
         "runtime": {

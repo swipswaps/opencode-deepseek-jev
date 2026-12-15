@@ -31,7 +31,9 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import { copyText, dateStr, fetchJSON, sessionHref } from "../lib.js";
+import { copyText, dateStr, sessionHref } from "../lib.js";
+import { useRemote } from "../useLive.js";
+import { useD3 } from "../d3Loader.js";
 import DiagnosticsMap from "./DiagnosticsMap.jsx";
 
 const SOURCES = ["all", "guard", "ledger", "chat", "rules", "diagnostics"];
@@ -134,8 +136,8 @@ function HoverCard({ hover, theme }) {
 
 export default function Lineage({ lineageRev }) {
   const theme = useTheme();
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const { d3, error: d3Error } = useD3();
+  const { data, error, updated, reload: load } = useRemote("/api/lineage", 60000, lineageRev);
   const [selected, setSelected] = useState(null);
   const [kind, setKind] = useState("all");
   const [status, setStatus] = useState("all");
@@ -144,7 +146,6 @@ export default function Lineage({ lineageRev }) {
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [view, setView] = useState("graph");
   const [limit, setLimit] = useState(200);
-  const [updated, setUpdated] = useState(0);
   const mobileDefaulted = useRef(false);
   const svgRef = useRef(null);
   const wrapRef = useRef(null);
@@ -162,35 +163,17 @@ export default function Lineage({ lineageRev }) {
   }, []);
   const hideHover = useCallback(() => setHover(null), []);
   const resetZoom = useCallback(() => {
-    const d3 = window.d3;
     if (!d3 || !svgRef.current || !zoomRef.current) return;
     d3.select(svgRef.current).transition().duration(250).call(zoomRef.current.transform, d3.zoomIdentity);
-  }, []);
+  }, [d3]);
 
-  const load = useCallback(async () => {
-    try {
-      const next = await fetchJSON("/api/lineage");
-      setData(next);
-      setError(null);
-      setUpdated(Date.now());
-    } catch (e) {
-      setError(e.message || String(e));
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (isMobile && !mobileDefaulted.current) {
       mobileDefaulted.current = true;
       setView("table");
     }
   }, [isMobile]);
-  useEffect(() => { if (lineageRev) load(); }, [lineageRev, load]);
   useEffect(() => { setHover(null); }, [kind, view, source, status, query]);
-  useEffect(() => {
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
-  }, [load]);
 
   const allNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -212,7 +195,6 @@ export default function Lineage({ lineageRev }) {
   const idsKey = useMemo(() => nodes.map((n) => n.id).sort().join("|") + "#" + edges.length, [nodes, edges]);
 
   useEffect(() => {
-    const d3 = window.d3;
     const svgEl = svgRef.current;
     const wrap = wrapRef.current;
     if (!d3 || !svgEl || !wrap) return;
@@ -321,14 +303,13 @@ export default function Lineage({ lineageRev }) {
       });
     }
     return () => { sim.stop(); };
-  }, [idsKey, theme, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d3, idsKey, theme, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const d3 = window.d3;
     if (!d3 || !svgRef.current) return;
     d3.select(svgRef.current).selectAll("g.lineage-node .node-shape")
       .attr("stroke-width", (d) => (d.id === selected?.id ? 4 : 1.5));
-  }, [selected, idsKey]);
+  }, [selected, idsKey, d3]);
 
   const related = useMemo(() => {
     if (!selected || !data) return [];
@@ -355,7 +336,7 @@ export default function Lineage({ lineageRev }) {
     else { setKind("all"); setStatus("all"); setQuery(g.sig); }
   };
   const tableRows = nodes.slice(0, 200);
-  const d3Missing = typeof window !== "undefined" && !window.d3;
+  const d3Missing = Boolean(d3Error);
 
   return (
     <Box>
@@ -380,7 +361,7 @@ export default function Lineage({ lineageRev }) {
               Show all {allNodes.length}
             </Button>
           )}
-          <Tooltip title="Refresh now"><IconButton onClick={load} aria-label="Refresh lineage"><RefreshIcon /></IconButton></Tooltip>
+          <Tooltip title="Refresh now"><IconButton onClick={load} aria-label="Refresh lineage" sx={{ minWidth: 44, minHeight: 44 }}><RefreshIcon /></IconButton></Tooltip>
         </Stack>
       </Stack>
 

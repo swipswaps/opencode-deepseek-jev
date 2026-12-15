@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -14,6 +14,7 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
@@ -21,6 +22,7 @@ import {
 } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import SearchIcon from "@mui/icons-material/Search";
+import { useRemote } from "../useLive.js";
 import {
   dateStr,
   fmtCompact,
@@ -31,9 +33,12 @@ import {
   sessionHref,
 } from "../lib.js";
 
-export default function Sessions({ sessions, error, isMobile }) {
+export default function Sessions({ isMobile }) {
+  const { data: sessions, error } = useRemote("/api/sessions?limit=200", 60000);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (Array.isArray(sessions) ? sessions : [])
@@ -49,6 +54,13 @@ export default function Sessions({ sessions, error, isMobile }) {
         return Number(b.time_updated) - Number(a.time_updated);
       });
   }, [sessions, query, sort]);
+  useEffect(() => { setPage(0); }, [query, sort, rowsPerPage]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / Math.max(1, rowsPerPage)));
+  const safePage = Math.min(page, pageCount - 1);
+  const pagedRows = useMemo(
+    () => rows.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage),
+    [rows, safePage, rowsPerPage],
+  );
   const totalCost = rows.reduce((sum, s) => sum + (Number(s.cost) || 0), 0);
 
   return (
@@ -99,7 +111,7 @@ export default function Sessions({ sessions, error, isMobile }) {
 
       {sessions && isMobile && (
         <Stack spacing={1}>
-          {rows.map((s) => (
+          {pagedRows.map((s) => (
             <Card key={s.id} sx={{ p: 1.5 }}>
               <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="flex-start">
                 <Box sx={{ minWidth: 0 }}>
@@ -143,7 +155,7 @@ export default function Sessions({ sessions, error, isMobile }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((s) => (
+              {pagedRows.map((s) => (
                 <TableRow key={s.id} hover>
                   <TableCell sx={{ maxWidth: 380 }}>
                     <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
@@ -187,6 +199,19 @@ export default function Sessions({ sessions, error, isMobile }) {
             </TableBody>
           </Table>
         </TableContainer>
+      )}
+      {sessions && (
+        <TablePagination
+          component="div"
+          count={rows.length}
+          page={safePage}
+          onPageChange={(_e, next) => setPage(next)}
+          rowsPerPage={rowsPerPage}
+          onRowsPerPageChange={(e) => { setRowsPerPage(Number(e.target.value) || 50); setPage(0); }}
+          rowsPerPageOptions={[25, 50, 100, 200]}
+          labelRowsPerPage="Sessions per page"
+          sx={{ ".MuiTablePagination-toolbar": { minHeight: 52 }, ".MuiTablePagination-select": { minHeight: 44 } }}
+        />
       )}
     </Box>
   );

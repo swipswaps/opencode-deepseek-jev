@@ -50,7 +50,12 @@ function Kpi({ label, value, hint, color = "text.primary" }) {
   );
 }
 
-export default function Overview({ cost, health, healthError, sessions, onNavigate, lineageRev }) {
+export default function Overview({ cost, onNavigate, lineageRev }) {
+  const healthRemote = useRemote("/api/health", 60000);
+  const sessionsRemote = useRemote("/api/sessions?limit=200", 60000);
+  const health = healthRemote.data;
+  const healthError = healthRemote.error;
+  const sessions = sessionsRemote.data;
   const totals = cost?.totals || {};
   const allSessions = sessions && sessions.length ? sessions : cost?.sessions || [];
   const recent = allSessions.slice(0, 5);
