@@ -739,6 +739,10 @@ def ensure_profile(dev, profiles, settings, dry_run=False):
     if rc != 0:
         return None, "clone-failed: %s" % (err or out).strip()[:200]
     fresh = list_profiles()
+    for candidate in fresh:
+        if candidate.get("name") == target:
+            dev["profile"] = target
+            return candidate, "cloned"
     prof, how = find_profile_for_device(dev, fresh)
     return prof, ("cloned" if prof else "clone-missing")
 
@@ -772,6 +776,10 @@ def configure_profile(dev, db, dry_run=False):
             messages.append("modified")
     else:
         messages.append("profile unchanged")
+    if prof.get("name") and dev.get("profile") != prof["name"]:
+        dev["profile"] = prof["name"]
+        if not dry_run:
+            update_device(db, dev["permanent_mac"], profile=prof["name"])
     return True, messages, prof
 
 
