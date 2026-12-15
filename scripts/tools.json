@@ -588,6 +588,23 @@
     ]
   },
   {
+    "id": "device-manager",
+    "title": "SQLite-managed network device lifecycle manager",
+    "where": "host",
+    "purpose": "Discovers Wi-Fi radios and manages policy/state in SQLite keyed by permanent MAC: sync/seed/list/get/set, optimize NetworkManager profiles plus runtime powersave/rate caps, recover/reset hardware via usbreset/driver-reload/xhci-reset, failover restore, and NetworkManager dispatcher integration. Seeds laptop and lighthouse policies (including Accton 12 Mbps cap); installs a 30s recovery timer and generic dispatcher.",
+    "commands": [
+      "python3 scripts/maintenance/device-manager.py --self-test",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db list",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db optimize --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db recover --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db reset --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db restore --dry-run",
+      "DEVICE_MANAGER_DB=/tmp/device.db bash scripts/maintenance/device-manager-install.sh --dry-run --host lighthouse",
+      "sudo bash scripts/maintenance/device-manager-install.sh --host laptop",
+      "scp scripts/maintenance/device-manager.py scripts/maintenance/device-manager-install.sh 10.100.0.1:/tmp/ && ssh 10.100.0.1 'sudo -n bash /tmp/device-manager-install.sh --host lighthouse'"
+    ]
+  },
+  {
     "id": "wifi-reconcile",
     "title": "Hardware-agnostic Wi-Fi profile reconcile",
     "where": "host",
