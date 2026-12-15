@@ -31,12 +31,14 @@ MONITOR_UNIT="${ACCTON_MONITOR_UNIT:-/etc/systemd/system/wifi-monitor.service}"
 LOG="${ACCTON_RECOVER_LOG:-/var/log/accton-recover.log}"
 USB_SYSFS_DIR="${ACCTON_USB_SYSFS_DIR:-/sys/bus/usb/devices}"
 XHCI_PCI="${ACCTON_XHCI_PCI:-0000:00:14.0}"
+RATE_LIST="${ACCTON_RATE_LIST:-1 2 5.5 11 6 9 12}"
+RATE_DISP="${ACCTON_RATE_DISP:-/etc/NetworkManager/dispatcher.d/90-accton-ratecap}"
 MODE="once"
 
 say() { printf '%s\n' "$*"; }
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log() { printf '[%s] %s\n' "$(ts)" "$*" | tee -a "$LOG"; }
-usage() { say "usage: $0 [--once|--hard-reset|--install|--uninstall|--fix-monitor|--self-test]"; }
+usage() { say "usage: $0 [--once|--hard-reset|--fix-monitor|--ratecap|--install|--uninstall|--self-test]"; }
 
 need_root() {
     [ "$(id -u)" -eq 0 ] || { say "FAIL: run as root on the lighthouse"; return 2; }
@@ -161,6 +163,48 @@ hard_reset_xhci() {
     return 0
 }
 
+apply_ratecap() {
+    if ! iface_exists; then
+        log "rate cap skipped: $IFACE absent"
+        return 1
+    fi
+    log "applying Accton rate cap: legacy-2.4 $RATE_LIST"
+    if iw dev "$IFACE" set bitrates legacy-2.4 $RATE_LIST >> "$LOG" 2>&1; then
+        log "rate cap applied on $IFACE"
+        return 0
+    fi
+    log "rate cap apply failed on $IFACE"
+    return 1
+}
+
+install_ratecap() {
+    if ! command -v iw >/dev/null; then
+        log "iw missing; cannot install rate cap dispatcher"
+        return 1
+    fi
+    mkdir -p "${RATE_DISP%/*}" || return 1
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'set -u' \
+        "IFACE='$IFACE'" \
+        "RATES='$RATE_LIST'" \
+        'if [ "${1:-}" = "$IFACE" ] && [ "${2:-}" = "up" ]; then' \
+        '    iw dev "$IFACE" set bitrates legacy-2.4 $RATES >> /var/log/accton-recover.log 2>&1 || true' \
+        'fi' > "$RATE_DISP" || return 1
+    chmod 0755 "$RATE_DISP" || return 1
+    log "installed rate cap dispatcher $RATE_DISP (legacy-2.4 $RATE_LIST)"
+    return 0
+}
+
+uninstall_ratecap() {
+    rm -f "$RATE_DISP"
+    log "removed rate cap dispatcher $RATE_DISP"
+    if iface_exists; then
+        iw dev "$IFACE" set bitrates >> "$LOG" 2>&1 || true
+    fi
+    return 0
+}
+
 recover_once() {
     local dev=""
     dev="$(sysfs_device)" || dev=""
@@ -171,15 +215,15 @@ recover_once() {
     if [ -n "$dev" ]; then
         log "device enumerated at $dev; iface=$IFACE state=$(iface_state)"
         if iface_exists; then
-            try_connect && return 0
+            if try_connect; then apply_ratecap || true; return 0; fi
         fi
         try_usbreset || true
         if iface_exists; then
-            try_connect && return 0
+            if try_connect; then apply_ratecap || true; return 0; fi
         fi
         try_reload_driver || true
         if iface_exists; then
-            try_connect && return 0
+            if try_connect; then apply_ratecap || true; return 0; fi
         fi
         log "FAIL: $IFACE still not connected after usbreset/driver reload"
         return 1
@@ -239,6 +283,8 @@ install_timer() {
         'WantedBy=timers.target' > "$tim" || return 1
     systemctl daemon-reload || return 1
     systemctl enable --now accton-recover.timer || return 1
+    install_ratecap || true
+    if [ "$(iface_state)" = "connected" ]; then apply_ratecap || true; fi
     log "installed accton-recover.timer; state=$(systemctl is-active accton-recover.timer 2>&1)"
     return 0
 }
@@ -247,6 +293,7 @@ uninstall_timer() {
     systemctl disable --now accton-recover.timer 2>&1 || true
     rm -f /etc/systemd/system/accton-recover.service /etc/systemd/system/accton-recover.timer
     systemctl daemon-reload || true
+    uninstall_ratecap
     log "removed accton-recover timer/service"
     return 0
 }
@@ -277,6 +324,7 @@ main() {
         case "$1" in
             --once) MODE=once ;;
             --hard-reset) MODE=hardreset ;;
+            --ratecap) MODE=ratecap ;;
             --install) MODE=install ;;
             --uninstall) MODE=uninstall ;;
             --fix-monitor) MODE=fixmonitor ;;
@@ -291,6 +339,7 @@ main() {
     case "$MODE" in
         once) recover_once ;;
         hardreset) hard_reset_xhci; sleep 2; recover_once ;;
+        ratecap) apply_ratecap ;;
         fixmonitor) fix_monitor ;;
         install) fix_monitor; install_timer ;;
         uninstall) uninstall_timer ;;
