@@ -410,45 +410,47 @@ function LiveSection({ theme, dbIfaceNames }) {
   const hostMetrics = (live && live.host_metrics) || {};
   const stallSignals = [];
   if (available) {
-    const addStall = (item, text, logic) => {
-      stallSignals.push({ key: `${item.iface}:${text}`, text: `${item.iface}: ${text}`, logic });
+    const addStall = (item, mode, text, logic) => {
+      stallSignals.push({
+        key: `${item.iface}:${text}`, mode, text: `${item.iface}: ${text}`, logic,
+      });
     };
     for (const item of ifaces) {
       if (!item.connected) {
-        addStall(item, `disconnected (${item.state || "unknown"})`,
-          "device-manager recover reconnects the stored profile; reset adds usbreset/driver-reload/xhci-reset when the radio stays absent.");
+        addStall(item, "AUTO", `disconnected (${item.state || "unknown"})`,
+          "nmcli reports not connected: link-down dispatcher or the 30s timer runs recover, reconnects the stored profile, then tries the allowed usbreset/driver-reload/xhci-reset methods if needed.");
       }
       if (item.connected && !item.gw_up) {
-        addStall(item, `gateway ${item.gw || "?"} unreachable`,
-          "recover retries the profile and reapplies rate-cap/powersave policy; link-down dispatcher queues recovery.");
+        addStall(item, "DIAGNOSTIC", `gateway ${item.gw || "?"} unreachable`,
+          "nmcli still reports connected, so recover does not reconnect on gateway loss alone; manual restore/reset can reapply the DB policy or reset the hardware.");
       }
       if (item.rtt_ms != null && item.rtt_ms > 100) {
-        addStall(item, `gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`,
-          "latency alone does not trigger a reset; failover uses metric order when the gateway or link actually drops.");
+        addStall(item, "DIAGNOSTIC", `gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`,
+          "latency does not trigger a reset or failover; recover only acts when nmcli reports disconnected or the radio is absent.");
       }
       if (item.signal_dbm != null && item.signal_dbm < -70) {
-        addStall(item, `weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`,
-          "secondary radio can take over if the primary drops; optimize reapplies powersave and rate-cap policy.");
+        addStall(item, "DIAGNOSTIC", `weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`,
+          "no automatic radio switch from signal threshold; secondary interfaces are selected by NetworkManager metric if the primary link drops.");
       }
       if (item.tx_failed != null && item.tx_failed > 0) {
-        addStall(item, `tx_failed ${item.tx_failed}`,
-          "recover reconnects and reapplies rate-cap/powersave; failed connects walk the allowed hardware reset methods.");
+        addStall(item, "DIAGNOSTIC", `tx_failed ${item.tx_failed}`,
+          "does not trigger recovery by itself; stored rate-cap/powersave policy is reapplied by optimize or the 30s recover timer on connected links.");
       }
       if (item.tx_retries != null && item.tx_retries > 10) {
-        addStall(item, `tx_retries ${item.tx_retries}`,
-          "recover reapplies the stored rate cap (Accton 12 Mbps) and powersave after reconnect.");
+        addStall(item, "DIAGNOSTIC", `tx_retries ${item.tx_retries}`,
+          "does not trigger recovery by itself; stored rate-cap/powersave policy is reapplied by optimize or the 30s recover timer on connected links.");
       }
       if (item.beacon_loss != null && item.beacon_loss > 50) {
-        addStall(item, `beacon_loss ${item.beacon_loss} (cumulative)`,
-          "diagnostic station counter, not a rate: automatic recovery triggers on disconnect/gateway-down, not this count; restore re-applies DB policy.");
+        addStall(item, "DIAGNOSTIC", `beacon_loss ${item.beacon_loss} (cumulative)`,
+          "cumulative station-dump counter, not a rate: no automatic action from this value; recover only reacts to nmcli disconnected or hardware absent.");
       }
       if ((item.rx_drop_delta || 0) > 0 || (item.tx_drop_delta || 0) > 0) {
-        addStall(item, `drop delta rx +${item.rx_drop_delta || 0} / tx +${item.tx_drop_delta || 0}`,
-          "diagnostic counter delta; recovery triggers only when the link or gateway actually fails.");
+        addStall(item, "DIAGNOSTIC", `drop delta rx +${item.rx_drop_delta || 0} / tx +${item.tx_drop_delta || 0}`,
+          "counter delta is diagnostic only; recover does not trigger from drops while nmcli reports connected.");
       }
       if (item.power_save && item.power_save !== "off") {
-        addStall(item, `power_save ${item.power_save}`,
-          "optimize and the NetworkManager up dispatcher set power_save off from the device policy.");
+        addStall(item, "POLICY", `power_save ${item.power_save}`,
+          "optimize and the 30s recover timer reapply power_save off from the device policy; the up dispatcher also applies it on link up.");
       }
     }
   }
@@ -493,7 +495,7 @@ function LiveSection({ theme, dbIfaceNames }) {
                 <Box component="ul" sx={{ m: 0, pl: 2 }}>
                   {stallSignals.map((sig) => (
                     <li key={sig.key}>
-                      <Typography variant="caption" component="div">{sig.text}</Typography>
+                      <Typography variant="caption" component="div"><strong>{sig.mode}</strong> · {sig.text}</Typography>
                       <Typography variant="caption" color="text.secondary" component="div">code logic: {sig.logic}</Typography>
                     </li>
                   ))}
@@ -503,7 +505,7 @@ function LiveSection({ theme, dbIfaceNames }) {
               <Typography variant="body2">No live stall indicators (RTT ≤ 100 ms, signal ≥ −70 dBm, retries ≤ 10, tx_failed 0, beacon_loss ≤ 50, drop deltas 0, power_save off).</Typography>
             )}
             <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
-              What the code does with this: device-manager runs <code>recover</code> every 30s and on link-down (reconnect enabled devices from SQLite policy), <code>optimize</code> applies metric/autoconnect/rate-cap/power-save, <code>reset</code> runs allowed USB/driver/xHCI resets, and <code>restore</code> reapplies the full DB policy.
+              What the code does with this: the 30s timer and link-down dispatcher run <code>recover</code>, which reconnects enabled devices that nmcli reports disconnected and then walks allowed <code>usbreset</code>/<code>driver_reload</code>/<code>xhci_reset</code> recovery methods. While connected, it only reapplies <code>optimize</code> policy: metric, autoconnect, rate cap, power save, and txpower. Gateway/RTT/signal/tx counters and cumulative beacon loss are diagnostic and do not trigger recovery; <code>optimize</code>, <code>reset</code>, and <code>restore</code> remain explicit actions.
             </Typography>
           </Alert>
           {history.length < 2 ? (

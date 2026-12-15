@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROUTES = [
     {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost"]},
-    {"id": "network", "heading": "Network & devices", "must": ["Live network", "Live signal", "Live gateway RTT", "Live throughput", "Connectivity timeline"]},
+    {"id": "network", "heading": "Network & devices", "must": ["Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this", "Connectivity timeline"]},
     {"id": "activity", "heading": "Activity timeline", "must": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "must": ["Sessions"]},
     {"id": "todos", "heading": "Todos", "must": ["Todos"]},
