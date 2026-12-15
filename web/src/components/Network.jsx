@@ -368,6 +368,58 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
   );
 }
 
+function MeshNodesPanel({ data }) {
+  const topology = data?.topology;
+  const nodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
+  if (nodes.length <= 1) return null;
+  return (
+    <Card sx={{ mb: 2 }} variant="outlined">
+      <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+        <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", md: "center" }} spacing={1}>
+          <Box>
+            <Typography component="h2" variant="h6">Mesh nodes &amp; radios</Typography>
+            <Typography variant="caption" color="text.secondary" component="div">
+              Collected over SSH by topology-collect.py · {topology.online_count ?? nodes.filter((n) => n.online).length}/{nodes.length} online · updated {topology.ts ? new Date(topology.ts).toLocaleTimeString() : "—"}
+            </Typography>
+          </Box>
+          <Chip size="small" variant="outlined" label={`${nodes.length} nodes`} />
+        </Stack>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mt: 1.5 }}>
+          {nodes.map((node) => (
+            <Box key={node.mesh_ip || node.name} sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5, minWidth: 0 }}>
+              <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                <Typography variant="body2" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
+                  {node.name || node.hostname || node.mesh_ip}
+                </Typography>
+                <Chip size="small" color={node.online ? "success" : "error"} variant={node.online ? "outlined" : "filled"}
+                  label={node.online ? "online" : "offline"} sx={{ height: 20, fontSize: 10 }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.75 }}>
+                {node.mesh_ip} · {node.hostname || "—"}{node.error ? ` · ${node.error}` : ""}
+              </Typography>
+              {(node.radios || []).length === 0 && (
+                <Typography variant="caption" color="text.secondary">No radios reported</Typography>
+              )}
+              <Stack spacing={0.5}>
+                {(node.radios || []).map((radio) => (
+                  <Box key={radio.iface} sx={{ minWidth: 0 }}>
+                    <Typography variant="caption" component="div" sx={{ overflowWrap: "anywhere" }}>
+                      <strong>{radio.iface}</strong> · {radio.state || (radio.connected ? "connected" : "down")}
+                      {radio.connection ? ` · ${radio.connection}` : ""}
+                      {radio.signal_dbm != null ? ` · ${fmtNum(Number(radio.signal_dbm), 0)} dBm` : ""}
+                      {radio.rtt_ms != null ? ` · RTT ${fmtNum(Number(radio.rtt_ms), 1)} ms` : ""}
+                    </Typography>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          ))}
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
 function CollapsibleSection({ id, title, caption, badges, defaultExpanded = false, keepMounted = false, children }) {
   const [expanded, setExpanded] = useState(() => {
     try {
@@ -810,6 +862,7 @@ export default function Network() {
       </Stack>
 
       <NetworkTopology data={data} />
+      <MeshNodesPanel data={data} />
       <AutoHealPanel />
       <CollapsibleSection id="live" title="Live telemetry & trend charts"
         caption="1-second client ring, thresholds, per-interface cards and stall logic."

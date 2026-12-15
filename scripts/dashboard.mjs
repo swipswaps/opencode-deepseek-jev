@@ -271,6 +271,7 @@ const SETTINGS_STATE_PATH = fileURLToPath(new URL("../data/observability/setting
 const RUM_PATH = fileURLToPath(new URL("../data/observability/rum.jsonl", import.meta.url));
 const AUTOHEAL_PATH = process.env.HOST_AUTOHEAL_STATE || "/mnt/nvme/syswatch/autoheal.json";
 const AUTOHEAL_REQUEST_PATH = fileURLToPath(new URL("../data/observability/autoheal-request.json", import.meta.url));
+const TOPOLOGY_PATH = process.env.SYSWATCH_TOPOLOGY || "/mnt/nvme/syswatch/topology.json";
 const KNOWN_PROVIDER_ENV = {
   anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", gemini: "GEMINI_API_KEY",
   subq: "SUBQ_API_KEY", jev: "JEV_API_KEY", litellm: "LITELLM_MASTER_KEY",
@@ -4531,6 +4532,7 @@ function apiNetwork(limit = 300) {
     event_groups: {},
     settings: [],
     devices: [],
+    topology: null,
     summary: {},
     window: {},
   };
@@ -4648,6 +4650,10 @@ function apiNetwork(limit = 300) {
       events_shown: events.length,
     };
     out.window = { per_iface_limit: perIface, from_ms: fromMs, to_ms: toMs };
+    try {
+      const topo = JSON.parse(readFileSync(TOPOLOGY_PATH, "utf8"));
+      if (topo && Array.isArray(topo.nodes)) out.topology = topo;
+    } catch { out.topology = null; }
     return out;
   } catch (e) {
     out.error = String((e && e.message) || e);
