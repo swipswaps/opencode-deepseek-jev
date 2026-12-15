@@ -35,7 +35,7 @@ usage() {
 }
 
 station_fields() {
-    grep -E '^[[:space:]]*(signal:|signal avg:|tx bitrate:|tx retries:|tx failed:|beacon loss:|inactive time:)' \
+    grep -E '^[[:space:]]*(signal:|signal avg:|beacon signal avg:|tx bitrate:|tx retries:|tx failed:|beacon loss:|inactive time:)' \
         | awk '{gsub(/[[:space:]]+/," "); sub(/^ /,""); sub(/ $/,""); printf "%s; ", $0}'
 }
 
@@ -52,7 +52,7 @@ self_test() {
 
 cleanup() {
     if [ -n "$CONNECT_PID" ]; then
-        if kill -0 "$CONNECT_PID" 2>&1; then
+        if [ -d "/proc/$CONNECT_PID" ]; then
             kill -TERM "$CONNECT_PID" 2>&1 || true
             wait "$CONNECT_PID" 2>&1 || true
         fi
