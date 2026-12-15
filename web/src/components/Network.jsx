@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -48,6 +48,13 @@ function fmtNum(v, digits = 2) {
   if (typeof v !== "number" || !Number.isFinite(v)) return "—";
   return v.toFixed(digits);
 }
+
+const fmtDbm = (v) => fmtNum(v, 0) + " dBm";
+const fmtMs = (v) => fmtNum(v, 1) + " ms";
+const fmtMbps = (v) => fmtNum(v, 2) + " Mbps";
+const fmtPct = (v) => fmtNum(v) + "%";
+const fmtPlain = (v) => fmtNum(v);
+const fmtGbChart = (v) => fmtNum(v, 2) + "G";
 
 function useWidth(ref, fallback = 640) {
   const [width, setWidth] = useState(fallback);
@@ -356,7 +363,7 @@ function MetricChart({ title, subtitle, rows, defs, theme, height = 170, formatV
 
 const liveKey = (iface) => String(iface).replace(/[^A-Za-z0-9_]/g, "_");
 
-function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
+const LiveSection = memo(function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
   const [live, setLive] = useState(null);
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
@@ -558,15 +565,15 @@ function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
             <MetricChart title="Live signal" subtitle="dBm per interface · 1 s client-side ring (last 120 s)"
               rows={history} defs={sigDefs} theme={theme} selected={null} zeroBased={false}
               thresholds={LIVE_SIGNAL_THRESHOLDS} onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
-              formatValue={(v) => fmtNum(v, 0) + " dBm"} />
+              formatValue={fmtDbm} />
             <MetricChart title="Live gateway RTT" subtitle="ms per interface · bounded ICMP probe"
               rows={history} defs={rttDefs} theme={theme} selected={null} zeroBased
               thresholds={LIVE_RTT_THRESHOLDS} onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
-              formatValue={(v) => fmtNum(v, 1) + " ms"} />
+              formatValue={fmtMs} />
             <MetricChart title="Live throughput" subtitle="rx+tx Mbps per interface · /proc/net/dev deltas"
               rows={history} defs={rateDefs} theme={theme} selected={null} zeroBased
               onSelect={onInspectLiveRow} emptyText="Collecting live samples…"
-              formatValue={(v) => fmtNum(v, 2) + " Mbps"} />
+              formatValue={fmtMbps} />
           </Box>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" }, gap: 2, mt: 1.5 }}>
             {ifaces.map((item) => {
@@ -635,7 +642,7 @@ function LiveSection({ theme, dbIfaceNames, onInspectLive, onInspectLiveRow }) {
       )}
     </Box>
   );
-}
+});
 
 function DetailPanel({ selected, theme, onClose }) {
   if (!selected) return null;
@@ -881,19 +888,20 @@ export default function Network() {
                   <Chip size="small" label="wifi down" sx={{ bgcolor: theme.palette.error.main, color: "#fff" }} />
                 </Stack>
               </Stack>
-              <TimelineChart data={data} theme={theme} selected={selected} ifaceNames={ifaceNames}
-                onSelectSample={onSelectSample} onSelectEvent={onSelectEvent} />
+              <TimelineChart data={data} theme={theme} ifaceNames={ifaceNames}
+                onSelectSample={onSelectSample} onSelectEvent={onSelectEvent}
+              selected={selected?.type === "sample" || selected?.type === "event" ? selected : null} />
             </CardContent>
           </Card>
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 2, mb: 2 }}>
             <MetricChart title="IO pressure" subtitle="syswatch samples · device io_full (%)" rows={device} defs={defsIo}
-              theme={theme} selected={selected} onSelect={onSelectDevice} thresholds={DEVICE_IO_THRESHOLDS}
-              formatValue={(v) => fmtNum(v) + "%"} />
+              theme={theme} selected={selected?.type === "device" ? selected : null} onSelect={onSelectDevice} thresholds={DEVICE_IO_THRESHOLDS}
+              formatValue={fmtPct} />
             <MetricChart title="Load average" subtitle="syswatch samples · load1" rows={device} defs={defsLoad}
-              theme={theme} selected={selected} onSelect={onSelectDevice} formatValue={(v) => fmtNum(v)} />
+              theme={theme} selected={selected?.type === "device" ? selected : null} onSelect={onSelectDevice} formatValue={fmtPlain} />
             <MetricChart title="Memory & swap" subtitle="syswatch samples · MemAvailable / SwapUsed (GB)" rows={memRows} defs={defsMem}
-              theme={theme} selected={selected} onSelect={onSelectDevice} formatValue={(v) => fmtNum(v, 2) + "G"} />
+              theme={theme} selected={selected?.type === "device" ? selected : null} onSelect={onSelectDevice} formatValue={fmtGbChart} />
           </Box>
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) minmax(0,1fr)" }, gap: 2, mb: 2 }}>
