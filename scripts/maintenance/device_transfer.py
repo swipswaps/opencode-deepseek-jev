@@ -304,14 +304,15 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
         copy_to_target(kit, bundle_path, args.nebula_bin, target, ssh_user, remote_dir)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    remote_script = "%s/opencode-deepseek-jev/scripts/maintenance/provision-fedora-client.py" % remote_dir
+    persistent_root = "/opt/opencode-deepseek-jev"
+    remote_script = "%s/scripts/maintenance/provision-fedora-client.py" % persistent_root
     remote_bundle = "%s/%s" % (remote_dir, Path(bundle_path).name)
     remote_nebula = "%s/nebula" % remote_dir
     cmd = (
-        "cd %s && tar -xzf %s/opencode-provision-kit.tar.gz && "
+        "sudo mkdir -p %s && sudo tar -xzf %s/opencode-provision-kit.tar.gz -C /opt && "
         "sudo python3 %s --node-name %s --mesh-ip %s --bundle %s "
         "--nebula-bin %s --skip-wifi"
-        % (shlex.quote(remote_dir), shlex.quote(remote_dir), shlex.quote(remote_script),
+        % (shlex.quote(persistent_root), shlex.quote(remote_dir), shlex.quote(remote_script),
            shlex.quote(node_name), shlex.quote(mesh_ip), shlex.quote(remote_bundle),
            shlex.quote(remote_nebula))
     )

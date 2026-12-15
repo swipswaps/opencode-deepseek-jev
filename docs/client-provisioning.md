@@ -23,7 +23,7 @@ automatically**:
 - lets you choose a numbered device or enter its IP/hostname;
 - copies your SSH key with `ssh-copy-id` when needed (prompts for the laptop password once);
 - transfers the bundle, `/usr/local/bin/nebula`, and the provisioning kit over SCP;
-- runs `provision-fedora-client.py` remotely over SSH with sudo (prompts on the laptop if needed);
+- extracts the kit persistently to `/opt/opencode-deepseek-jev` and runs `provision-fedora-client.py` remotely over SSH with sudo (prompts on the laptop if needed);
 - verifies ping and SSH over the new mesh IP.
 
 To provision an already-minted bundle later (for example `Darkhouse`):
