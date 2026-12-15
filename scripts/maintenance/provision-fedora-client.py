@@ -267,9 +267,19 @@ def provision_mesh(args, dry_run):
             say("would install %s -> /usr/local/bin/nebula" % src)
         else:
             dest = Path("/usr/local/bin/nebula")
-            shutil.copyfile(src, dest)
-            os.chmod(dest, 0o755)
-            say("installed /usr/local/bin/nebula")
+            if src.resolve() != dest.resolve():
+                tmp = dest.with_name(".nebula.new.%d" % os.getpid())
+                try:
+                    shutil.copyfile(src, tmp)
+                    os.chmod(tmp, 0o755)
+                    os.replace(tmp, dest)
+                    say("installed /usr/local/bin/nebula (atomic replace)")
+                finally:
+                    try:
+                        if tmp.exists():
+                            tmp.unlink()
+                    except OSError:
+                        pass
     try:
         offer = fedora_mesh.read_bundle(bundle)
     except (ValueError, OSError) as exc:
