@@ -370,6 +370,9 @@ def run_software(iface, profile, gateway, seconds, trials=2, connect_timeout=20)
             time.sleep(0.4)
             start_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             errors = apply_config(iface, cfg)
+            if errors:
+                print("  trial %d/%d apply errors: %s" % (t, trials, "; ".join(errors)))
+            print("  trial %d/%d connecting (timeout=%ss) ..." % (t, trials, connect_timeout))
             ok, connect_s = ensure_connected(iface, profile, timeout=connect_timeout)
             if ok:
                 m = measure_config(iface, profile, gateway, seconds, cfg, apply_cfg=False,
@@ -520,6 +523,11 @@ def run_firmware(iface, profile, gateway, seconds):
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+        sys.stderr.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["software", "firmware", "all"], default="software")
     ap.add_argument("--iface", default=DEFAULTS["iface"])
