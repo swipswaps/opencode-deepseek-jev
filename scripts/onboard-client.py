@@ -235,7 +235,11 @@ def mint_flow(args, remote):
     if not args.no_auto_provision and (args.target or not args.non_interactive):
         proceed = bool(args.target) or ask_yes("Find %s on the network and provision it now?" % node_name, True)
         if proceed:
-            rc = device_transfer.guide_and_provision(args, node_name, mesh_ip, dest)
+            try:
+                rc = device_transfer.guide_and_provision(args, node_name, mesh_ip, dest)
+            except Exception as exc:  # noqa: BLE001
+                say("FAIL device transfer: %s" % exc)
+                rc = 1
             if rc == 0:
                 if not args.non_interactive and ask_yes("Shred local bundle %s now?" % dest, False):
                     try:
@@ -332,7 +336,11 @@ def existing_bundle_flow(args):
     if not args.nebula_bin or not Path(args.nebula_bin).is_file():
         say("FAIL: nebula binary not found for transfer: %s (pass --nebula-bin)" % args.nebula_bin)
         return 1
-    return device_transfer.guide_and_provision(args, node_name, mesh_ip, bundle)
+    try:
+        return device_transfer.guide_and_provision(args, node_name, mesh_ip, bundle)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL device transfer: %s" % exc)
+        return 1
 
 
 def self_test():

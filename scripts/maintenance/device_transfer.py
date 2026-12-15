@@ -291,9 +291,19 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
     if not ensure_ssh_access(target, ssh_user):
         return 1
     remote_dir = "/tmp/opencode-onboard-%s-%d" % (node_name, int(time.time()))
-    with tempfile.TemporaryDirectory(prefix="onboard-kit.") as tmp:
+    tmp = tempfile.mkdtemp(prefix="onboard-kit.")
+    try:
+        info = operator()
+        os.chmod(tmp, 0o755)
+        if os.geteuid() == 0:
+            os.chown(tmp, info.pw_uid, info.pw_gid)
         kit = build_kit(tmp)
+        if os.geteuid() == 0:
+            os.chown(kit, info.pw_uid, info.pw_gid)
+        os.chmod(kit, 0o600)
         copy_to_target(kit, bundle_path, args.nebula_bin, target, ssh_user, remote_dir)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     remote_script = "%s/opencode-deepseek-jev/scripts/maintenance/provision-fedora-client.py" % remote_dir
     remote_bundle = "%s/%s" % (remote_dir, Path(bundle_path).name)
     remote_nebula = "%s/nebula" % remote_dir
