@@ -112,12 +112,32 @@ try_reload_driver() {
 
 hard_reset_xhci() {
     local base="/sys/bus/pci/drivers/xhci_hcd"
-    local others
+    local d bus p others="" buses=()
     if [ ! -d "$base/$XHCI_PCI" ]; then
         log "xhci controller $XHCI_PCI not bound to xhci_hcd"
         return 1
     fi
-    others=$(ls /sys/bus/usb/devices/ 2>&1 | awk '/^[0-9]+-[1-9][0-9]*/ { print }' | head -n 1)
+    for d in /sys/bus/usb/devices/usb*; do
+        [ -f "$d/product" ] || continue
+        if grep -q "xHCI" "$d/product" 2>&1; then
+            bus=$(cat "$d/busnum" 2>&1) || continue
+            buses+=("$bus")
+        fi
+    done
+    if [ "${#buses[@]}" -eq 0 ]; then
+        log "no xHCI root hubs found"
+        return 1
+    fi
+    for bus in "${buses[@]}"; do
+        for p in /sys/bus/usb/devices/"$bus"-*; do
+            [ -e "$p" ] || continue
+            case "${p##*/}" in
+                "$bus"-0:*) continue ;;
+            esac
+            others="${p##*/}"
+            break 2
+        done
+    done
     if [ -n "$others" ]; then
         log "refusing xhci hard reset: other USB device present ($others)"
         return 1

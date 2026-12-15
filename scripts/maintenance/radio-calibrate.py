@@ -12,6 +12,7 @@ Run on the lighthouse as root after the Accton is enumerated:
   ssh 10.100.0.1 'sudo -n python3 - --rounds 3' < scripts/maintenance/radio-calibrate.py
 
 Options: --ifaces IFACE[,IFACE], --target IFACE, --ref IFACE, --rounds N,
+         --scan-file IFACE=FILE (repeatable; offline parse),
          --json, --out FILE, --self-test.
 
 Exit: 0 calibration completed, 1 underdetermined/no quality radio, 2 usage/permission.
@@ -174,6 +175,7 @@ def main():
     ap.add_argument("--target", default="")
     ap.add_argument("--ref", default="")
     ap.add_argument("--rounds", type=int, default=1)
+    ap.add_argument("--scan-file", action="append", default=[], metavar="IFACE=FILE")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--out", default="")
     ap.add_argument("--self-test", action="store_true")
@@ -183,30 +185,48 @@ def main():
     if args.rounds < 1 or args.rounds > 10:
         print("FAIL: rounds must be 1..10", file=sys.stderr)
         return 2
-    if os.geteuid() != 0:
-        print("FAIL: run as root (iw scan needs CAP_NET_ADMIN)", file=sys.stderr)
+    if not args.scan_file and os.geteuid() != 0:
+        print("FAIL: run as root (iw scan needs CAP_NET_ADMIN), or use --scan-file IFACE=FILE", file=sys.stderr)
         return 2
     ifaces = [s.strip() for s in args.ifaces.split(",") if s.strip()] if args.ifaces else wifi_ifaces()
-    if not ifaces:
+    if not args.scan_file and not ifaces:
         print("FAIL: no Wi-Fi interfaces found", file=sys.stderr)
         return 2
     observations = {}
     errors = []
-    for rnd in range(args.rounds):
-        for iface in ifaces:
-            rc, out, err = run(["iw", "dev", iface, "scan"], 15)
-            if rc != 0:
-                errors.append("%s scan rc=%s: %s" % (iface, rc, (err or out).strip()[:160]))
-                continue
-            for rec in parse_scan(out):
-                key = (iface, rec["bssid"])
-                slot = observations.setdefault(key, {"iface": iface, "bssid": rec["bssid"], "ssid": rec["ssid"],
-                                                     "kind": rec["kind"], "values": []})
-                slot["values"].append(rec["value"])
-                if rec["ssid"]:
-                    slot["ssid"] = rec["ssid"]
-        if rnd + 1 < args.rounds:
-            time.sleep(0.5)
+
+    def add_observation(iface, rec):
+        key = (iface, rec["bssid"])
+        slot = observations.setdefault(key, {"iface": iface, "bssid": rec["bssid"], "ssid": rec["ssid"],
+                                             "kind": rec["kind"], "values": []})
+        slot["values"].append(rec["value"])
+        if rec["ssid"]:
+            slot["ssid"] = rec["ssid"]
+
+    if args.scan_file:
+        for spec in args.scan_file:
+            if "=" not in spec:
+                print("FAIL: --scan-file must be IFACE=FILE: %s" % spec, file=sys.stderr)
+                return 2
+            iface, path = spec.split("=", 1)
+            try:
+                text = open(path, encoding="utf-8").read()
+            except OSError as e:
+                print("FAIL: cannot read %s: %s" % (path, e), file=sys.stderr)
+                return 2
+            for rec in parse_scan(text):
+                add_observation(iface, rec)
+    else:
+        for rnd in range(args.rounds):
+            for iface in ifaces:
+                rc, out, err = run(["iw", "dev", iface, "scan"], 15)
+                if rc != 0:
+                    errors.append("%s scan rc=%s: %s" % (iface, rc, (err or out).strip()[:160]))
+                    continue
+                for rec in parse_scan(out):
+                    add_observation(iface, rec)
+            if rnd + 1 < args.rounds:
+                time.sleep(0.5)
     obs = []
     for slot in observations.values():
         obs.append({"iface": slot["iface"], "bssid": slot["bssid"], "ssid": slot["ssid"],

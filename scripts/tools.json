@@ -569,7 +569,8 @@
     "purpose": "Fresh scans all local radios, pairs same BSSIDs between a dBm reference (b43) and 0..100 quality target (zd1211rw), least-squares fits quality->dBm when >=2 distinct levels exist, reports reference landscape and refuses to invent dBm when underdetermined.",
     "commands": [
       "python3 scripts/maintenance/radio-calibrate.py --self-test",
-      "ssh 10.100.0.1 'sudo -n python3 -' < scripts/maintenance/radio-calibrate.py"
+      "ssh 10.100.0.1 'sudo -n python3 -' < scripts/maintenance/radio-calibrate.py",
+      "python3 scripts/maintenance/radio-calibrate.py --scan-file wlp2s0b1=/tmp/scan-b43.txt --scan-file wlp0s20u1=/tmp/scan-accton.txt"
     ]
   },
   {
@@ -580,6 +581,7 @@
     "commands": [
       "bash scripts/maintenance/accton-recover.sh --self-test",
       "ssh 10.100.0.1 'sudo -n bash -s -- --once' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --hard-reset' < scripts/maintenance/accton-recover.sh",
       "ssh 10.100.0.1 'sudo -n bash -s -- --fix-monitor' < scripts/maintenance/accton-recover.sh",
       "scp scripts/maintenance/accton-recover.sh 10.100.0.1:/tmp/accton-recover.sh && ssh 10.100.0.1 'sudo -n bash /tmp/accton-recover.sh --install'"
     ]
