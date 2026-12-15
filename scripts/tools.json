@@ -545,12 +545,10 @@
     "id": "accton-rf-lab",
     "title": "Accton SMCWUSB-G RF mitigation and firmware lab",
     "where": "lighthouse",
-    "purpose": "Traffic-loaded A/B sweep of rate caps and fixed txpower with ping load plus optional uph/uphm firmware-variant tests under backup/rollback; models signal as 0..100 driver quality, flags invalid values, never invents dBm; writes /tmp/accton-rf-lab-<ts>.json and restores all state.",
+    "purpose": "Traffic-loaded per-config association trials (rate caps, fixed txpower) with ping load; models signal as 0..100 driver quality, flags invalid values, never invents dBm. Firmware variant swapping is gated behind --allow-firmware-swap because uph/uphm are not interchangeable and a prior swap left the USB device unenumerable until physical replug. Writes /tmp/accton-rf-lab-<ts>.json and restores all state.",
     "commands": [
       "python3 scripts/maintenance/accton-rf-lab.py --self-test",
-      "ssh 10.100.0.1 'sudo -n python3 - --mode software' < scripts/maintenance/accton-rf-lab.py",
-      "ssh 10.100.0.1 'sudo -n python3 - --mode firmware' < scripts/maintenance/accton-rf-lab.py",
-      "ssh 10.100.0.1 'sudo -n python3 - --mode all' < scripts/maintenance/accton-rf-lab.py"
+      "ssh 10.100.0.1 'sudo -n python3 - --mode software' < scripts/maintenance/accton-rf-lab.py"
     ]
   },
   {

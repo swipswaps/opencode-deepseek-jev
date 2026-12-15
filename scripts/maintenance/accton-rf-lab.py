@@ -233,24 +233,40 @@ def txpower_now(iface):
     return float(m.group(1)) if m else None
 
 
-def measure_config(iface, profile, gateway, seconds, cfg):
+def journal_counts(iface, start_iso):
+    rc, kout, kerr = run(["journalctl", "-k", "--since", start_iso, "--no-pager"], 5)
+    klines = [l for l in kout.splitlines() if iface in l] if rc == 0 else []
+    assoc = sum(1 for l in klines if "associated" in l and "disassociated" not in l and "deauthenticated" not in l)
+    lowack = sum(1 for l in klines if "DISASSOC_LOW_ACK" in l)
+    return assoc, lowack
+
+
+def apply_config(iface, cfg):
     errors = []
-    pre_connected = is_connected(iface)
+    run(["ip", "link", "set", "dev", iface, "up"], 3)
     rc, out, err = set_txpower(iface, cfg.get("txpower_mbm"))
     if rc != 0:
         errors.append("set txpower: %s" % (err or out).strip()[:160])
     rc, out, err = set_rates(iface, cfg.get("rates"))
     if rc != 0:
         errors.append("set rates: %s" % (err or out).strip()[:160])
-    time.sleep(0.3)
+    return errors
+
+
+def measure_config(iface, profile, gateway, seconds, cfg, apply_cfg=True, start_iso_override="", extra_errors=None):
+    errors = list(extra_errors or [])
+    pre_connected = is_connected(iface)
     reconnected = False
     connect_s = 0.0
-    if not is_connected(iface):
-        ok, connect_s = ensure_connected(iface, profile, timeout=30)
-        reconnected = True
-        if not ok:
-            errors.append("connect failed after config")
-    start_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if apply_cfg:
+        errors.extend(apply_config(iface, cfg))
+        time.sleep(0.3)
+        if not is_connected(iface):
+            ok, connect_s = ensure_connected(iface, profile, timeout=30)
+            reconnected = True
+            if not ok:
+                errors.append("connect failed after config")
+    start_iso = start_iso_override or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     count = max(20, int(seconds * 20))
     ping = subprocess.Popen(["ping", "-I", iface, "-i", "0.05", "-W", "1", "-n", "-c", str(count), gateway],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) if gateway else None
@@ -344,21 +360,72 @@ def reset_live(iface):
     set_txpower(iface, None)
 
 
-def run_software(iface, profile, gateway, seconds):
+def run_software(iface, profile, gateway, seconds, trials=2, connect_timeout=20):
     results = []
-    ok, connect_s = ensure_connected(iface, profile, timeout=45)
-    print("initial_connect=%s elapsed=%ss" % (ok, connect_s))
     for cfg in SOFTWARE_CONFIGS:
-        print("software %s ..." % cfg["name"])
-        m = measure_config(iface, profile, gateway, seconds, cfg)
-        results.append({"config": cfg["name"], "settings": cfg, "measure": m})
-        print("  up=%s loss=%s%% retries_delta=%s failed_delta=%s low_ack=%s quality_median=%s invalid=%s" % (
-            m.get("up_fraction"), m.get("ping_loss_pct"), m.get("tx_retries_delta"),
-            m.get("tx_failed_delta"), m.get("window_low_ack_disassoc"),
-            m.get("quality_valid_median_pct"), m.get("quality_invalid_samples")))
-        if not is_connected(iface):
-            ok2, sec = ensure_connected(iface, profile, timeout=30)
-            print("  reconnect=%s elapsed=%ss" % (ok2, sec))
+        print("software %s (trials=%d) ..." % (cfg["name"], trials))
+        trial_records = []
+        for t in range(1, trials + 1):
+            run(["nmcli", "device", "disconnect", iface], 10)
+            time.sleep(0.4)
+            start_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            errors = apply_config(iface, cfg)
+            ok, connect_s = ensure_connected(iface, profile, timeout=connect_timeout)
+            if ok:
+                m = measure_config(iface, profile, gateway, seconds, cfg, apply_cfg=False,
+                                   start_iso_override=start_iso, extra_errors=errors)
+                m["connect_ok"] = True
+                m["connect_s"] = connect_s
+            else:
+                assoc, lowack = journal_counts(iface, start_iso)
+                m = {"duration_s": 0, "samples": 0, "connect_ok": False, "connect_s": connect_s,
+                     "errors": errors, "window_assoc": assoc, "window_low_ack_disassoc": lowack,
+                     "up_fraction": 0, "connected_fraction": 0, "ping_loss_pct": None,
+                     "ping_avg_ms": None, "ping_max_ms": None, "tx_retries_delta": 0,
+                     "tx_failed_delta": 0, "quality_valid_median_pct": None,
+                     "quality_valid_samples": 0, "quality_invalid_samples": 0,
+                     "dominant_tx_bitrate_mbps": None, "txpower_now_dbm": txpower_now(iface)}
+            run(["nmcli", "device", "disconnect", iface], 10)
+            time.sleep(0.3)
+            trial_records.append({"trial": t, "measure": m})
+            print("  trial %d/%d connect=%s elapsed=%ss loss=%s%% retries=%s failed=%s low_ack=%s" % (
+                t, trials, m.get("connect_ok"), m.get("connect_s"), m.get("ping_loss_pct"),
+                m.get("tx_retries_delta"), m.get("tx_failed_delta"), m.get("window_low_ack_disassoc")))
+        succ = [t for t in trial_records if t["measure"].get("connect_ok")]
+
+        def collect(key):
+            return [t["measure"].get(key) for t in trial_records if isinstance(t["measure"].get(key), (int, float))]
+
+        def avg(vals):
+            vals = [v for v in vals if isinstance(v, (int, float))]
+            return round(sum(vals) / len(vals), 3) if vals else None
+
+        quality_meds = collect("quality_valid_median_pct")
+        rates = collect("dominant_tx_bitrate_mbps")
+        agg = {
+            "trials": trials,
+            "successes": len(succ),
+            "success_rate": round(len(succ) / trials, 3) if trials else None,
+            "connect_s": avg([t["measure"].get("connect_s") for t in succ]),
+            "ping_loss_pct": max(collect("ping_loss_pct")) if collect("ping_loss_pct") else None,
+            "ping_loss_pct_avg": avg(collect("ping_loss_pct")),
+            "ping_avg_ms": avg(collect("ping_avg_ms")),
+            "ping_max_ms": max(collect("ping_max_ms")) if collect("ping_max_ms") else None,
+            "tx_retries_delta": sum(collect("tx_retries_delta")),
+            "tx_failed_delta": sum(collect("tx_failed_delta")),
+            "window_assoc": sum(collect("window_assoc")),
+            "window_low_ack_disassoc": sum(collect("window_low_ack_disassoc")),
+            "up_fraction": avg(collect("up_fraction")),
+            "connected_fraction": avg(collect("connected_fraction")),
+            "quality_valid_median_pct": median([q for q in quality_meds if q is not None]),
+            "quality_valid_samples": sum(collect("quality_valid_samples")),
+            "quality_invalid_samples": sum(collect("quality_invalid_samples")),
+            "dominant_tx_bitrate_mbps": max(set(rates), key=rates.count) if rates else None,
+            "txpower_now_dbm": txpower_now(iface),
+            "errors": [e for t in trial_records for e in (t["measure"].get("errors") or [])],
+        }
+        results.append({"config": cfg["name"], "settings": cfg, "trials": trial_records, "measure": agg})
+        print("  summary success=%d/%d rate=%s" % (len(succ), trials, agg.get("success_rate")))
     reset_live(iface)
     return results
 
@@ -444,6 +511,8 @@ def run_firmware(iface, profile, gateway, seconds):
         restore_fw(backup, FW_DIR)
         present = usb_rebind_driver(iface)
         results.append({"variant": "restored_original", "interface_present": present})
+        if not present:
+            print("WARNING: original firmware restored but %s is absent; physical USB unplug/replug is required" % iface)
         return {"backup_dir": backup, "variants": results}
     finally:
         restore_fw(backup, FW_DIR)
@@ -456,14 +525,24 @@ def main():
     ap.add_argument("--iface", default=DEFAULTS["iface"])
     ap.add_argument("--profile", default=DEFAULTS["profile"])
     ap.add_argument("--seconds", type=float, default=DEFAULTS["seconds"])
+    ap.add_argument("--trials", type=int, default=2)
+    ap.add_argument("--connect-timeout", type=float, default=20.0)
     ap.add_argument("--gateway", default=DEFAULTS["gateway"])
     ap.add_argument("--out", default=DEFAULTS["out"])
+    ap.add_argument("--allow-firmware-swap", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
     if args.seconds < 2 or args.seconds > 60:
         print("FAIL: seconds must be 2..60", file=sys.stderr)
+        return 2
+    if args.trials < 1 or args.trials > 20:
+        print("FAIL: trials must be 1..20", file=sys.stderr)
+        return 2
+    if args.mode in ("firmware", "all") and not args.allow_firmware_swap:
+        print("REFUSED: firmware variants uph/uphm are not interchangeable; a prior swap left the USB device unenumerable until physical replug. "
+              "Use --mode software; pass --allow-firmware-swap only with physical access to replug the adapter.", file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("FAIL: run as root on the lighthouse, e.g. ssh 10.100.0.1 'sudo -n python3 - --mode %s' < %s" % (args.mode, os.path.abspath(__file__)), file=sys.stderr)
@@ -496,7 +575,8 @@ def main():
     }
     try:
         if args.mode in ("software", "all"):
-            report["results"] = run_software(args.iface, args.profile, gateway, args.seconds)
+            report["results"] = run_software(args.iface, args.profile, gateway, args.seconds,
+                                             args.trials, args.connect_timeout)
         if args.mode in ("firmware", "all"):
             report["firmware"] = run_firmware(args.iface, args.profile, gateway, args.seconds)
         if report["results"]:
@@ -504,14 +584,15 @@ def main():
             for r in report["results"]:
                 m = r.get("measure", {})
                 scored.append((
-                    m.get("ping_loss_pct") if m.get("ping_loss_pct") is not None else 999,
+                    -(m.get("success_rate") or 0),
                     m.get("window_low_ack_disassoc") if m.get("window_low_ack_disassoc") is not None else 999,
+                    m.get("ping_loss_pct") if m.get("ping_loss_pct") is not None else 999,
                     m.get("tx_failed_delta") if m.get("tx_failed_delta") is not None else 999,
                     m.get("tx_retries_delta") if m.get("tx_retries_delta") is not None else 999,
                     r.get("config"),
                 ))
             scored.sort()
-            report["ranking"] = [x[4] for x in scored]
+            report["ranking"] = [x[5] for x in scored]
     finally:
         reset_live(args.iface)
         run(["nmcli", "device", "disconnect", args.iface], 10)

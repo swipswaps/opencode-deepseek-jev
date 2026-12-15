@@ -178,22 +178,36 @@ def summarize_json(doc):
     results = doc.get("results") or []
     for item in results:
         m = item.get("measure") or item.get("measurement") or {}
+        connected_pct = m.get("connected_pct")
+        if connected_pct is None and m.get("connected_fraction") is not None:
+            connected_pct = round(100.0 * m["connected_fraction"], 1)
+        elif connected_pct is None and m.get("up_fraction") is not None:
+            connected_pct = round(100.0 * m["up_fraction"], 1)
         rec = {
             "config": item.get("config") or item.get("name"),
+            "trials": item.get("trials") if isinstance(item.get("trials"), int) else m.get("trials"),
+            "success_rate": item.get("success_rate", m.get("success_rate")),
+            "successes": item.get("successes", m.get("successes")),
             "ping_loss_pct": m.get("ping_loss_pct"),
+            "ping_loss_pct_avg": m.get("ping_loss_pct_avg"),
             "ping_avg_ms": m.get("ping_avg_ms"),
-            "connected_pct": m.get("connected_pct"),
-            "low_ack_disassoc": m.get("window_low_ack_disassoc"),
+            "connected_pct": connected_pct,
+            "low_ack_disassoc": m.get("window_low_ack_disassoc", m.get("low_ack_disassoc")),
             "tx_retries_delta": m.get("tx_retries_delta"),
             "tx_failed_delta": m.get("tx_failed_delta"),
+            "txpower_now_dbm": m.get("txpower_now_dbm"),
             "quality_valid_median_pct": m.get("quality_valid_median_pct"),
             "quality_invalid_samples": m.get("quality_invalid_samples"),
             "dominant_tx_bitrate_mbps": m.get("dominant_tx_bitrate_mbps"),
+            "errors": m.get("errors") or [],
         }
+        if rec["success_rate"] is None and item.get("success_rate") is not None:
+            rec["success_rate"] = item.get("success_rate")
         out.append(rec)
     ranked = sorted(out, key=lambda r: (
-        r.get("ping_loss_pct") if r.get("ping_loss_pct") is not None else 999,
+        -(r.get("success_rate") or 0),
         r.get("low_ack_disassoc") if r.get("low_ack_disassoc") is not None else 999,
+        r.get("ping_loss_pct") if r.get("ping_loss_pct") is not None else 999,
         r.get("tx_failed_delta") if r.get("tx_failed_delta") is not None else 999,
         r.get("tx_retries_delta") if r.get("tx_retries_delta") is not None else 999,
     ))
