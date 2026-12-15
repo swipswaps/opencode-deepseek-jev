@@ -786,15 +786,15 @@ def optimize_device(dev, db, dry_run=False):
     return rt_ok, messages
 
 
-def refresh_device_from_discovery(dev, dry_run=False):
+def refresh_device_from_discovery(dev, db=None, dry_run=False):
     for found in discover_devices():
         if found["permanent_mac"] == dev["permanent_mac"]:
             for key in ("iface", "kind", "driver", "vendor", "product"):
                 if found.get(key):
                     dev[key] = found[key]
             dev["_found"] = found
-            if not dry_run and dev.get("iface"):
-                update_device(dev["permanent_mac"], iface=found["iface"],
+            if not dry_run and db is not None and dev.get("iface"):
+                update_device(db, dev["permanent_mac"], iface=found["iface"],
                               last_state=found["state"], last_seen=now_ts())
             return found
     dev["_found"] = None
@@ -959,7 +959,7 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
         say("  dry-run %s iface=%s methods=%s reset_first=%s"
             % (action, dev.get("iface"), ",".join(methods), reset_first))
         return True, "dry-run"
-    found = refresh_device_from_discovery(dev)
+    found = refresh_device_from_discovery(dev, db=db)
     if reset_first:
         disconnect_device(dev)
         tried = set()
@@ -972,7 +972,7 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
             record_event(db, mac, dev.get("iface", ""), method,
                          "ok" if ok else "fail", detail)
             say("    %s: %s" % ("ok" if ok else "fail", detail))
-            found = refresh_device_from_discovery(dev)
+            found = refresh_device_from_discovery(dev, db=db)
             if found:
                 break
         if not found:
@@ -1030,7 +1030,7 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
         record_event(db, mac, dev.get("iface", ""), method,
                      "ok" if ok else "fail", detail)
         say("    %s: %s" % ("ok" if ok else "fail", detail))
-        found = refresh_device_from_discovery(dev)
+        found = refresh_device_from_discovery(dev, db=db)
         if not found:
             continue
         prof_ok, prof_msg, prof = configure_profile(dev, db)
@@ -1188,7 +1188,7 @@ def cmd_optimize(args, db):
         if not int(dev.get("enabled") or 0):
             say("  skip %s disabled" % dev["permanent_mac"])
             continue
-        refresh_device_from_discovery(dev, dry_run=args.dry_run)
+        refresh_device_from_discovery(dev, db=db, dry_run=args.dry_run)
         say("device %s iface=%s role=%s metric=%s profile=%s state=%s"
             % (dev["permanent_mac"], dev.get("iface") or "-", dev.get("role"),
                dev.get("metric"), dev.get("profile") or "-",
@@ -1220,7 +1220,7 @@ def cmd_recover(args, db, reset_first=False):
         if not int(dev.get("enabled") or 0):
             say("  skip %s disabled" % dev["permanent_mac"])
             continue
-        refresh_device_from_discovery(dev, dry_run=args.dry_run)
+        refresh_device_from_discovery(dev, db=db, dry_run=args.dry_run)
         say("device %s iface=%s role=%s state=%s methods=%s"
             % (dev["permanent_mac"], dev.get("iface") or "-", dev.get("role"),
                profile_state(dev.get("iface", "")), dev.get("recover_methods")))
@@ -1243,7 +1243,7 @@ def restore_all(db, dry_run=False, mac_filter=""):
         if not int(dev.get("enabled") or 0):
             say("  skip %s disabled" % dev["permanent_mac"])
             continue
-        refresh_device_from_discovery(dev, dry_run=dry_run)
+        refresh_device_from_discovery(dev, db=db, dry_run=dry_run)
         say("device %s iface=%s role=%s profile=%s state=%s"
             % (dev["permanent_mac"], dev.get("iface") or "-", dev.get("role"),
                dev.get("profile") or "-", profile_state(dev.get("iface", ""))))
@@ -1297,7 +1297,7 @@ def cmd_dispatcher(args, db):
         say("dispatcher iface=%s action=%s unmanaged" % (iface, action))
         return 0
     mac = dev["permanent_mac"]
-    refresh_device_from_discovery(dev, dry_run=False)
+    refresh_device_from_discovery(dev, db=db, dry_run=False)
     if action == "up":
         ok, results = apply_runtime(dev)
         detail = "; ".join("%s:%s" % (s, d) for s, d in results) or "no runtime settings"
