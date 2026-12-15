@@ -112,7 +112,12 @@ try_reload_driver() {
 
 hard_reset_xhci() {
     local base="/sys/bus/pci/drivers/xhci_hcd"
-    local d bus p others="" buses=()
+    local d bus p others="" buses=() target=""
+    target="$(sysfs_device)" || target=""
+    if [ -n "$target" ]; then
+        log "Accton enumerated at $target; xhci hard reset not needed"
+        return 0
+    fi
     if [ ! -d "$base/$XHCI_PCI" ]; then
         log "xhci controller $XHCI_PCI not bound to xhci_hcd"
         return 1
