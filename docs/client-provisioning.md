@@ -69,6 +69,8 @@ scripted use (`--skip-wifi`, `--skip-mesh`, `--skip-packages`, `--skip-agents`,
   offer/b64, and remote `/tmp/opencode-onboard-*` copies unless
   `--keep-bundle` is passed. Manual cleanup is also scripted:
   `sudo ./scripts/onboard-client.py --cleanup-bundle /path/to/bundle.tar.gz`.
+  If the local bundle is already gone but a Lighthouse offer remains, use
+  `sudo ./scripts/onboard-client.py --cleanup-node <name> --mesh-ip <ip> --target <ip>`.
 - `host-autoheal.py` skips units that are not installed on the client and
   restarts installed failed units with a 3/10 min limit and 15 min circuit
   breaker.

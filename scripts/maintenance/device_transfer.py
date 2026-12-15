@@ -220,18 +220,19 @@ def secure_remove(path):
 
 def cleanup_artifacts(node_name, bundle_path, lighthouse, target, ssh_user, mesh_ip):
     results = {}
-    results["local_bundle"] = secure_remove(bundle_path)
-    for suffix in (b".b64",):
-        alt = Path(str(bundle_path) + ".b64")
+    if bundle_path:
+        results["local_bundle"] = "ok" if secure_remove(bundle_path) else "failed: missing or unlink error"
+        alt = Path(str(bundle_path).replace(".tar.gz", ".tar.b64"))
         if alt.exists():
-            secure_remove(alt)
+            results["local_b64"] = "ok" if secure_remove(alt) else "failed"
     offer_cmd = (
-        "sudo -n sh -c 'for f in /var/lib/mesh-onboard/offers/%s.tar.gz "
-        "/var/lib/mesh-onboard/offers/%s.b64; do [ -e \"$f\" ] && shred -u \"$f\"; done'"
+        "sudo -n sh -c 'rc=0; for f in /var/lib/mesh-onboard/offers/%s.tar.gz "
+        "/var/lib/mesh-onboard/offers/%s.tar.b64; do "
+        "if [ -e \"$f\" ]; then shred -u \"$f\" || rc=1; fi; done; [ \"$rc\" = 0 ]'"
         % (node_name, node_name)
     )
     rc, out, err = ssh_batch(lighthouse, offer_cmd, timeout=20)
-    results["lighthouse_offer"] = rc == 0
+    results["lighthouse_offer"] = "ok" if rc == 0 else "failed: " + ((err or out).strip()[-180:] or "rc=%d" % rc)
     remote_target = target or mesh_ip
     if remote_target:
         remote_cmd = (
@@ -240,9 +241,8 @@ def cleanup_artifacts(node_name, bundle_path, lighthouse, target, ssh_user, mesh
             % node_name
         )
         rc2, out2, err2 = ssh_batch("%s@%s" % (ssh_user or "owner", remote_target), remote_cmd, timeout=15)
-        results["remote_temp"] = rc2 == 0
+        results["remote_temp"] = "ok" if rc2 == 0 else "failed: " + ((err2 or out2).strip()[-180:] or "rc=%d" % rc2)
     return results
-
 
 def select_target(node_name, preset_ip="", preset_user=""):
     targets, neighbors = discover_hosts(node_name)
@@ -392,7 +392,7 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
         cleaned = cleanup_artifacts(node_name, bundle_path, args.lighthouse, target, ssh_user, mesh_ip)
         say("joined %s (%s). cleanup: %s" % (
             node_name, mesh_ip,
-            " ".join("%s=%s" % (k, "ok" if v else "failed") for k, v in cleaned.items())))
+            " ".join("%s=%s" % (k, v) for k, v in cleaned.items())))
     return 0
 
 

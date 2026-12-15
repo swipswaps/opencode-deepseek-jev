@@ -338,27 +338,33 @@ def existing_bundle_flow(args):
 
 def cleanup_flow(args):
     bundle = args.cleanup_bundle
-    if not bundle or not Path(bundle).is_file():
-        say("FAIL cleanup bundle not found: %s" % bundle)
-        return 1
-    try:
-        offer = fedora_mesh.read_bundle(bundle)
-    except Exception as exc:  # noqa: BLE001
-        say("FAIL read bundle before cleanup: %s" % exc)
-        return 1
-    node_name = offer.get("NODE_NAME", "")
-    mesh_ip = offer.get("NODE_IP", "").split("/")[0]
+    node_name = args.cleanup_node
+    mesh_ip = args.mesh_ip.split("/")[0] if args.mesh_ip else ""
+    if bundle:
+        if not Path(bundle).is_file():
+            say("FAIL cleanup bundle not found: %s" % bundle)
+            return 1
+        try:
+            offer = fedora_mesh.read_bundle(bundle)
+        except Exception as exc:  # noqa: BLE001
+            say("FAIL read bundle before cleanup: %s" % exc)
+            return 1
+        node_name = offer.get("NODE_NAME", node_name)
+        mesh_ip = offer.get("NODE_IP", mesh_ip).split("/")[0]
+    if not node_name:
+        say("FAIL provide --cleanup-bundle or --cleanup-node")
+        return 2
     target = args.target or mesh_ip
     ssh_user = args.ssh_user or "owner"
     try:
         result = device_transfer.cleanup_artifacts(
-            node_name, bundle, args.lighthouse, target, ssh_user, mesh_ip)
+            node_name, bundle or "", args.lighthouse, target, ssh_user, mesh_ip)
     except Exception as exc:  # noqa: BLE001
         say("FAIL cleanup: %s" % exc)
         return 1
-    say("cleanup %s: %s" % (
-        node_name, " ".join("%s=%s" % (k, "ok" if v else "failed") for k, v in result.items())))
-    return 0 if all(result.values()) else 1
+    for key, value in result.items():
+        say("cleanup %s %s=%s" % (node_name, key, value))
+    return 0 if all(v == "ok" for v in result.values()) else 1
 
 
 def self_test():
@@ -407,6 +413,7 @@ def main():
     ap.add_argument("--bundle", default="")
     ap.add_argument("--provision-bundle", default="", help="find/provision a laptop using an existing minted bundle")
     ap.add_argument("--cleanup-bundle", default="", help="securely wipe a minted bundle + lighthouse offer + remote temp files")
+    ap.add_argument("--cleanup-node", default="", help="cleanup Lighthouse offer/remote temp for a node by name when local bundle is gone")
     ap.add_argument("--keep-bundle", action="store_true", help="do not auto-clean after successful provisioning")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--skip-wifi", action="store_true")
@@ -421,7 +428,7 @@ def main():
     args = ap.parse_args()
     if args.self_test:
         return self_test()
-    if args.cleanup_bundle:
+    if args.cleanup_bundle or args.cleanup_node:
         return cleanup_flow(args)
     if args.provision_bundle:
         return existing_bundle_flow(args)
