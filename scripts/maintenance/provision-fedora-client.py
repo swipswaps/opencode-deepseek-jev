@@ -160,6 +160,50 @@ def check_updates(dry_run):
     return lines
 
 
+def provision_ca(owner, dry_run, ca_path):
+    ca = Path(ca_path) if ca_path else REPO / "docker/certs/ca.crt"
+    if not ca.is_file():
+        say("WARN ca: %s not found; skipping browser/system trust" % ca)
+        return True
+    if dry_run:
+        say("would trust CA %s in system anchors + user NSS DB/Firefox profiles" % ca)
+        return True
+    anchor = Path("/etc/pki/ca-trust/source/anchors/opencode-local-ca.crt")
+    try:
+        anchor.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ca, anchor)
+        os.chmod(anchor, 0o644)
+        rc, out, err = run(["update-ca-trust", "extract"], timeout=30)
+        if rc != 0:
+            say("WARN ca: update-ca-trust rc=%d %s" % (rc, (err or out).strip()[-160:]))
+        else:
+            say("ca: trusted in system anchors")
+    except OSError as exc:
+        say("WARN ca system trust failed: %s" % exc)
+    nssdir = Path(owner.pw_dir) / ".pki/nssdb"
+    try:
+        run_as_user(owner, ["mkdir", "-p", str(nssdir)], timeout=10)
+        if not (nssdir / "cert9.db").exists():
+            run_as_user(owner, ["certutil", "-N", "-d", "sql:%s" % nssdir, "--empty-password"], timeout=15)
+        rc, out, err = run_as_user(owner, ["certutil", "-A", "-d", "sql:%s" % nssdir,
+                                           "-t", "C,,", "-n", "opencode-local-ca", "-i", str(ca)], timeout=15)
+        if rc == 0:
+            say("ca: trusted in Chrome/Chromium NSS DB (%s)" % nssdir)
+        else:
+            say("WARN ca: NSS trust failed rc=%d %s" % (rc, (err or out).strip()[-160:]))
+    except OSError as exc:
+        say("WARN ca: NSS trust error: %s" % exc)
+    ff_root = Path(owner.pw_dir) / ".mozilla/firefox"
+    if ff_root.is_dir():
+        for prof in sorted(ff_root.glob("*.default*")):
+            if not prof.is_dir():
+                continue
+            rc, out, err = run_as_user(owner, ["certutil", "-A", "-d", "sql:%s" % prof,
+                                               "-t", "C,,", "-n", "opencode-local-ca", "-i", str(ca)], timeout=15)
+            say("ca: Firefox %s trust=%s" % (prof.name, "ok" if rc == 0 else "warn"))
+    return True
+
+
 def provision_packages(dry_run):
     if dry_run:
         say("would install: " + " ".join(PACKAGES))
@@ -377,6 +421,9 @@ def main():
     ap.add_argument("--wifi-ssid", default="belkin2")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--nebula-bin", default="")
+    ap.add_argument("--ca-cert", default="")
+    ap.add_argument("--skip-ca", action="store_true")
+    ap.add_argument("--trust-ca-only", action="store_true")
     ap.add_argument("--owner", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-packages", action="store_true")
@@ -387,19 +434,24 @@ def main():
     args = ap.parse_args()
     if args.self_test:
         return self_test()
-    if not args.node_name or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", args.node_name):
-        say("FAIL valid --node-name required")
-        return 2
-    ok_ip, why = valid_mesh_ip(args.mesh_ip)
-    if not ok_ip:
-        say("FAIL --mesh-ip: %s" % why)
-        return 2
+    if not args.trust_ca_only:
+        if not args.node_name or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", args.node_name):
+            say("FAIL valid --node-name required")
+            return 2
+        ok_ip, why = valid_mesh_ip(args.mesh_ip)
+        if not ok_ip:
+            say("FAIL --mesh-ip: %s" % why)
+            return 2
     if not args.dry_run and os.geteuid() != 0:
         say("FAIL: apply requires root (sudo); use --dry-run first")
         return 2
     owner = resolve_owner(args.owner or "")
     say("target node=%s mesh_ip=%s owner=%s dry_run=%s" % (
         args.node_name, args.mesh_ip, owner.pw_name, args.dry_run))
+    if args.trust_ca_only:
+        return 0 if provision_ca(owner, args.dry_run, args.ca_cert) else 1
+    if not args.skip_ca:
+        provision_ca(owner, args.dry_run, args.ca_cert)
     check_updates(args.dry_run)
     if not args.skip_wifi and not provision_wifi(args, args.dry_run):
         return 1

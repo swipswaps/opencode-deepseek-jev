@@ -320,6 +320,9 @@ def build_kit(dest_dir):
         docs = REPO / "docs/client-provisioning.md"
         if docs.is_file():
             tar.add(docs, arcname="opencode-deepseek-jev/docs/client-provisioning.md")
+        ca = REPO / "docker/certs/ca.crt"
+        if ca.is_file():
+            tar.add(ca, arcname="opencode-deepseek-jev/docker/certs/ca.crt")
     return kit
 
 
@@ -393,6 +396,37 @@ def provision_remote(args, node_name, mesh_ip, bundle_path):
         say("joined %s (%s). cleanup: %s" % (
             node_name, mesh_ip,
             " ".join("%s=%s" % (k, v) for k, v in cleaned.items())))
+    return 0
+
+
+def trust_ca_remote(target, ssh_user, ca_path):
+    ca = Path(ca_path) if ca_path else REPO / "docker/certs/ca.crt"
+    if not ca.is_file():
+        say("FAIL CA certificate not found: %s" % ca)
+        return 1
+    remote_ca = "/tmp/opencode-local-ca.crt"
+    scp = tool_prefix("scp") + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                                str(ca), "%s@%s:%s" % (ssh_user, target, remote_ca)]
+    proc = subprocess.Popen(scp)
+    if proc.wait() != 0:
+        say("FAIL scp CA to %s@%s" % (ssh_user, target))
+        return 1
+    cmd = (
+        "sudo install -m 644 %s /etc/pki/ca-trust/source/anchors/opencode-local-ca.crt && "
+        "sudo update-ca-trust extract && mkdir -p ~/.pki/nssdb && "
+        "( [ -f ~/.pki/nssdb/cert9.db ] || certutil -N -d sql:$HOME/.pki/nssdb --empty-password ) && "
+        "certutil -A -d sql:$HOME/.pki/nssdb -t 'C,,' -n opencode-local-ca -i %s && "
+        "for prof in \"$HOME\"/.mozilla/firefox/*.default*; do "
+        "[ -d \"$prof\" ] && certutil -A -d \"sql:$prof\" -t 'C,,' -n opencode-local-ca -i %s; done; true"
+        % (remote_ca, remote_ca, remote_ca)
+    )
+    say("Installing dashboard CA trust on %s@%s (sudo may prompt)..." % (ssh_user, target))
+    ssh_cmd = tool_prefix("ssh") + ["-t", "-o", "ConnectTimeout=8", "%s@%s" % (ssh_user, target), cmd]
+    proc = subprocess.Popen(ssh_cmd)
+    if proc.wait() != 0:
+        say("FAIL remote CA trust failed")
+        return 1
+    say("CA trusted on %s. Relaunch the browser/Chrome and open https://10.100.0.24:5099/app/" % target)
     return 0
 
 

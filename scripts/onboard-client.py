@@ -414,6 +414,7 @@ def main():
     ap.add_argument("--provision-bundle", default="", help="find/provision a laptop using an existing minted bundle")
     ap.add_argument("--cleanup-bundle", default="", help="securely wipe a minted bundle + lighthouse offer + remote temp files")
     ap.add_argument("--cleanup-node", default="", help="cleanup Lighthouse offer/remote temp for a node by name when local bundle is gone")
+    ap.add_argument("--trust-ca", action="store_true", help="install dashboard CA trust on --target and exit")
     ap.add_argument("--keep-bundle", action="store_true", help="do not auto-clean after successful provisioning")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--skip-wifi", action="store_true")
@@ -428,6 +429,11 @@ def main():
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.trust_ca:
+        if not args.target:
+            say("FAIL --trust-ca requires --target <ip-or-host>")
+            return 2
+        return device_transfer.trust_ca_remote(args.target, args.ssh_user or "owner", "")
     if args.cleanup_bundle or args.cleanup_node:
         return cleanup_flow(args)
     if args.provision_bundle:
