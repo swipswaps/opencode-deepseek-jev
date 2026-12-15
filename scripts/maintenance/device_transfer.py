@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""device_transfer.py — discover LAN laptops, copy onboarding kit, provision remotely."""
+
+import concurrent.futures
+import ipaddress
+import os
+import pwd
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fedora_mesh
+
+REPO = Path(__file__).resolve().parents[2]
+KIT_FILES = [
+    "scripts/maintenance/provision-fedora-client.py",
+    "scripts/maintenance/fedora_mesh.py",
+    "scripts/maintenance/net-live.py",
+    "scripts/maintenance/network-settings.py",
+    "scripts/maintenance/host-autoheal.py",
+]
+
+
+def say(msg):
+    print("[find] " + msg, flush=True)
+
+
+def ask(prompt, default=""):
+    suffix = " [%s]" % default if default else ""
+    try:
+        value = input("%s%s: " % (prompt, suffix)).strip()
+    except EOFError:
+        return default
+    return value or default
+
+
+def ask_yes(prompt, default=True):
+    value = ask(prompt + (" [Y/n]" if default else " [y/N]"), "")
+    if not value:
+        return default
+    return value.lower() in ("y", "yes")
+
+
+def operator():
+    user = os.environ.get("SUDO_USER")
+    if user and user != "root":
+        try:
+            return pwd.getpwnam(user)
+        except KeyError:
+            pass
+    return pwd.getpwuid(os.getuid())
+
+
+def tool_prefix(tool):
+    info = operator()
+    if os.geteuid() == 0 and info.pw_uid != 0:
+        runuser = shutil.which("runuser")
+        if runuser:
+            return [runuser, "-u", info.pw_name, "--", "env",
+                    "HOME=%s" % info.pw_dir,
+                    "XDG_RUNTIME_DIR=/run/user/%d" % info.pw_uid,
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % info.pw_uid,
+                    tool]
+    return [tool]
+
+
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+
+
+def ssh_batch(target, cmd, timeout=20):
+    return fedora_mesh.run(tool_prefix("ssh") + SSH_OPTS + [target, cmd], timeout=timeout)
+
+
+def parse_neighbors(text):
+    items = []
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        try:
+            ipaddress.ip_address(parts[0])
+        except ValueError:
+            continue
+        iface = ""
+        mac = ""
+        state = ""
+        for idx, token in enumerate(parts):
+            if token == "dev" and idx + 1 < len(parts):
+                iface = parts[idx + 1]
+            elif token == "lladdr" and idx + 1 < len(parts):
+                mac = parts[idx + 1]
+            elif token in ("REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT", "FAILED", "INCOMPLETE"):
+                state = token
+        if iface in ("nebula0", "lo") or iface.startswith(("docker", "br-", "veth", "tailscale", "wg")):
+            continue
+        items.append({"ip": parts[0], "iface": iface, "mac": mac, "state": state})
+    return items
+
+
+def local_networks():
+    rc, out, err = fedora_mesh.run(["ip", "-o", "-4", "addr", "show", "scope", "global"], timeout=5)
+    nets = []
+    if rc != 0:
+        return nets
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        iface = parts[1]
+        if iface in ("nebula0", "lo") or iface.startswith(("docker", "br-", "veth", "tailscale", "wg")):
+            continue
+        for token in parts[3:]:
+            if "/" not in token:
+                continue
+            try:
+                iface_net = ipaddress.ip_interface(token)
+            except ValueError:
+                continue
+            net = iface_net.network
+            if net.version == 4 and net.num_addresses <= 1024:
+                nets.append((iface, net))
+    return nets
+
+
+def port_open(ip, port=22, timeout=0.25):
+    try:
+        sock = socket.create_connection((ip, port), timeout=timeout)
+        sock.close()
+        return True
+    except OSError:
+        return False
+
+
+def discover_hosts(node_hint=""):
+    rc, out, err = fedora_mesh.run(["ip", "-4", "neigh", "show"], timeout=5)
+    neighbors = parse_neighbors(out)
+    by_ip = {n["ip"]: n for n in neighbors}
+    candidates = set(by_ip)
+    rc_own, out_own, err_own = fedora_mesh.run(["ip", "-o", "-4", "addr", "show", "scope", "global"], timeout=5)
+    own_ips = set()
+    for line in out_own.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] not in ("nebula0", "lo"):
+            token = parts[3].split("/")[0]
+            try:
+                ipaddress.ip_address(token)
+                own_ips.add(token)
+            except ValueError:
+                pass
+    candidates -= own_ips
+    for iface, net in local_networks():
+        for addr in net.hosts():
+            candidates.add(str(addr))
+    local_ips = set()
+    for iface, net in local_networks():
+        pass
+    if node_hint:
+        try:
+            resolved = socket.gethostbyname(node_hint)
+            candidates.add(resolved)
+        except OSError:
+            pass
+    open_ips = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
+        futures = {pool.submit(port_open, ip): ip for ip in sorted(candidates, key=lambda x: tuple(int(p) for p in x.split(".")))}
+        for fut in concurrent.futures.as_completed(futures):
+            ip = futures[fut]
+            try:
+                if fut.result():
+                    open_ips.append(ip)
+            except Exception:
+                pass
+    open_ips.sort(key=lambda x: tuple(int(p) for p in x.split(".")))
+    if node_hint:
+        try:
+            resolved = socket.gethostbyname(node_hint)
+            if resolved in open_ips:
+                open_ips.remove(resolved)
+                open_ips.insert(0, resolved)
+        except OSError:
+            pass
+    return [{"ip": ip, "mac": by_ip.get(ip, {}).get("mac", ""),
+             "state": by_ip.get(ip, {}).get("state", ""),
+             "iface": by_ip.get(ip, {}).get("iface", "")} for ip in open_ips], neighbors
+
+
+def select_target(node_name, preset_ip="", preset_user=""):
+    targets, neighbors = discover_hosts(node_name)
+    say("Discovered SSH-reachable devices on local LAN:")
+    if targets:
+        for idx, host in enumerate(targets, 1):
+            extra = " · ".join(x for x in (
+                host.get("mac"), host.get("state"), host.get("iface")) if x)
+            say("  %d) %s%s" % (idx, host["ip"], (" · " + extra) if extra else ""))
+    else:
+        say("  (no port-22 hosts found by the quick LAN scan)")
+        if neighbors:
+            say("  Recent LAN neighbors: " + ", ".join(n["ip"] for n in neighbors[:12]))
+        say("  On the laptop check: hostname -I ; and ensure sshd is enabled: sudo systemctl enable --now sshd")
+    default = preset_ip or (targets[0]["ip"] if len(targets) == 1 else "")
+    choice = preset_ip or ask("Target laptop IP / hostname (or number from list)", default)
+    if choice.isdigit() and 1 <= int(choice) <= len(targets):
+        target = targets[int(choice) - 1]["ip"]
+    else:
+        target = choice
+    while not target:
+        target = ask("Target laptop IP / hostname (required)", "")
+    ssh_user = preset_user or ask("SSH username on target", "owner")
+    return target, ssh_user
+
+
+def ensure_ssh_access(target, user):
+    rc, out, err = ssh_batch("%s@%s" % (user, target), "true", timeout=10)
+    if rc == 0:
+        say("SSH access ok: %s@%s" % (user, target))
+        return True
+    say("SSH key access to %s@%s is not ready: %s" % (user, target, (err or out).strip().splitlines()[-1:][0] if (err or out).strip() else "failed"))
+    if not ask_yes("Copy ws24 SSH key to %s@%s now? (will prompt for the laptop password)" % (user, target), True):
+        say("Fix manually: ssh-copy-id %s@%s, then rerun this command." % (user, target))
+        return False
+    info = operator()
+    key_priv = None
+    for name in ("id_ed25519", "id_rsa", "id_ecdsa"):
+        candidate = Path(info.pw_dir) / ".ssh" / name
+        if candidate.is_file() and candidate.with_suffix(".pub").is_file():
+            key_priv = candidate
+            break
+    if key_priv is None:
+        say("No SSH key found for %s; generating ~/.ssh/id_ed25519" % info.pw_name)
+        key_priv = Path(info.pw_dir) / ".ssh" / "id_ed25519"
+        Path(info.pw_dir).joinpath(".ssh").mkdir(parents=True, exist_ok=True)
+        proc = subprocess.Popen(tool_prefix("ssh-keygen") + ["-t", "ed25519", "-N", "", "-f", str(key_priv)])
+        proc.wait()
+    copy_cmd = tool_prefix("ssh-copy-id") + ["-o", "StrictHostKeyChecking=accept-new",
+                                              "-i", str(key_priv) + ".pub", "%s@%s" % (user, target)]
+    say("run: " + " ".join(copy_cmd))
+    proc = subprocess.Popen(copy_cmd)
+    rc = proc.wait()
+    if rc != 0:
+        say("ssh-copy-id failed rc=%d; check password/sshd on the laptop and rerun." % rc)
+        return False
+    rc, out, err = ssh_batch("%s@%s" % (user, target), "true", timeout=10)
+    if rc == 0:
+        say("SSH key access ready: %s@%s" % (user, target))
+        return True
+    say("SSH still not ready after ssh-copy-id: %s" % ((err or out).strip()[-200:]))
+    return False
+
+
+def build_kit(dest_dir):
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    kit = dest_dir / "opencode-provision-kit.tar.gz"
+    with tarfile.open(kit, "w:gz") as tar:
+        for rel in KIT_FILES:
+            path = REPO / rel
+            if not path.is_file():
+                raise ValueError("missing kit file: %s" % rel)
+            tar.add(path, arcname="opencode-deepseek-jev/" + rel)
+        docs = REPO / "docs/client-provisioning.md"
+        if docs.is_file():
+            tar.add(docs, arcname="opencode-deepseek-jev/docs/client-provisioning.md")
+    return kit
+
+
+def copy_to_target(kit, bundle_path, nebula_bin, target, user, remote_dir):
+    rc, out, err = ssh_batch("%s@%s" % (user, target), "mkdir -p %s" % shlex.quote(remote_dir), timeout=10)
+    if rc != 0:
+        raise RuntimeError("remote mkdir failed: %s" % (err or out).strip()[-200:])
+    scp = tool_prefix("scp") + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                                str(kit), str(bundle_path), str(nebula_bin),
+                                "%s@%s:%s/" % (user, target, remote_dir)]
+    say("run: " + " ".join(scp))
+    proc = subprocess.Popen(scp)
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError("scp payload failed rc=%d" % rc)
+
+
+def provision_remote(args, node_name, mesh_ip, bundle_path):
+    target, ssh_user = select_target(node_name, args.target, args.ssh_user)
+    if not ensure_ssh_access(target, ssh_user):
+        return 1
+    remote_dir = "/tmp/opencode-onboard-%s-%d" % (node_name, int(time.time()))
+    with tempfile.TemporaryDirectory(prefix="onboard-kit.") as tmp:
+        kit = build_kit(tmp)
+        copy_to_target(kit, bundle_path, args.nebula_bin, target, ssh_user, remote_dir)
+    remote_script = "%s/opencode-deepseek-jev/scripts/maintenance/provision-fedora-client.py" % remote_dir
+    remote_bundle = "%s/%s" % (remote_dir, Path(bundle_path).name)
+    remote_nebula = "%s/nebula" % remote_dir
+    cmd = (
+        "cd %s && tar -xzf %s/opencode-provision-kit.tar.gz && "
+        "sudo python3 %s --node-name %s --mesh-ip %s --bundle %s "
+        "--nebula-bin %s --skip-wifi"
+        % (shlex.quote(remote_dir), shlex.quote(remote_dir), shlex.quote(remote_script),
+           shlex.quote(node_name), shlex.quote(mesh_ip), shlex.quote(remote_bundle),
+           shlex.quote(remote_nebula))
+    )
+    say("Provisioning %s@%s over SSH (sudo may prompt on the laptop)..." % (ssh_user, target))
+    ssh_cmd = tool_prefix("ssh") + ["-t", "-o", "ConnectTimeout=8", "%s@%s" % (ssh_user, target), cmd]
+    proc = subprocess.Popen(ssh_cmd)
+    rc = proc.wait()
+    if rc != 0:
+        say("FAIL remote provisioning rc=%d; output above shows the failing step." % rc)
+        return 1
+    time.sleep(1)
+    ping_rc, ping_out, ping_err = fedora_mesh.run(["ping", "-c", "1", "-W", "2", mesh_ip], timeout=5)
+    if ping_rc != 0:
+        say("WARN newly joined node %s did not answer ping from ws24 yet." % mesh_ip)
+    else:
+        say("Verified: %s answers ping." % mesh_ip)
+    ssh_rc, ssh_out, ssh_err = ssh_batch("%s@%s" % (ssh_user, mesh_ip), "hostname", timeout=8)
+    if ssh_rc == 0:
+        say("Verified: ssh %s@%s -> %s" % (ssh_user, mesh_ip, ssh_out.strip()))
+    else:
+        say("WARN ssh over mesh to %s@%s not ready: %s" % (
+            ssh_user, mesh_ip, (ssh_err or ssh_out).strip()[-160:]))
+    say("joined %s (%s). Cleanup when ready: shred -u %s and remove the matching lighthouse offer." % (
+        node_name, mesh_ip, bundle_path))
+    return 0
+
+
+def guide_and_provision(args, node_name, mesh_ip, bundle_path):
+    if not args.nebula_bin or not Path(args.nebula_bin).is_file():
+        say("FAIL nebula binary not found for transfer: %s" % args.nebula_bin)
+        return 1
+    return provision_remote(args, node_name, mesh_ip, bundle_path)

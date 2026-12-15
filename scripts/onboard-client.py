@@ -30,6 +30,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts/maintenance"))
 import fedora_mesh
+import device_transfer
 
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 
@@ -231,10 +232,22 @@ def mint_flow(args, remote):
         return 1
     dest = deliver_bundle(info, node_name)
     say("bundle ready: %s (mode 0600, contains private key)" % dest)
+    if not args.no_auto_provision and (args.target or not args.non_interactive):
+        proceed = bool(args.target) or ask_yes("Find %s on the network and provision it now?" % node_name, True)
+        if proceed:
+            rc = device_transfer.guide_and_provision(args, node_name, mesh_ip, dest)
+            if rc == 0:
+                if not args.non_interactive and ask_yes("Shred local bundle %s now?" % dest, False):
+                    try:
+                        os.unlink(dest)
+                        say("removed %s" % dest)
+                    except OSError as exc:
+                        say("WARN could not remove %s: %s" % (dest, exc))
+            return rc
     say("next: copy it to %s, then on that laptop run:" % node_name)
-    say("  scp %s %s:/tmp/%s.tar.gz" % (dest, node_name, node_name))
+    say("  scp %s %s:/tmp/%s.tar.gz" % (dest, "owner@<laptop-ip>", node_name))
     say("  sudo ./scripts/onboard-client.py --role client --bundle /tmp/%s.tar.gz" % node_name)
-    say("after join: shred -u %s locally and shred the lighthouse offer" % dest)
+    say("after join: shred -u %s locally and remove the lighthouse offer" % dest)
     return 0
 
 
@@ -280,6 +293,8 @@ def client_flow(args):
         "--node-name", node_name, "--mesh-ip", node_ip,
         "--bundle", bundle,
     ]
+    if args.nebula_bin and Path(args.nebula_bin).is_file():
+        cmd.extend(["--nebula-bin", args.nebula_bin])
     if skip_wifi:
         cmd.append("--skip-wifi")
     else:
@@ -289,6 +304,35 @@ def client_flow(args):
     say("run: " + " ".join(cmd))
     proc = subprocess.Popen(cmd)
     return proc.wait()
+
+
+def existing_bundle_flow(args):
+    bundle = args.provision_bundle or args.bundle
+    if not bundle:
+        home, _ = operator_home()
+        candidates = sorted(list(home.glob("*.tar.gz")) + list(Path.cwd().glob("*.tar.gz")),
+                            key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            say("Existing bundles found: " + ", ".join(str(p) for p in candidates[:8]))
+        bundle = ask("Bundle path to provision", str(candidates[0]) if candidates else "")
+    while not bundle or not Path(bundle).is_file():
+        bundle = ask("Bundle path to provision", bundle or "")
+        if not bundle:
+            say("FAIL: bundle path required")
+            return 2
+    try:
+        offer = fedora_mesh.read_bundle(bundle)
+    except Exception as exc:  # noqa: BLE001
+        say("FAIL bundle: %s" % exc)
+        return 1
+    node_name = offer.get("NODE_NAME", "client")
+    mesh_ip = offer.get("NODE_IP", "").split("/")[0]
+    say("Bundle: %s · node=%s · mesh_ip=%s · lighthouse=%s" % (
+        bundle, node_name, mesh_ip, offer.get("LIGHTHOUSE_MESH")))
+    if not args.nebula_bin or not Path(args.nebula_bin).is_file():
+        say("FAIL: nebula binary not found for transfer: %s (pass --nebula-bin)" % args.nebula_bin)
+        return 1
+    return device_transfer.guide_and_provision(args, node_name, mesh_ip, bundle)
 
 
 def self_test():
@@ -319,6 +363,8 @@ def self_test():
                 tar.add(Path(tmp) / name, arcname=name)
         data = fedora_mesh.read_bundle(tgz)
         check("bundle parse", data.get("NODE_IP") == "10.100.0.25/24")
+    parsed = device_transfer.parse_neighbors("192.168.4.50 dev wlp5s0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n10.100.0.1 dev nebula0 lladdr 00:00:00:00:00:00 REACHABLE\n")
+    check("neighbor parse filters nebula", len(parsed) == 1 and parsed[0]["ip"] == "192.168.4.50")
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -330,15 +376,22 @@ def main():
     ap.add_argument("--mesh-ip", default="")
     ap.add_argument("--groups", default="")
     ap.add_argument("--bundle", default="")
+    ap.add_argument("--provision-bundle", default="", help="find/provision a laptop using an existing minted bundle")
     ap.add_argument("--wifi-psk-file", default="")
     ap.add_argument("--skip-wifi", action="store_true")
     ap.add_argument("--lighthouse", default=os.environ.get("ONBOARD_LIGHTHOUSE", "10.100.0.1"))
+    ap.add_argument("--target", default="", help="target laptop IP/hostname; triggers automatic device transfer/provision")
+    ap.add_argument("--ssh-user", default="", help="SSH user on the target laptop (default prompt owner)")
+    ap.add_argument("--nebula-bin", default="/usr/local/bin/nebula", help="nebula binary to copy to the new laptop")
+    ap.add_argument("--no-auto-provision", action="store_true", help="mint bundle only; do not find/provision device")
     ap.add_argument("--non-interactive", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.provision_bundle:
+        return existing_bundle_flow(args)
     role = args.role
     ctx = local_context()
     ctx["ssh_target"] = args.lighthouse
@@ -362,7 +415,10 @@ def main():
                     ssh_detail))
                 say("  1) Mint a new client bundle%s" % (" via ssh " + args.lighthouse if remote else " (needs local Lighthouse or working SSH)"))
                 say("  2) Join and provision this laptop from an existing bundle")
+                say("  3) Find and provision another laptop from an existing bundle")
                 choice = ask("Choose mode", "1" if remote else "2")
+                if choice == "3":
+                    return existing_bundle_flow(args)
                 role = "lighthouse" if choice == "1" else "client"
             elif remote:
                 role = "lighthouse"

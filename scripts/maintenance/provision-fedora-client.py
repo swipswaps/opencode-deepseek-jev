@@ -257,6 +257,18 @@ def provision_mesh(args, dry_run):
     if not bundle.is_file():
         say("FAIL mesh: bundle not found: %s" % bundle)
         return False
+    if args.nebula_bin:
+        src = Path(args.nebula_bin)
+        if not src.is_file():
+            say("FAIL mesh: --nebula-bin not found: %s" % src)
+            return False
+        if dry_run:
+            say("would install %s -> /usr/local/bin/nebula" % src)
+        else:
+            dest = Path("/usr/local/bin/nebula")
+            shutil.copyfile(src, dest)
+            os.chmod(dest, 0o755)
+            say("installed /usr/local/bin/nebula")
     try:
         offer = fedora_mesh.read_bundle(bundle)
     except (ValueError, OSError) as exc:
@@ -353,6 +365,7 @@ def main():
     ap.add_argument("--bundle", default="")
     ap.add_argument("--wifi-ssid", default="belkin2")
     ap.add_argument("--wifi-psk-file", default="")
+    ap.add_argument("--nebula-bin", default="")
     ap.add_argument("--owner", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-packages", action="store_true")
