@@ -397,6 +397,11 @@ function MeshNodesPanel({ data }) {
               <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.75 }}>
                 {node.mesh_ip} · {node.hostname || "—"}{node.error ? ` · ${node.error}` : ""}
               </Typography>
+              {node.rustdesk && (
+                <Typography variant="caption" component="div" color={node.rustdesk.reachable ? "success.main" : "text.secondary"} sx={{ mb: 0.5 }}>
+                  RustDesk {node.rustdesk.address || `${node.mesh_ip}:${node.rustdesk.port || 21120}`} · {node.rustdesk.reachable ? "reachable" : "unreachable"}
+                </Typography>
+              )}
               {(node.radios || []).length === 0 && (
                 <Typography variant="caption" color="text.secondary">No radios reported</Typography>
               )}
@@ -414,6 +419,88 @@ function MeshNodesPanel({ data }) {
               </Stack>
             </Box>
           ))}
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RustDeskPanel({ data }) {
+  const topology = data?.topology;
+  const nodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
+  const [copied, setCopied] = useState("");
+  if (!nodes.length) return null;
+  const ordered = [...nodes].sort((a, b) => {
+    const ar = a.rustdesk?.reachable ? 0 : 1;
+    const br = b.rustdesk?.reachable ? 0 : 1;
+    return ar - br || String(a.name || a.mesh_ip || "").localeCompare(String(b.name || b.mesh_ip || ""));
+  });
+  const copy = async (address) => {
+    if (!address) return;
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(address);
+      setTimeout(() => setCopied((cur) => (cur === address ? "" : cur)), 1600);
+    } catch {
+      setCopied("");
+    }
+  };
+  const reachableCount = nodes.filter((n) => n.rustdesk?.reachable).length;
+  return (
+    <Card sx={{ mb: 2 }} variant="outlined">
+      <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+        <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", md: "center" }} spacing={1}>
+          <Box>
+            <Typography component="h2" variant="h6">RustDesk remote desktops</Typography>
+            <Typography variant="caption" color="text.secondary" component="div">
+              Direct IP over Nebula · tcp/21120 · open RustDesk from any mesh peer and connect to the address below (password auth required)
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+            <Chip size="small" variant="outlined" label={`${reachableCount}/${nodes.length} reachable`} />
+            <Chip size="small" variant="outlined" label="port 21120" />
+          </Stack>
+        </Stack>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mt: 1.5 }}>
+          {ordered.map((node) => {
+            const rd = node.rustdesk || {};
+            const address = rd.address || (node.mesh_ip ? `${node.mesh_ip}:${rd.port || 21120}` : "");
+            const installed = Boolean(rd.installed || rd.version);
+            const reachable = Boolean(rd.reachable);
+            const version = rd.version || "";
+            const service = rd.service || "unknown";
+            const isCopied = copied === address;
+            return (
+              <Box key={node.mesh_ip || node.name} sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5, minWidth: 0 }}>
+                <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                  <Typography variant="body2" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
+                    {node.name || node.hostname || node.mesh_ip}
+                  </Typography>
+                  <Chip size="small" color={reachable ? "success" : installed ? "warning" : "default"}
+                    variant={reachable ? "outlined" : "filled"}
+                    label={reachable ? "reachable" : installed ? "unreachable" : "not installed"}
+                    sx={{ height: 20, fontSize: 10 }} />
+                </Stack>
+                <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.75 }}>
+                  {node.mesh_ip || "—"} · {node.hostname || "—"}{node.online === false ? " · node offline" : ""}
+                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: "wrap", mb: 0.75 }}>
+                  <Typography variant="body2" component="span" sx={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, wordBreak: "break-word" }}>
+                    {address || "address unavailable"}
+                  </Typography>
+                  <Button size="small" variant="outlined" disabled={!address} onClick={() => copy(address)}
+                    aria-label={`Copy RustDesk address for ${node.name || node.mesh_ip}`}
+                    sx={{ minWidth: 44, minHeight: 32, py: 0.25 }}>
+                    {isCopied ? "Copied" : "Copy"}
+                  </Button>
+                </Stack>
+                <Typography variant="caption" color="text.secondary" component="div">
+                  RustDesk {version ? `v${version}` : "not installed"} · service {service}
+                  {rd.listening ? " · direct listener up" : " · direct listener down"}
+                </Typography>
+              </Box>
+            );
+          })}
         </Box>
       </CardContent>
     </Card>
@@ -863,6 +950,7 @@ export default function Network() {
 
       <NetworkTopology data={data} />
       <MeshNodesPanel data={data} />
+      <RustDeskPanel data={data} />
       <AutoHealPanel />
       <CollapsibleSection id="live" title="Live telemetry & trend charts"
         caption="1-second client ring, thresholds, per-interface cards and stall logic."

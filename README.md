@@ -3,8 +3,9 @@
 **What this is.** A self-hosted AI coding workspace. OpenCode (the agent UI)
 runs in Docker, calls DeepSeek for generation, and sends risky tool calls
 through a local guard. A separate RAG repo provides local document retrieval.
-The stack runs on one host (`ws24`, `192.168.4.24`); there is no cloud control
-plane.
+The control host is `ws24` (`10.100.0.24` mesh; LAN `192.168.4.21`/`.27`).
+The Nebula mesh also carries `Lighthouse` (`10.100.0.1`) and `Darkhouse`
+(`10.100.0.25`); there is no cloud control plane.
 
 **Glossary — JEF.** JEF (Jev Engineering Framework) is the short name for this
 repository and harness at `/workspace`, which holds the guard, gates, skills,
@@ -12,13 +13,13 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Current state — 2026-12-15
+## Current state — 2026-12-16
 
 ### How we got here
 
 - Replaced hardcoded per-radio Wi-Fi recovery assumptions with SQLite-managed
   device policy (`scripts/maintenance/device-manager.py`) and a rate-limited
-  host self-heal timer (`scripts/maintenance/host-autoheal.py`).
+  user self-heal timer (`scripts/maintenance/host-autoheal.py`).
 - Added measured mesh probing (ICMP with TCP fallback and provisioning
   prompts), an interactive Network connection-map hero, collapsible persistent
   sections, lazy plotting, web-vitals RUM p75 metrics, and flow animation
@@ -33,32 +34,116 @@ README title names the stack; this line supplies the expansion that
   scripted secure cleanup. No separate mesh repo is required.
 - Brought up three mesh nodes: Lighthouse `10.100.0.1`, ws24 `10.100.0.24`,
   and Darkhouse `10.100.0.25` (hostname `fedora`, LAN `192.168.4.28`).
+  Darkhouse now has the Broadcom `akmod-wl` driver active, both radios
+  connected (`wlp5s0` + USB `wlp0s18u1u1`), and `device-manager` binds each
+  radio to its own profile.
+- Added a root-level rate-limited watchdog (`scripts/maintenance/system-autoheal.py`)
+  for `NetworkManager`, `nebula`, `device-manager-recover.timer`, RustDesk
+  services, Tailscale, yggdrasil, and Docker. It allows 3 restarts per 10
+  minutes, then a 15-minute circuit-breaker cooldown, and persists state at
+  `/mnt/nvme/syswatch/system-autoheal.json` (or `/var/lib/syswatch`).
+- Added RustDesk direct-desktop access over Nebula:
+  - Verified RustDesk `1.5.5-0.x86_64` RPM from GitHub with external SHA-256
+    and RPM header/payload digest checks (RPM 6.1 accepts unsigned packages only
+    when both digests verify).
+  - Self-hosted `hbbs`/`hbbr` already runs on ws24; client direct access uses
+    **port `21120`** because `21118` belongs to the RustDesk server WebSocket.
+  - Owner + `/root` configs are synced; mesh whitelist includes
+    `10.100.0.0/24`; `stop-service` is cleared; no permanent password is set,
+    so `verification-method = use-both-passwords` keeps the one-time password
+    available.
+  - `scripts/setup-rustdesk-mesh.sh` applies config, enables/restarts service,
+    opens firewalld where active, installs the watchdog, and verifies tcp/21120.
+  - `scripts/maintenance/rustdesk-rollout.py` rolls the verified update + config
+    to all reachable peers; `scripts/maintenance/rustdesk-update.py` checks and
+    applies latest stable releases; `scripts/maintenance/rustdesk-mesh.py`
+    creates bootstrap configs on fresh nodes.
+- Added a public-key bootstrap file
+  `scripts/maintenance/rustdesk-bootstrap.json` (RustDesk server public key
+  only; no private key/password) and included it with the RustDesk scripts in
+  the onboarding kit. New devices get RustDesk, root watchdog, and Playwright
+  test tooling automatically from `provision-fedora-client.py`.
+- Added multi-node topology enrichment (`scripts/maintenance/topology-collect.py`):
+  per-node RustDesk version/service/listener state over SSH plus a TCP-21120
+  reachability probe; `/api/network` serves it to the React app.
+- Added the **RustDesk remote desktops** panel to `/app/#network`: per-node
+  address, reachable/unreachable/not-installed status, version, service, listener,
+  and Copy button. Connection-map node tooltips/details also include RustDesk.
+- Added `scripts/test-network-rustdesk.py` (Playwright, 3/4 reachable assertion,
+  Copy click check, zero console/page errors) and a user-local Playwright
+  installer (`scripts/maintenance/install-playwright-node.sh`). Playwright is
+  installed user-locally on Darkhouse (`~/.venvs/browser`).
+- Fixed XFCE duplicate tray icons after repeated panel edits:
+  `scripts/maintenance/xfce-tray-dedupe.py` keeps one `systray` plugin
+  (`plugin-26`), removes duplicate `statusnotifier` plugins, and restarts
+  `xfce4-panel` with an explicit start fallback so the taskbar is never left
+  missing.
 
 ### Where we are
 
 - Dashboard: `https://10.100.0.24:5099/app/` (Basic auth `opencode` +
-  `.env.local`). Darkhouse reaches it over Nebula with the dashboard CA
-  trusted (`/app/` and `/api/rev` return `401` auth challenge, not TLS errors).
-- Darkhouse has `nebula`, `net-live.service`, and `host-autoheal.timer` active.
-  Its USB Ralink RT2501USB radio (`rt73usb`, `wlp0s18u1u1`) is connected; the
-  onboard Broadcom BCM43142 (`14e4:4365`) currently has no bound driver. RPM
-  Fusion provides `akmod-wl`; use the scripted `--repair-client` flow below to
-  install it, resync `/opt/opencode-deepseek-jev`, and install the generic
-  client device-manager policy.
-- Darkhouse SSH/onboarding facts: Lighthouse LAN firewall `home` zone allows
-  `4242/udp`; bundles/offers are cleaned after successful join; CA trust is
-  installed in system anchors + Chrome/Chromium NSS DB + Firefox profiles.
-- Multi-node dashboard rendering remains future work, documented in
-  [`docs/topology-scale.md`](docs/topology-scale.md) (100+ nodes / 32+ radios
-  target), while provisioning already uses per-client generic policies.
+  `.env.local`), including `#network` RustDesk panel. Topology is refreshed by
+  the user `topology-collect.timer` every 15 seconds.
+- All three mesh nodes run RustDesk **1.5.5**, `rustdesk.service` active and
+  enabled, direct listener on `tcp/21120`, `system-autoheal.timer` active, and
+  the user agents `net-live.service`, `host-autoheal.timer`, and
+  `device-manager-recover.timer` active.
+- `Laptop-new2` (`10.100.0.26`) is an offline placeholder in
+  `/mnt/nvme/syswatch/topology-peers.json`; it is skipped by the rollout.
+- Firewall state differs per node: Lighthouse `mesh` zone allows `21120/tcp`
+  and `4242/udp`; Darkhouse uses its default `public` zone with `21120/tcp`;
+  ws24 has `firewalld` disabled. RustDesk's whitelist and Nebula restriction
+  remain the source filter on ws24. Create a dedicated client `mesh` zone as a
+  hardening step; do not expose RustDesk direct ports to the internet.
+- Verified Playwright runs from ws24, Lighthouse, and Darkhouse all pass:
+  `reachable=3/4`, expected addresses present, Copy click works, `errors=0`.
+  Darkhouse has no system Chrome/Node; it uses Playwright's bundled Chromium in
+  `/home/owner/.venvs/browser`.
 - Security posture: no private keys or credential assignments tracked;
   `.env*`, observability data, keys/certs are ignored; PSK logging is
   redacted; bundle `NODE_NAME`/offer fields are validated before shell/config
   use; SSH targets are validated; bundles/offers/remote temp copies are wiped
   by script unless `--keep-bundle`.
+- Residual observations: Nebula logs showed transient IPv6 handshake errors
+  and intermittent ws24↔peer tunnel drops during long test runs; rollout retries
+  SSH/provisioning once, topology probes wait 2.5s, and the watchdog handles
+  dead units. RustDesk has no permanent password set; set one in RustDesk
+  Settings → Security for unattended access (do not reuse the OS password).
 
 ### How to use
 
+- **Provision/re-sync all mesh peers** (installs verified RustDesk update,
+  owner/root configs, agent scripts, root watchdog, Playwright test tooling,
+  and verifies reachability; Darkhouse sudo prompts once):
+  ```bash
+  python3 scripts/maintenance/rustdesk-rollout.py --apply
+  ```
+- **Configure this node for RustDesk mesh access** (self-elevates and asks
+  `YES`; also installs the watchdog):
+  ```bash
+  bash scripts/setup-rustdesk-mesh.sh
+  ```
+- **Check/update RustDesk on the current node:**
+  ```bash
+  python3 scripts/maintenance/rustdesk-update.py --check
+  sudo python3 scripts/maintenance/rustdesk-update.py --apply
+  ```
+- **Refresh and inspect topology:** `python3 scripts/maintenance/topology-collect.py --once`;
+  read `/mnt/nvme/syswatch/topology.json`.
+- **Run Playwright from a node** (replace `OPENCODE_SERVER_PASSWORD` with the
+  dashboard credential value from `.env.local`; never commit it):
+  ```bash
+  OPENCODE_SERVER_PASSWORD=... /home/owner/.venvs/browser/bin/python \
+    scripts/test-network-rustdesk.py --url https://127.0.0.1:5099/app/#network --min-reachable 3
+  ```
+  On nodes without Playwright first run
+  `bash scripts/maintenance/install-playwright-node.sh`. Lighthouse/ws24 use
+  their existing Python/Chrome setup; Darkhouse uses its `~/.venvs/browser`.
+- **Fix duplicate XFCE tray icons:** `python3 scripts/maintenance/xfce-tray-dedupe.py --status`
+  then `python3 scripts/maintenance/xfce-tray-dedupe.py --apply` (keeps one
+  systray plugin and restarts the panel safely).
+- **Watchdog check:** `systemctl is-active system-autoheal.timer`;
+  `sudo python3 /usr/local/sbin/system-autoheal.py --status`.
 - **Onboard a new laptop** (from ws24 or a clone of this repo):
   ```bash
   sudo ./scripts/onboard-client.py
@@ -77,7 +162,8 @@ README title names the stack; this line supplies the expansion that
 - **Useful checks:** `scripts/audit-app-live.py`, `scripts/audit-app-ux.py`,
   `scripts/test-app-playwright.py`, `scripts/test-network-crossengine.py`,
   `scripts/maintenance/host-autoheal.py --self-test`,
-  `scripts/maintenance/net-live.py --self-test`; broader runbook in
+  `scripts/maintenance/net-live.py --self-test`,
+  `scripts/test-network-rustdesk.py --self-test`; broader runbook in
   [`docs/ANYWHERE.md`](docs/ANYWHERE.md).
 
 ## Guard evidence — 2026-12-04

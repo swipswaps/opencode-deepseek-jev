@@ -17,7 +17,9 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -32,6 +34,53 @@ DEFAULT_PEER_LIST = [
     {"name": "Darkhouse", "mesh_ip": "10.100.0.25"},
 ]
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=4"]
+RUSTDESK_PORT = 21120
+
+
+def probe_port(host, port=RUSTDESK_PORT, timeout=2.5):
+    if not host:
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def parse_rustdesk_text(text):
+    version = ""
+    service = "unknown"
+    listening = False
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("version="):
+            candidate = line.split("=", 1)[1].strip()
+            version = candidate if re.fullmatch(r"\d+(?:\.\d+)+", candidate) else ""
+        elif line.startswith("service="):
+            service = line.split("=", 1)[1].strip() or "unknown"
+        elif ":%d " % RUSTDESK_PORT in line:
+            listening = True
+    return {
+        "installed": bool(version),
+        "version": version,
+        "service": service,
+        "listening": listening,
+    }
+
+
+def local_rustdesk():
+    rc, out, err = run(["rpm", "-q", "--qf", "%{VERSION}", "rustdesk"], timeout=5)
+    version = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
+    rc, out, err = run(["systemctl", "is-active", "rustdesk.service"], timeout=5)
+    service = out.strip().splitlines()[0] if out.strip() else (err.strip()[:80] or "unknown")
+    rc, out, err = run(["ss", "-lnt"], timeout=5)
+    listening = rc == 0 and any(":%d " % RUSTDESK_PORT in line for line in out.splitlines())
+    return {
+        "installed": bool(version),
+        "version": version,
+        "service": service,
+        "listening": listening,
+    }
 
 
 def now_iso():
@@ -119,14 +168,16 @@ def parse_nmcli_wifi(text):
 
 def parse_remote_output(out):
     live = None
-    marker = "===LIVEJSON==="
     head = out
-    if marker in out:
-        head, live_text = out.split(marker, 1)
+    if "===LIVEJSON===" in out:
+        head, live_text = out.split("===LIVEJSON===", 1)
         try:
             live = json.loads(live_text.strip())
         except ValueError:
             live = None
+    rustdesk_text = ""
+    if "===RUSTDESK===" in head:
+        head, rustdesk_text = head.split("===RUSTDESK===", 1)
     hostname = ""
     mesh_ip = ""
     nmcli_text = []
@@ -147,7 +198,7 @@ def parse_remote_output(out):
     radios = radios_from_live(live)
     if not radios:
         radios = parse_nmcli_wifi("\n".join(nmcli_text))
-    return hostname, mesh_ip, radios
+    return hostname, mesh_ip, radios, parse_rustdesk_text(rustdesk_text)
 
 
 def local_node():
@@ -169,6 +220,7 @@ def local_node():
         "online": True,
         "source": "local",
         "radios": radios,
+        "rustdesk": local_rustdesk(),
     }
 
 
@@ -179,6 +231,9 @@ def remote_node(peer):
     remote_cmd = (
         "hostname; ip -4 -brief addr show nebula0; "
         "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status; "
+        "echo ===RUSTDESK===; printf 'version='; rpm -q --qf '%{VERSION}' rustdesk || true; "
+        "printf '\\nservice='; systemctl is-active rustdesk.service || true; "
+        "ss -lnt | grep ':21120 ' || true; "
         "for p in /home/owner/.local/state/syswatch/live.json /mnt/nvme/syswatch/live.json; do "
         "if [ -r \"$p\" ]; then echo ===LIVEJSON===; cat \"$p\"; break; fi; done"
     )
@@ -187,8 +242,9 @@ def remote_node(peer):
         return {
             "name": name, "hostname": "", "mesh_ip": ip, "online": False,
             "source": "ssh", "error": (err or out).strip()[-160:], "radios": [],
+            "rustdesk": parse_rustdesk_text(""),
         }
-    hostname, node_ip, radios = parse_remote_output(out)
+    hostname, node_ip, radios, rustdesk = parse_remote_output(out)
     if not node_ip:
         node_ip = ip
     return {
@@ -198,6 +254,7 @@ def remote_node(peer):
         "online": True,
         "source": "ssh",
         "radios": radios,
+        "rustdesk": rustdesk,
     }
 
 
@@ -222,6 +279,19 @@ def collect(out_path):
             for node in pool.map(remote_node, peers):
                 if node.get("mesh_ip") != local_ip:
                     nodes.append(node)
+    checked_at = now_iso()
+    for node in nodes:
+        rd = dict(node.get("rustdesk") or {})
+        ip = node.get("mesh_ip") or ""
+        rd.setdefault("installed", bool(rd.get("version")))
+        rd.setdefault("version", "")
+        rd.setdefault("service", "unknown")
+        rd.setdefault("listening", False)
+        rd["port"] = RUSTDESK_PORT
+        rd["address"] = "%s:%d" % (ip, RUSTDESK_PORT) if ip else ""
+        rd["reachable"] = bool(ip and node.get("online") and probe_port(ip))
+        rd["checked_at"] = checked_at
+        node["rustdesk"] = rd
     doc = {
         "ts": now_iso(),
         "ts_ms": int(time.time() * 1000),
@@ -287,13 +357,16 @@ def self_test():
             fails += 1
 
     sample = "laptop-host\nnebula0 UNKNOWN 10.100.0.25/24\nwlp5s0:wifi:connected:belkin2-10df-18\nwlp0s18u1u1:wifi:connected:belkin2\nlo:loopback:connected:lo\n"
-    host, ip, radios = parse_remote_output(sample)
+    host, ip, radios, rd = parse_remote_output(sample)
     check("parse remote head", host == "laptop-host" and ip == "10.100.0.25")
     check("parse remote radios", len(radios) == 2 and radios[0]["connected"])
-    live_sample = sample + "===LIVEJSON===\n{\"ifaces\":{\"wlpx\":{\"state\":\"connected\",\"connected\":true,\"connection\":\"belkin2\",\"signal_dbm\":-42}}}\n"
-    host2, ip2, radios2 = parse_remote_output(live_sample)
+    check("missing rustdesk block is safe", rd["installed"] is False and rd["service"] == "unknown")
+    live_sample = sample + "===RUSTDESK===\nversion=1.5.5\nservice=active\nLISTEN 0 128 *:21120 *:*\n===LIVEJSON===\n{\"ifaces\":{\"wlpx\":{\"state\":\"connected\",\"connected\":true,\"connection\":\"belkin2\",\"signal_dbm\":-42}}}\n"
+    host2, ip2, radios2, rd2 = parse_remote_output(live_sample)
     check("parse live json preferred", len(radios2) == 1 and radios2[0]["iface"] == "wlpx" and
           radios2[0]["signal_dbm"] == -42)
+    check("parse rustdesk block", rd2["installed"] and rd2["version"] == "1.5.5" and
+          rd2["service"] == "active" and rd2["listening"])
     check("peers fallback", len(load_peers("/nonexistent/topology-peers.json")) >= 2)
     with __import__("tempfile").TemporaryDirectory(prefix="topology-selftest.") as tmp:
         out = Path(tmp) / "topology.json"

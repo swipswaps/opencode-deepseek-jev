@@ -444,9 +444,88 @@ def provision_agents(args, owner, dry_run):
     return True
 
 
+def provision_rustdesk(args, owner, dry_run):
+    if args.skip_rustdesk:
+        say("rustdesk: skipped by flag")
+        return True
+    updater = REPO / "scripts/maintenance/rustdesk-update.py"
+    if not updater.is_file():
+        say("FAIL rustdesk updater missing from provision kit: %s" % updater)
+        return False
+    bootstrap = args.rustdesk_bootstrap or ""
+    if not bootstrap:
+        candidate = updater.with_name("rustdesk-bootstrap.json")
+        if candidate.is_file():
+            bootstrap = str(candidate)
+    cmd = [sys.executable, str(updater), "--apply", "--yes", "--owner", owner.pw_name]
+    if bootstrap:
+        cmd.extend(["--bootstrap", bootstrap])
+    if dry_run:
+        say("would install/update RustDesk (verified RPM) and configure mesh direct access tcp/21120 owner=%s bootstrap=%s" % (
+            owner.pw_name, bootstrap or "none"))
+        return True
+    rc, out, err = run(cmd, timeout=480)
+    for line in (out or "").strip().splitlines()[-10:]:
+        say("rustdesk: " + line)
+    if rc != 0:
+        say("FAIL rustdesk provisioning rc=%d %s" % (rc, (err or out).strip()[-300:]))
+        return False
+    rc2, out2, err2 = run(["systemctl", "is-active", "rustdesk.service"], timeout=10)
+    say("verify rustdesk.service: %s" % (out2.strip() or "unknown"))
+    if rc2 != 0:
+        return False
+    return True
+
+
+def provision_system_watchdog(args, dry_run):
+    if getattr(args, "skip_watchdog", False):
+        say("watchdog: skipped by flag")
+        return True
+    script = REPO / "scripts/maintenance/system-autoheal.py"
+    if not script.is_file():
+        say("WARN watchdog script missing from kit: %s" % script)
+        return True
+    if dry_run:
+        say("would install/enable root system-autoheal watchdog timer")
+        return True
+    rc, out, err = run([sys.executable, str(script), "--install-service", "--yes"], timeout=120)
+    for line in (out or "").strip().splitlines()[-7:]:
+        say("watchdog: " + line)
+    if rc != 0:
+        say("FAIL watchdog install rc=%d %s" % (rc, (err or out).strip()[-250:]))
+        return False
+    rc2, out2, err2 = run(["systemctl", "is-active", "system-autoheal.timer"], timeout=10)
+    say("verify system-autoheal.timer: %s" % (out2.strip() or "unknown"))
+    return rc2 == 0
+
+
+def provision_playwright_tools(args, owner, dry_run):
+    if getattr(args, "skip_playwright", False):
+        say("playwright: skipped by flag")
+        return True
+    rc, out, err = run_as_user(owner, ["python3", "-c", "import playwright"], timeout=20)
+    if rc == 0:
+        say("playwright: system python already has playwright")
+        return True
+    script = REPO / "scripts/maintenance/install-playwright-node.sh"
+    if not script.is_file():
+        say("WARN playwright installer missing from kit: %s" % script)
+        return True
+    if dry_run:
+        say("would install user-local Playwright + Chromium for %s" % owner.pw_name)
+        return True
+    rc, out, err = run_as_user(owner, ["bash", str(script)], timeout=600)
+    for line in (out or "").strip().splitlines()[-8:]:
+        say("playwright: " + line)
+    if rc != 0:
+        say("FAIL playwright install rc=%d %s" % (rc, (err or out).strip()[-250:]))
+        return False
+    return True
+
+
 def verify(args, owner, dry_run):
     if dry_run:
-        say("would verify: nebula active, nebula0 has %s, ping 10.100.0.1/10.100.0.24, user agents active" % args.mesh_ip)
+        say("would verify: nebula active, nebula0 has %s, ping 10.100.0.1/10.100.0.24, user agents active, rustdesk active/listening on 21120" % args.mesh_ip)
         return True
     ok = True
     rc, out, err = run(["systemctl", "is-active", "nebula"], timeout=10)
@@ -461,6 +540,21 @@ def verify(args, owner, dry_run):
     say("verify host-autoheal.timer: %s" % (out.strip() or "unknown"))
     if rc != 0:
         ok = False
+    if not args.skip_rustdesk:
+        rc, out, err = run(["systemctl", "is-active", "rustdesk.service"], timeout=10)
+        say("verify rustdesk.service: %s" % (out.strip() or "unknown"))
+        if rc != 0:
+            ok = False
+        rc, out, err = run(["ss", "-lnt"], timeout=10)
+        listeners = [line.strip() for line in out.splitlines() if ":21120 " in line] if rc == 0 else []
+        say("verify rustdesk listener tcp/21120: %s" % ("listening" if listeners else "missing"))
+        if not listeners:
+            ok = False
+    if not getattr(args, "skip_watchdog", False):
+        rc, out, err = run(["systemctl", "is-active", "system-autoheal.timer"], timeout=10)
+        say("verify system-autoheal.timer: %s" % (out.strip() or "unknown"))
+        if rc != 0:
+            ok = False
     return ok
 
 
@@ -482,6 +576,10 @@ def self_test():
     check("reject malformed ip", not valid_mesh_ip("10.100.0")[0])
     check("package list includes nm-applet", "network-manager-applet" in PACKAGES)
     check("upgrade list includes p11-kit", "p11-kit" in UPGRADE_PACKAGES)
+    check("rustdesk updater exists", (REPO / "scripts/maintenance/rustdesk-update.py").is_file())
+    check("system watchdog script exists", (REPO / "scripts/maintenance/system-autoheal.py").is_file())
+    check("playwright installer exists", (REPO / "scripts/maintenance/install-playwright-node.sh").is_file())
+    check("network test script exists", (REPO / "scripts/test-network-rustdesk.py").is_file())
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -504,6 +602,10 @@ def main():
     ap.add_argument("--skip-wifi-drivers", action="store_true")
     ap.add_argument("--skip-mesh", action="store_true")
     ap.add_argument("--skip-agents", action="store_true")
+    ap.add_argument("--skip-rustdesk", action="store_true")
+    ap.add_argument("--skip-watchdog", action="store_true")
+    ap.add_argument("--skip-playwright", action="store_true")
+    ap.add_argument("--rustdesk-bootstrap", default="", help="JSON bootstrap for fresh RustDesk configs")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -537,6 +639,12 @@ def main():
     if not args.skip_mesh and not provision_mesh(args, args.dry_run):
         return 1
     if not provision_agents(args, owner, args.dry_run):
+        return 1
+    if not provision_rustdesk(args, owner, args.dry_run):
+        return 1
+    if not provision_system_watchdog(args, args.dry_run):
+        return 1
+    if not provision_playwright_tools(args, owner, args.dry_run):
         return 1
     if not verify(args, owner, args.dry_run):
         return 1

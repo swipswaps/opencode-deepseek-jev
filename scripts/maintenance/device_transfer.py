@@ -28,6 +28,12 @@ KIT_FILES = [
     "scripts/maintenance/host-autoheal.py",
     "scripts/maintenance/device-manager.py",
     "scripts/maintenance/device-manager-install.sh",
+    "scripts/maintenance/rustdesk-mesh.py",
+    "scripts/maintenance/rustdesk-update.py",
+    "scripts/maintenance/rustdesk-bootstrap.json",
+    "scripts/maintenance/system-autoheal.py",
+    "scripts/maintenance/install-playwright-node.sh",
+    "scripts/test-network-rustdesk.py",
 ]
 
 

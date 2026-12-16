@@ -53,6 +53,17 @@ const LEVEL_RANK = { blocker: 0, bottleneck: 1, policy: 2, diagnostic: 3 };
 const LEVEL_LABEL = { blocker: "Blocker", bottleneck: "Bottleneck", policy: "Policy", diagnostic: "Diagnostic" };
 const LENS_LABEL = { health: "Health", signal: "Signal", rtt: "RTT", throughput: "Throughput" };
 
+function rustdeskInfo(rd, ip) {
+  const port = Number(rd?.port) || 21120;
+  const address = rd?.address || (ip ? `${ip}:${port}` : "");
+  const installed = Boolean(rd?.installed || rd?.version);
+  const version = rd?.version || "";
+  const service = rd?.service || "unknown";
+  const reachable = Boolean(rd?.reachable);
+  const label = reachable ? "reachable" : installed ? "unreachable" : "not installed";
+  return { address, installed, version, service, reachable, label, port };
+}
+
 function lensKey(lens) {
   if (lens === "signal") return "sig_";
   if (lens === "rtt") return "rtt_";
@@ -77,6 +88,8 @@ function buildGraph(data, live, history, lens) {
   const settings = Object.fromEntries((data?.settings || []).map((s) => [s.key, s.value]));
   const topology = data?.topology;
   const localMeshIp = topology?.local_mesh_ip || "";
+  const topoNodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
+  const localRustdesk = (topoNodes.find((n) => n.mesh_ip === localMeshIp)?.rustdesk) || {};
   const liveIfaces = live?.ifaces || {};
   const snapByName = {};
   for (const item of data?.interfaces || []) snapByName[item.iface] = item;
@@ -284,6 +297,7 @@ function buildGraph(data, live, history, lens) {
   }
   const ioStallCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "io-stall")?.count);
   const wifiDownCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "wifi-down")?.count);
+  const hostRustdesk = rustdeskInfo(localRustdesk, localMeshIp);
   const host = {
     id: "host", kind: "host", title: live?.host || "local host",
     subtitle: localMeshIp ? `${localMeshIp} · local host` : "network control host",
@@ -295,10 +309,12 @@ function buildGraph(data, live, history, lens) {
       `load1 ${fmtNum(numberOrNull(hostMetrics.load1), 2)} · IO pressure ${fmtNum(numberOrNull(hostMetrics.io_full), 2)}%`,
       `mem avail ${fmtNum((hostMetrics.mem_avail_kb || 0) / 1048576, 2)} GB · D-state ${hostMetrics.dstate ?? "—"}`,
       `interfaces ${connectedCount}/${names.length} online`,
+      `RustDesk ${hostRustdesk.address || "—"} · ${hostRustdesk.label}${hostRustdesk.version ? ` · v${hostRustdesk.version}` : ""}`,
     ],
     details: [
       ["host", live?.host || "—"],
       ["mesh_ip", localMeshIp || "—"],
+      ["RustDesk", `${hostRustdesk.address || "—"} · ${hostRustdesk.label}${hostRustdesk.version ? ` · v${hostRustdesk.version}` : ""}`],
       ["live source", live?.source || "live.json"],
       ["live updated", fmtClock(live?.ts_ms)],
       ["live age", live?.age_ms != null ? `${live.age_ms} ms` : "—"],
@@ -414,7 +430,6 @@ function buildGraph(data, live, history, lens) {
     }
   }
 
-  const topoNodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
   const peerGroups = [];
   for (const pnode of topoNodes) {
     const ip = pnode.mesh_ip || "";
@@ -422,6 +437,8 @@ function buildGraph(data, live, history, lens) {
     const isLighthouse = Boolean(mesh && (ip === meshTarget || (!meshTarget && ip === "10.100.0.1")));
     const name = pnode.name || pnode.hostname || ip;
     const radios = Array.isArray(pnode.radios) ? pnode.radios : [];
+    const rdInfo = rustdeskInfo(pnode.rustdesk, ip);
+    const rdLine = `RustDesk ${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`;
     let hostId;
     let groupHost = null;
     if (isLighthouse) {
@@ -434,9 +451,11 @@ function buildGraph(data, live, history, lens) {
         mesh.levels = ["bottleneck"];
       }
       mesh.tooltipLines = [...mesh.tooltipLines,
-        `topology node ${name} (${ip}): ${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`];
+        `topology node ${name} (${ip}): ${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`,
+        rdLine];
       mesh.details = [...mesh.details,
-        ["topology", `${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`]];
+        ["topology", `${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`],
+        ["RustDesk", `${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`]];
     } else {
       hostId = `peer:${ip}`;
       const online = pnode.online !== false;
@@ -449,12 +468,14 @@ function buildGraph(data, live, history, lens) {
           `node ${name} · ${ip} · ${online ? "online" : "offline"}`,
           `hostname ${pnode.hostname || "—"}`,
           `radios ${radios.map((r) => r.iface).join(", ") || "none"}`,
+          rdLine,
           ...(pnode.error ? [`error ${pnode.error}`] : []),
         ],
         details: [
           ["node", name], ["mesh_ip", ip], ["hostname", pnode.hostname || "—"],
           ["online", online ? "yes" : "no"],
           ["radios", radios.map((r) => r.iface).join(", ") || "—"],
+          ["RustDesk", `${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`],
           ["error", pnode.error || "—"],
         ],
         policy: null,
