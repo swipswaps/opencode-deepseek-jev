@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''''exec python3 "$0" "$@" # '''
 """system-autoheal.py — rate-limited root watchdog for critical network units.
 
 Runs as a system systemd timer and restarts only allowlisted system units that

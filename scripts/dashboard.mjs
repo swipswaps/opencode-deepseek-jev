@@ -4433,12 +4433,66 @@ function recoveryPage() {
       body += "</ul>";
     }
   }
+  const nn = readJsonRel("../data/observability/node-networks.json");
+  const ee = readJsonRel("../data/observability/eero-network.json");
+  const wm = readJsonRel("../data/observability/wan-mtu.json");
+  const soak = readJsonRel("../data/observability/mesh-soak-report.json");
+  let netHtml = "";
+  if (soak && soak.totals) {
+    netHtml += "<p class=\"muted\">Soak " + e((soak.window || {}).samples || 0) + " samples / " + e((soak.window || {}).duration_s || 0) +
+      "s &middot; incidents=" + e(soak.totals.incidents || 0) + " recoveries ok/fail=" + e(soak.totals.recoveries_ok || 0) + "/" + e(soak.totals.recoveries_fail || 0) +
+      " &middot; degraded=" + e((soak.totals.nodes_degraded || []).join(",") || "none") +
+      ((soak.alerts && soak.alerts.length) ? " &middot; <b>alerts:</b> " + e(soak.alerts.map(a => a.detail).join("; ")) : "") + "</p>";
+  }
+  if (wm && Array.isArray(wm.nodes)) {
+    netHtml += "<h2>Gateway / WAN MTU audit</h2><p class=\"muted\">" + e(wm.ts || "?") + " &middot; " +
+      (wm.ok ? "all paths 1500" : e((wm.issues || []).join("; "))) + "</p><ul>";
+    for (const n of wm.nodes) {
+      const gw = n.gateway || {}, wn = n.wan || {};
+      netHtml += "<li>" + e(n.name || n.host || n.mesh_ip) + ": if=" + e(n.iface || "-") + " if_mtu=" + e(n.interface_mtu ?? "?") +
+        " gateway=" + e(gw.mtu ?? "?") + (gw.ok ? "" : " (blocked/fail)") +
+        " wan=" + e(wn.mtu ?? "?") + (wn.ok ? "" : " (blocked/fail)") + "</li>";
+    }
+    netHtml += "</ul>";
+  }
+  if (ee && ee.assessment) {
+    const ea = ee.assessment;
+    const er = (ee.utilization || []).find(r => r.band === "band_2_4GHz") || {};
+    netHtml += "<h2>Eero RF audit (read-only)</h2><p class=\"muted\">" + e(ee.ts || "?") + " &middot; action=" + e(ea.action || "?") +
+      " &middot; 2.4GHz channel " + e(er.channel || "?") + " " + e(er.channel_bandwidth || "") + " avg " + e(er.average_utilization ?? "?") +
+      "% max " + e(er.max_utilization ?? "?") + "% over_busy_min " + e(er.minutes_over_busy_threshold ?? "?") +
+      " &middot; channel/MTU writers: none in eero-api</p><ul>";
+    for (const s of (ea.signals || [])) netHtml += "<li>" + e(s) + "</li>";
+    for (const n of (ea.notes || [])) netHtml += "<li class=\"muted\">" + e(n) + "</li>";
+    netHtml += "</ul>";
+  }
+  if (nn && Array.isArray(nn.nodes)) {
+    netHtml += "<h2>Node network truth</h2><p class=\"muted\">fleet snapshot " + e(nn.ts || "?") + " &middot; causal evidence from each node's node-network-events.jsonl</p>";
+    netHtml += "<table><thead><tr><th>node</th><th>online</th><th>mode</th><th>overall</th><th>primary</th><th>why</th></tr></thead><tbody>";
+    for (const n of nn.nodes) {
+      const why = (n.why || []).join("; ");
+      netHtml += "<tr><td>" + e(n.name || n.mesh_ip) + "<br><span class=\"muted\">" + e(n.mesh_ip || "") + "</span></td>" +
+        "<td>" + e(n.online ? "yes" : "no") + "</td><td>" + e(n.mode || "") + (n.recovery_enabled ? " / auto" : " / observe") + "</td><td>" + e(n.overall || "unknown") + "</td>" +
+        "<td>" + e(n.primary_if || "-") + (n.mtu_probe && n.mtu_probe.ok ? " mtu=" + e(n.mtu_probe.mtu) : "") + "</td><td>" + e(why) + (n.error ? " <b>error:</b> " + e(n.error) : "") + "</td></tr>";
+      const inc = n.last_incident;
+      if (inc) {
+        netHtml += "<tr><td colspan=\"6\" class=\"muted\">last incident " + e(inc.ts || "?") + " &middot; " + e(inc.overall || "?") +
+          " &middot; recovered " + e(inc.recovered ? "yes" : "no") + " &middot; " + e((inc.why || []).join("; ")) + "</td></tr>";
+      }
+      const evs = (n.events_tail || []).slice(-3);
+      for (const ev of evs) {
+        const evWhy = ev.type === "recovery" && ev.attempt ? (ev.attempt.detail || ev.attempt.command || "") : (ev.why || []).join("; ");
+        netHtml += "<tr><td colspan=\"6\" class=\"muted\">event " + e(ev.ts || "?") + " &middot; " + e(ev.type || "?") + " &middot; " + e(evWhy || "") + "</td></tr>";
+      }
+    }
+    netHtml += "</tbody></table>";
+  }
   const css = "<style>body{font-family:system-ui,monospace;background:#0d1117;color:#e6edf3;margin:0;padding:20px}" +
     "main{max-width:1100px}table{border-collapse:collapse;width:100%;font-size:12px}" +
     "th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #21262d}th{color:#8b949e}" +
     "pre{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px;overflow-x:auto}" +
     ":focus-visible{outline:2px solid #1f6feb;outline-offset:1px}</style>";
-  return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>recovery</title>" + css + "</head><body>" + nav("recovery") + "<main id=\"main\" tabindex=\"-1\">" + body + "</main></body></html>";
+  return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"5\"><title>recovery</title>" + css + "</head><body>" + nav("recovery") + "<main id=\"main\" tabindex=\"-1\">" + body + netHtml + "</main></body></html>";
 }
 
 const SYSWATCH_DB_PATH = process.env.SYSWATCH_DB || "/mnt/nvme/syswatch/syswatch.db";

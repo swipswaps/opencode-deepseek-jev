@@ -437,35 +437,38 @@ function buildGraph(data, live, history, lens) {
     const isLighthouse = Boolean(mesh && (ip === meshTarget || (!meshTarget && ip === "10.100.0.1")));
     const name = pnode.name || pnode.hostname || ip;
     const radios = Array.isArray(pnode.radios) ? pnode.radios : [];
+    const planned = Boolean(pnode.planned);
     const rdInfo = rustdeskInfo(pnode.rustdesk, ip);
-    const rdLine = `RustDesk ${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`;
+    const rdLabel = planned ? "pending enrollment" : rdInfo.label;
+    const rdLine = `RustDesk ${rdInfo.address || "—"} · ${rdLabel}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`;
+    const netLabel = planned ? "planned" : pnode.online === false ? "offline" : "online";
     let hostId;
     let groupHost = null;
     if (isLighthouse) {
       hostId = mesh.id;
       mesh.title = name;
       mesh.subtitle = ip;
-      mesh.meta = `${pnode.online === false ? "offline" : "online"} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`;
-      if (pnode.online === false) {
+      mesh.meta = `${netLabel} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`;
+      if (pnode.online === false && !planned) {
         mesh.tone = "error";
         mesh.levels = ["bottleneck"];
       }
       mesh.tooltipLines = [...mesh.tooltipLines,
-        `topology node ${name} (${ip}): ${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`,
+        `topology node ${name} (${ip}): ${netLabel} · ${radios.length} radios`,
         rdLine];
       mesh.details = [...mesh.details,
-        ["topology", `${pnode.online === false ? "offline" : "online"} · ${radios.length} radios`],
-        ["RustDesk", `${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`]];
+        ["topology", `${netLabel} · ${radios.length} radios`],
+        ["RustDesk", `${rdInfo.address || "—"} · ${rdLabel}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`]];
     } else {
       hostId = `peer:${ip}`;
       const online = pnode.online !== false;
       groupHost = {
         id: hostId, kind: "peer", title: name, subtitle: ip,
-        meta: `${online ? "online" : "offline"} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`,
-        tone: online ? "primary" : "error", levels: online ? [] : ["diagnostic"], spark: [],
-        connected: online,
+        meta: `${netLabel} · ${radios.length} radio${radios.length === 1 ? "" : "s"}`,
+        tone: planned ? "default" : online ? "primary" : "error", levels: planned ? [] : online ? [] : ["diagnostic"], spark: [],
+        connected: online && !planned,
         tooltipLines: [
-          `node ${name} · ${ip} · ${online ? "online" : "offline"}`,
+          `node ${name} · ${ip} · ${netLabel}`,
           `hostname ${pnode.hostname || "—"}`,
           `radios ${radios.map((r) => r.iface).join(", ") || "none"}`,
           rdLine,
@@ -473,9 +476,9 @@ function buildGraph(data, live, history, lens) {
         ],
         details: [
           ["node", name], ["mesh_ip", ip], ["hostname", pnode.hostname || "—"],
-          ["online", online ? "yes" : "no"],
+          ["online", planned ? "planned / not enrolled" : online ? "yes" : "no"],
           ["radios", radios.map((r) => r.iface).join(", ") || "—"],
-          ["RustDesk", `${rdInfo.address || "—"} · ${rdInfo.label}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`],
+          ["RustDesk", `${rdInfo.address || "—"} · ${rdLabel}${rdInfo.version ? ` · v${rdInfo.version}` : ""}`],
           ["error", pnode.error || "—"],
         ],
         policy: null,

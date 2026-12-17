@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''''exec python3 "$0" "$@" # '''
 """rustdesk-update.py — check and apply verified RustDesk RPM updates.
 
 Checks the latest stable GitHub release, selects the x86_64 Fedora RPM, verifies

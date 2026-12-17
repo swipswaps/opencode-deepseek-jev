@@ -391,8 +391,8 @@ function MeshNodesPanel({ data }) {
                 <Typography variant="body2" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
                   {node.name || node.hostname || node.mesh_ip}
                 </Typography>
-                <Chip size="small" color={node.online ? "success" : "error"} variant={node.online ? "outlined" : "filled"}
-                  label={node.online ? "online" : "offline"} sx={{ height: 20, fontSize: 10 }} />
+                <Chip size="small" color={node.planned ? "default" : node.online ? "success" : "error"} variant={node.planned ? "outlined" : node.online ? "outlined" : "filled"}
+                  label={node.planned ? "planned" : node.online ? "online" : "offline"} sx={{ height: 20, fontSize: 10 }} />
               </Stack>
               <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.75 }}>
                 {node.mesh_ip} · {node.hostname || "—"}{node.error ? ` · ${node.error}` : ""}
@@ -476,13 +476,13 @@ function RustDeskPanel({ data }) {
                   <Typography variant="body2" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
                     {node.name || node.hostname || node.mesh_ip}
                   </Typography>
-                  <Chip size="small" color={reachable ? "success" : installed ? "warning" : "default"}
-                    variant={reachable ? "outlined" : "filled"}
-                    label={reachable ? "reachable" : installed ? "unreachable" : "not installed"}
+                  <Chip size="small" color={node.planned ? "default" : reachable ? "success" : installed ? "warning" : "default"}
+                    variant={reachable || node.planned ? "outlined" : "filled"}
+                    label={node.planned ? "planned" : reachable ? "reachable" : installed ? "unreachable" : "not installed"}
                     sx={{ height: 20, fontSize: 10 }} />
                 </Stack>
                 <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.75 }}>
-                  {node.mesh_ip || "—"} · {node.hostname || "—"}{node.online === false ? " · node offline" : ""}
+                  {node.mesh_ip || "—"} · {node.hostname || "—"}{node.planned ? " · planned reservation (not enrolled)" : node.online === false ? " · node offline" : ""}
                 </Typography>
                 <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: "wrap", mb: 0.75 }}>
                   <Typography variant="body2" component="span" sx={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, wordBreak: "break-word" }}>
@@ -495,8 +495,7 @@ function RustDeskPanel({ data }) {
                   </Button>
                 </Stack>
                 <Typography variant="caption" color="text.secondary" component="div">
-                  RustDesk {version ? `v${version}` : "not installed"} · service {service}
-                  {rd.listening ? " · direct listener up" : " · direct listener down"}
+                  {node.planned ? "RustDesk pending until this node is enrolled" : <>RustDesk {version ? `v${version}` : "not installed"} · service {service}{rd.listening ? " · direct listener up" : " · direct listener down"}</>}
                 </Typography>
               </Box>
             );

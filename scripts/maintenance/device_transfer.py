@@ -34,6 +34,11 @@ KIT_FILES = [
     "scripts/maintenance/system-autoheal.py",
     "scripts/maintenance/install-playwright-node.sh",
     "scripts/test-network-rustdesk.py",
+    "scripts/maintenance/nebula-transport.py",
+    "scripts/maintenance/mesh-firewall.py",
+    "scripts/maintenance/docker-port-policy.sh",
+    "scripts/maintenance/peer-health.py",
+    "scripts/maintenance/apply-mesh-hardening.py",
 ]
 
 

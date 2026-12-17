@@ -13,7 +13,179 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Current state — 2026-12-16
+## Current state — 2026-12-17
+
+### How we got here
+
+- Started with the three-node Nebula mesh (`ws24` `10.100.0.24`, `Lighthouse`
+  `10.100.0.1`, `Darkhouse` `10.100.0.25`), RustDesk remote desktops, dashboard
+  topology, onboarding, and per-node root/user watchdogs. That history remains
+  in the "Earlier state — 2026-12-16" section below.
+- Hardened the control/transport plane: Nebula fixed listen port `4242`, IPv4
+  allow lists, `mesh`/`home`/`tailnet` firewalld zones, Docker `DOCKER-USER`
+  policy, endpoint/fallback-IP repair, SSH hardening tooling, and a fleet
+  apply script (`scripts/harden-mesh-fleet.py`,
+  `scripts/maintenance/apply-mesh-hardening.py`).
+- Added database operations and recovery: `scripts/db-ops.py`,
+  `scripts/sql/control_plane_v1.sql`, `scripts/db-maintenance.sh`, weekly
+  backup/retention timer, SQLite integrity/recovery, and temporary PostgreSQL
+  schema/backup validation. Recovered `lifecycle.db`; backed up the ~2 GiB
+  OpenCode database with progress/atomic files. Live PostgreSQL control-plane
+  provisioning still needs a role/DSN.
+- Added desktop/TUI evidence tools: `desktop-forensics.py` (60s SQLite snapshots
+  of windows/processes/TTYs/cursor), `opencode-tui-watchdog.py` (evidence-based
+  loop detection: R/D + CPU + zero I/O, threshold/cooldown), and
+  `recover-opencode-tui.py` (PID-specific recovery). Recorded the earlier
+  crosshair lockup root cause: Bash executed Python `import ...` lines and
+  invoked ImageMagick `/usr/bin/import`; polyglot `exec python3` headers now
+  prevent recurrence.
+- Replaced "NetworkManager says connected" assumptions with per-node **network
+  truth**:
+  - `scripts/maintenance/node-net-watchdog.py` probes per-radio state, driver,
+    IP/default route, gateway ping, station retry/beacon telemetry, and MTU.
+  - `attached_no_path` (NM connected but gateway unreachable) is treated as
+    disconnected; recovery does a scripted manual click (`nmcli connection down`
+    → `nmcli connection --wait 8 up`), with hysteresis, circuit breaker,
+    duplicate-profile quiesce, and structured `node-network-events.jsonl`.
+  - `node-net-fleet.py` deploys/collects all nodes into `node-networks.json`;
+    `recovery-status.sh` + `dashboard.mjs` surface node truth, Eero, MTU, soak
+    alerts, and the recovery panel. `:4096/recovery` redirects to `:5099/recovery`.
+- Investigated Lighthouse's recurring Wi-Fi loss: BCM4331 `b43` shows high
+  transmit retries (~50–67%) and intermittent gateway loss while NM still says
+  connected. Vendor `wl` migration was hot-tested with automatic rollback:
+  module loads but scan fails with kernel `Scan_results error (-22)`; rolled
+  back to b43. A reversible b43 channel-pin/`btcoex=0 qos=1 nohwcrypt=1` trial
+  improved retry only ~2.3% and was rolled back. Hardware/wired remediation is
+  the remaining fix; vendor wl is not retried.
+- Added read-only RF/MTU evidence:
+  - `eero-net-audit.py` + `eero-contention-analyze.py` use the existing Eero
+    session read-only; Eero API 8.0.6 has **no channel or MTU writer**. 24h
+    2.4 GHz series: ~14.7% avg, 54% max, only 1 sample ≥40%; correlation vs
+    Lighthouse b43 retry ≈ −0.03 → `monitor_read_only`, no Eero writes.
+  - `wan-mtu-audit.py` DF-probes gateway/WAN per node; all three nodes are
+    1500/1500. Eero's `144caec` SSID is a virtual/backhaul/adjacent BSSID (WPA3,
+    same Eero base as hidden `.09`), guest disabled in API, not a usable mesh.
+- Added on-demand peer experiments with recorded rollback:
+  - `mesh-direct-link.py` + `validate-direct-link.py`: Darkhouse `rt73usb` open
+    AP + ws24 USB static join at `10.42.77.124/24` passed ping/TCP22; WPA2/WPA1
+    AP failed on rt73usb/wl (wpa_supplicant), so link falls back to isolated
+    open mode with **AES-256-CBC+HMAC-SHA256** application payloads.
+  - `mesh-fallback.py` + `activate-fallback-e2e.py` orchestrated host/client
+    fallback with simulated primary failure, static join/leave, expiry timer,
+    watchdog pause/resume, and cleanup; `D_E2E_PASS` recorded.
+  - Because a continuous open AP with shared/NAT is imprudent, fallback was
+    deactivated everywhere (`deactivate-fallback-all.py` recorded PASS) and
+    remains **disabled by default** with a security plan
+    (`fallback-security-plan.json`).
+- Built an encrypted **spare-radio backchannel** for status/guidance:
+  - `wifi-backchannel.py` + `backchannel-e2e.py`: Darkhouse `wlp0s18u1u1`
+    (`rt73usb`) hosts isolated no-NAT `10.42.78.1/24` while `wlp5s0` (`wl`)
+    stays primary uplink; ws24 USB → `10.42.78.124/24`, Lighthouse zd →
+    `10.42.78.101/24`; static `never-default=true`.
+  - WPA2 AP is attempted first; rt73usb/wl reject it, so explicit
+    `--allow-open-link` isolated fallback uses OpenSSL **AES-256-CBC +
+    HMAC-SHA256** authenticated envelopes for all status/guidance (no Python
+    `cryptography` dependency; OpenSSL CLI works on every node). Guidance covers
+    `recover_primary`, `monitor_rf_risk`, `standby`.
+  - Single hidden sudo password prompt + `sudo -S` + stale server/profile cleanup
+    + preflight/postflight `--cleanup`; final recorded run passed (`rc=0`):
+    `data/observability/asciinema/20261217T212802Z-wifi-backchannel.cast/.txt`,
+    `BACKCHANNEL_E2E_PASS` at `16:30:03`, and cleanup restored all primaries,
+    watchdog active, no backchannel profiles/processes.
+- Added continuous soak/alerting and terminal evidence:
+  - `mesh-soak-report.py` rolls up node events/retries/incidents/recovery latency,
+    MTU, and Eero snapshots; alerts require sustained b43 retry ≥0.60 across 3
+    consecutive samples or Eero ≥3 non-overlapping 24h samples ≥40% (or avg
+    ≥40%); current Eero rolling-snapshot false-positive was fixed.
+  - `run-recorded-operator.py` wraps operator commands in asciinema 3.0.0,
+    stores `.cast` (timestamped timing/events) + `.txt` (plain text) under
+    `data/observability/asciinema/`, and appends `index.jsonl` with the real
+    child exit code. Use this for any privileged operator test.
+
+### Where we are
+
+- **Nodes:** ws24 healthy (`rtl8188ee` primary); Lighthouse degraded only from
+  `b43` RF risk (`wlp2s0b1`, retry ~0.64, recovery latency avg ~4s/max 18s,
+  active `node_retry_high` alert); Darkhouse healthy (`wl` primary + `rt73usb`
+  secondary). All WAN/gateway MTUs 1500; RustDesk 1.5.5 port 21120; Nebula
+  control links up. Latest soak snapshot: 317 samples / 17,669s (~294 min),
+  36 incidents, 29 successful recoveries / 13 failed (failures are historical
+  test/duplicate-profile quiesce attempts; current paths healthy).
+- **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
+  `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
+  Backchannel is validated on-demand only; WPA2/WPA3 AP hardware is still needed
+  for link-layer encryption (currently app-layer AES-CBC+HMAC over isolated
+  no-NAT open link). `fallback-security-plan.json` and
+  `fallback-hardware-eval.json` record options and rejections.
+- **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
+  timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
+  `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
+  `recovery-panel` timer. `wifi-monitor`/`device-manager-recover` old units and
+  dispatcher hook disabled on nodes (backup retained).
+- **Secrets:** app/Wi-Fi keys and Eero cookie live only outside the repo
+  (`~/.config/wifi-backchannel.{key,psk}`, `~/.config/mesh-direct-link.psk`,
+  `~/.local/share/eero-cookies`, mode 0600); never printed/logged/committed.
+  `data/observability/` is gitignored (DBs, reports, asciinema recordings).
+- **Residuals:** Lighthouse b43 needs hardware/wired remediation (see
+  `lighthouse-hardware-remediation-plan.json`); Eero `144caec` not usable;
+  Eero diagnostics remain manual/no writes; PostgreSQL live DSN/role still
+  unprovisioned; open backchannel link is temporary on-demand only.
+
+### How to use
+
+Run from the repo root on ws24 (host terminal; sudo prompts use the hidden
+operator prompt where supported):
+
+```bash
+# Fleet truth + alerts + recovery panel state
+python3 scripts/maintenance/node-net-fleet.py --once
+python3 scripts/maintenance/mesh-soak-report.py --once      # writes JSON/MD, samples
+python3 scripts/maintenance/eero-net-audit.py --once        # read-only Eero + remediation.txt
+python3 scripts/maintenance/eero-contention-analyze.py --once
+python3 scripts/maintenance/wan-mtu-audit.py --once
+bash scripts/recovery-status.sh --write                     # updates recovery.json for /recovery
+
+# Update/install per-node network watchdog (root on each node)
+sudo python3 scripts/maintenance/node-net-watchdog.py --install-service
+# Darkhouse/Lighthouse: copy script then sudo python3 /tmp/node-net-watchdog.py --install-service
+
+# Recorded privileged operator tests (asciinema .cast + .txt + index)
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel -- \
+  python3 scripts/maintenance/backchannel-e2e.py
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e -- \
+  python3 scripts/maintenance/activate-fallback-e2e.py
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate -- \
+  python3 scripts/maintenance/deactivate-fallback-all.py
+
+# Direct-link validation (secure-only env refuses open/WPA1)
+python3 scripts/maintenance/validate-direct-link.py
+DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
+
+# Config/health inspection (read-only)
+python3 scripts/maintenance/wifi-backchannel.py --plan
+python3 scripts/maintenance/wifi-backchannel.py --status
+python3 scripts/maintenance/node-net-watchdog.py --self-test
+python3 scripts/maintenance/mesh-fallback.py --self-test
+python3 scripts/maintenance/eero-contention-analyze.py --self-test
+```
+
+Operator notes:
+- `backchannel-e2e.py` asks one hidden sudo password (ws24 + Darkhouse) and
+  always cleans up/restores primaries + watchdog; do not leave its open
+  isolated AP running outside the bounded test.
+- Use `run-recorded-operator.py` for future privileged steps; `.cast` carries
+  timestamped event timing/durations, `.txt` is plain text for quick reads,
+  and `data/observability/asciinema/index.jsonl` records command/rc/paths.
+- Eero is read-only: no channel/MTU setters exist; manual maintenance review
+  only if 24h series reaches ≥3 samples ≥40% or avg ≥40%. Never write
+  undocumented Eero settings that can reboot the mesh.
+- Do not use `144caec`; it is not an account-controlled Eero mesh SSID.
+- Lighthouse remediation options (ranked) are in
+  `data/observability/lighthouse-hardware-remediation-plan.json`; keep b43
+  profile/config for rollback and do not retry vendor wl.
+
+## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
+
 
 ### How we got here
 

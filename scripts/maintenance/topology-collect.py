@@ -227,6 +227,13 @@ def local_node():
 def remote_node(peer):
     ip = peer.get("mesh_ip", "")
     name = peer.get("name") or ip
+    if peer.get("planned"):
+        return {
+            "name": name, "hostname": "", "mesh_ip": ip, "online": False,
+            "source": "planned", "planned": True,
+            "error": peer.get("note") or "planned (not enrolled)", "radios": [],
+            "rustdesk": parse_rustdesk_text(""),
+        }
     user = peer.get("user", "owner")
     remote_cmd = (
         "hostname; ip -4 -brief addr show nebula0; "
@@ -289,7 +296,7 @@ def collect(out_path):
         rd.setdefault("listening", False)
         rd["port"] = RUSTDESK_PORT
         rd["address"] = "%s:%d" % (ip, RUSTDESK_PORT) if ip else ""
-        rd["reachable"] = bool(ip and node.get("online") and probe_port(ip))
+        rd["reachable"] = bool(ip and node.get("online") and not node.get("planned") and probe_port(ip))
         rd["checked_at"] = checked_at
         node["rustdesk"] = rd
     doc = {
@@ -298,6 +305,7 @@ def collect(out_path):
         "source": "topology-collect.py",
         "local_mesh_ip": local_ip,
         "node_count": len(nodes),
+        "planned_count": sum(1 for n in nodes if n.get("planned")),
         "online_count": sum(1 for n in nodes if n.get("online")),
         "nodes": nodes,
     }

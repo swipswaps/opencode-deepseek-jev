@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''''exec python3 "$0" "$@" # '''
 """rustdesk-mesh.py — configure and verify RustDesk direct access over Nebula.
 
 RustDesk can connect directly to an IP address instead of going through the

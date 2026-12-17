@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''''exec python3 "$0" "$@" # '''
 """xfce-tray-dedupe.py — remove duplicate XFCE tray/statusnotifier plugins.
 
 The panel XML contained nine identical `statusnotifier` plugins attached to

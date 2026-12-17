@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''''exec python3 "$0" "$@" # '''
 """rustdesk-rollout.py — provision RustDesk mesh desktop access on mesh peers.
 
 Loads the mesh peer list from /mnt/nvme/syswatch/topology-peers.json (fallback:
