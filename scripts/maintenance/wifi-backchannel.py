@@ -227,14 +227,18 @@ class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
-def make_handler(key_hex, store_dir):
+def make_handler(key_hex, store_dir, allowed_peers=None):
     lock = threading.Lock()
+    allowed = set(p for p in (allowed_peers or []) if p)
     store = Path(store_dir)
     store.mkdir(parents=True, exist_ok=True)
     peers_file = store / "peers.json"
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
+            if allowed and self.client_address[0] not in allowed:
+                log_line("server rejected non-allowlisted peer %s" % self.client_address[0])
+                return
             try:
                 raw = self.rfile.readline(65536)
                 if not raw:
@@ -270,11 +274,12 @@ def make_handler(key_hex, store_dir):
     return Handler
 
 
-def serve(bind, port, key_file, store_dir):
+def serve(bind, port, key_file, store_dir, allowed_peers=None):
     key_hex = read_secret(key_file, 64)
     os.makedirs(store_dir, exist_ok=True)
-    server = ThreadingServer((bind, int(port)), make_handler(key_hex, store_dir))
-    say("encrypted backchannel server listening on %s:%s store=%s" % (bind, port, store_dir))
+    server = ThreadingServer((bind, int(port)), make_handler(key_hex, store_dir, allowed_peers))
+    say("encrypted backchannel server listening on %s:%s store=%s allowed_peers=%s" % (
+        bind, port, store_dir, ",".join(allowed_peers or ["any"])))
     log_line("server listen %s:%s" % (bind, port))
 
     def _stop(signum, frame):
@@ -327,7 +332,20 @@ def resume_watchdog():
     run(["systemctl", "start", "--no-block", "node-net-watchdog.service"], timeout=20)
 
 
-def wpa2_keyfile(conn_id, iface, ssid, psk, mode, address, channel, security="rsn"):
+def ensure_firewalld_zone(port):
+    rc, out, err = run(["firewall-cmd", "--state"], timeout=8)
+    if rc == 0 and out.strip() == "running":
+        run(["firewall-cmd", "--permanent", "--new-zone=backchannel"], timeout=15)
+        run(["firewall-cmd", "--permanent", "--zone=backchannel", "--add-port=%d/tcp" % int(port)], timeout=15)
+        rc2, out2, err2 = run(["firewall-cmd", "--reload"], timeout=15)
+        if rc2 == 0:
+            say("firewalld zone backchannel allows only tcp/%d" % int(port))
+            return "backchannel"
+        say("firewalld zone reload failed; falling back to trusted zone: %s" % " ".join((err2 or out2).split())[:140])
+    return "trusted"
+
+
+def wpa2_keyfile(conn_id, iface, ssid, psk, mode, address, channel, security="rsn", zone="home"):
     if security == "open":
         sec = ""
     else:
@@ -338,14 +356,14 @@ def wpa2_keyfile(conn_id, iface, ssid, psk, mode, address, channel, security="rs
                "key-mgmt=wpa-psk\n"
                "psk=%s\n\n" % psk)
     if mode == "ap":
-        return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=trusted\n\n"
+        return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=%s\n\n"
                 "[wifi]\nmode=ap\nssid=%s\nband=bg\nchannel=%d\n\n%s"
                 "[ipv4]\nmethod=manual\naddress1=%s\nnever-default=true\n\n[ipv6]\nmethod=ignore\n" % (
-                    conn_id, str(uuid.uuid4()), iface, ssid, int(channel), sec, address))
-    return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=home\n\n"
+                    conn_id, str(uuid.uuid4()), iface, zone, ssid, int(channel), sec, address))
+    return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=%s\n\n"
             "[wifi]\nmode=infrastructure\nssid=%s\nband=bg\nchannel=%d\n\n%s"
             "[ipv4]\nmethod=manual\naddress1=%s\nignore-auto-dns=true\nnever-default=true\n\n"
-            "[ipv6]\nmethod=ignore\n" % (conn_id, str(uuid.uuid4()), iface, ssid, int(channel), sec, address))
+            "[ipv6]\nmethod=ignore\n" % (conn_id, str(uuid.uuid4()), iface, zone, ssid, int(channel), sec, address))
 
 
 def install_keyfile(conn_id, text):
@@ -452,6 +470,7 @@ def start_host(args):
     state_dir = Path(args.store_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     pause_watchdog()
+    host_zone = ensure_firewalld_zone(args.port)
     attempts = ["rsn"] + (["open"] if args.allow_open_link else [])
     conn_id = ""
     selected_security = ""
@@ -460,7 +479,7 @@ def start_host(args):
     for security in attempts:
         conn_id = "wifi-backchannel-host-" + secrets.token_hex(3)
         install_keyfile(conn_id, wpa2_keyfile(conn_id, args.iface, args.ssid, psk, "ap",
-                                              args.address, args.channel, security))
+                                              args.address, args.channel, security, zone=host_zone))
         rc, out, err = run(["nmcli", "connection", "up", conn_id, "ifname", args.iface], timeout=45)
         detail = " ".join((err or out).split())[:180]
         if rc == 0:
@@ -489,15 +508,19 @@ def start_host(args):
         resume_watchdog()
         return 1
     log_fh = open(str(LOG_FILE), "a", encoding="utf-8")
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--serve",
-                             "--bind", args.address.split("/", 1)[0], "--port", str(args.port),
-                             "--app-key-file", args.app_key_file, "--store-dir", str(state_dir)],
-                            stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
-                            start_new_session=True)
+    peers = args.allow_peer or ["10.42.78.101", "10.42.78.124"]
+    serve_cmd = [sys.executable, str(Path(__file__).resolve()), "--serve",
+                 "--bind", args.address.split("/", 1)[0], "--port", str(args.port),
+                 "--app-key-file", args.app_key_file, "--store-dir", str(state_dir)]
+    for peer_ip in peers:
+        serve_cmd += ["--allow-peer", peer_ip]
+    proc = subprocess.Popen(serve_cmd, stdin=subprocess.DEVNULL, stdout=log_fh,
+                            stderr=subprocess.STDOUT, start_new_session=True)
     state = {"role": "host", "iface": args.iface, "profile": conn_id, "prev_profile": prev_profile,
              "ssid": args.ssid, "address": args.address, "channel": args.channel,
              "server_pid": proc.pid, "uplink_if": now_if, "uplink_gw": now_gw,
-             "link_security": selected_security, "started": now_iso()}
+             "link_security": selected_security, "zone": host_zone,
+             "allowed_peers": peers, "started": now_iso()}
     HOST_STATE.parent.mkdir(parents=True, exist_ok=True)
     HOST_STATE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(HOST_STATE, 0o644)
@@ -662,6 +685,19 @@ def sync_client(args):
     return 0
 
 
+def rotate_keys(wifi_path, app_path):
+    ts = datetime.now().strftime("%Y%m%dT%H%M%SZ")
+    for path in (Path(wifi_path), Path(app_path)):
+        if path.exists():
+            try:
+                os.chmod(path, 0o600)
+                path.rename(path.with_name(path.name + ".bak-" + ts))
+                os.chmod(path.with_name(path.name + ".bak-" + ts), 0o600)
+            except OSError:
+                pass
+    return init_keys(wifi_path, app_path)
+
+
 def cleanup_stale(args):
     if not require_root():
         return 2
@@ -772,6 +808,8 @@ def _tamper_rejected(key, env):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--init-keys", action="store_true")
+    parser.add_argument("--rotate-keys", action="store_true")
+    parser.add_argument("--allow-peer", action="append", default=[])
     parser.add_argument("--wifi-psk-file", default=str(DEFAULT_WIFI_PSK_FILE))
     parser.add_argument("--app-key-file", default=str(DEFAULT_KEY_FILE))
     parser.add_argument("--plan", action="store_true")
@@ -800,6 +838,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
+    if args.rotate_keys:
+        try:
+            return rotate_keys(args.wifi_psk_file, args.app_key_file)
+        except Exception as exc:
+            say("rotate keys failed: %s" % str(exc)[:160])
+            return 1
     if args.init_keys:
         try:
             return init_keys(args.wifi_psk_file, args.app_key_file)
@@ -823,7 +867,7 @@ def main(argv=None):
         return stop_host(args)
     if args.serve:
         try:
-            return serve(args.bind, args.port, args.app_key_file, args.store_dir)
+            return serve(args.bind, args.port, args.app_key_file, args.store_dir, args.allow_peer)
         except Exception as exc:
             say("serve error: %s" % str(exc)[:160])
             return 1

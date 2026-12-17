@@ -2175,3 +2175,20 @@ run `--help` or read its header for the current flags.
   move-opencode-db.sh            move the session DB off the SMR disk to the SSD, with verify/cutover.
   stop-mothballed-containers.sh  reversible control of project stubs that should not run at boot.
   usb3-verify.sh                 verbatim telemetry check of the USB-3 SSD link and data.
+
+Catalog backfill — 2026-12-17
+-----------------------------
+
+  docker-install.sh              install/check Docker Engine and compose support on a host.
+  onboard-client.py              interactive mesh/node onboarding: bundle mint/join, SSH provisioning, CA trust, repair, cleanup.
+  setup-rustdesk-mesh.sh         configure/verify RustDesk direct access over Nebula on this node (port 21120, config, firewall, watchdog).
+  test-network-crossengine.py    cross-engine browser check for the network/topology UI and endpoints.
+  test-network-rustdesk.py       Playwright test for the /app/#network RustDesk panel (reachability, copy action, zero page errors).
+  db-maintenance.sh              host wrapper for scheduled SQLite/PostgreSQL check+backup with retention and state JSON.
+  db-ops.py                      bounded DB ops: SQLite check/backup/recover, PostgreSQL check/init/backup, self-tests.
+  harden-mesh-fleet.py           controller: stage/apply per-node Nebula/firewall/Docker/SSH hardening bundle over SSH.
+  install-db-maintenance-timer.sh install/enable the user db-maintenance timer (weekly backup, retention 3).
+  install-desktop-forensics-timer.sh install/enable 60s desktop-forensics snapshot timer.
+  install-opencode-tui-watchdog-timer.sh install/enable 15s TUI loop watchdog timer.
+  install-recovery-watchdogs.sh  enable recovery-panel and web-health timers; seed web-health state; self-test.
+  recover-opencode-tui.py        PID-specific hung TUI recovery (pointer reset, mouse-up, fresh terminal), logs forensic event.

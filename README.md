@@ -87,6 +87,12 @@ README title names the stack; this line supplies the expansion that
     HMAC-SHA256** authenticated envelopes for all status/guidance (no Python
     `cryptography` dependency; OpenSSL CLI works on every node). Guidance covers
     `recover_primary`, `monitor_rf_risk`, `standby`.
+  - Hardened for bounded live use now: server binds only `10.42.78.1:8787`,
+    allows only peers `10.42.78.101`/`10.42.78.124`, creates a firewalld
+    `backchannel` zone allowing only `tcp/8787` when firewalld is active,
+    requires explicit `--arm` + `--hold-seconds N` (max 3600s) to keep the
+    channel up, supports `--rotate-keys` (archives old keys, writes new 0600),
+    and always cleans up on timeout/Ctrl-C.
   - Single hidden sudo password prompt + `sudo -S` + stale server/profile cleanup
     + preflight/postflight `--cleanup`; final recorded run passed (`rc=0`):
     `data/observability/asciinema/20261217T212802Z-wifi-backchannel.cast/.txt`,
@@ -150,6 +156,12 @@ sudo python3 scripts/maintenance/node-net-watchdog.py --install-service
 # Darkhouse/Lighthouse: copy script then sudo python3 /tmp/node-net-watchdog.py --install-service
 
 # Recorded privileged operator tests (asciinema .cast + .txt + index)
+# bounded live encrypted backchannel: test, then hold open for N seconds (Ctrl-C cleans up)
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- \
+  python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+# rotate keys before the next armed session (staged 0600)
+python3 scripts/maintenance/backchannel-e2e.py --rotate-keys --arm --hold-seconds 600
+
 python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel -- \
   python3 scripts/maintenance/backchannel-e2e.py
 python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e -- \
@@ -173,6 +185,11 @@ Operator notes:
 - `backchannel-e2e.py` asks one hidden sudo password (ws24 + Darkhouse) and
   always cleans up/restores primaries + watchdog; do not leave its open
   isolated AP running outside the bounded test.
+- The backchannel host is on-demand/bounded only: while armed, reachable services
+  are the encrypted agent endpoint on `tcp/8787` for allowlisted peers
+  (`10.42.78.124` ws24 and `10.42.78.101` Lighthouse); no NAT/default route;
+  application payloads are AES-256-CBC+HMAC-SHA256. Link-layer WPA2/WPA3 still
+  requires a capable AP adapter.
 - Use `run-recorded-operator.py` for future privileged steps; `.cast` carries
   timestamped event timing/durations, `.txt` is plain text for quick reads,
   and `data/observability/asciinema/index.jsonl` records command/rc/paths.

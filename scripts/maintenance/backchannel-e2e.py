@@ -10,6 +10,7 @@ status/guidance (WPA2 attempted first), verifies simulated-down guidance, then
 always cleans up/restores primaries and watchdog.
 """
 
+import argparse
 import getpass
 import json
 import os
@@ -106,7 +107,18 @@ def brief(out, err=""):
 
 
 def main():
-    log("starting encrypted spare-radio backchannel e2e")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--arm", action="store_true", help="explicitly arm a bounded live backchannel hold")
+    parser.add_argument("--hold-seconds", type=int, default=0, help="hold backchannel open after tests (requires --arm, max 3600)")
+    parser.add_argument("--rotate-keys", action="store_true", help="rotate local app/Wi-Fi key files before staging (0600)")
+    args = parser.parse_args()
+    if args.hold_seconds and not args.arm:
+        log("refusing hold: --hold-seconds requires explicit --arm")
+        return 2
+    if args.hold_seconds > 3600:
+        log("refusing hold: max --hold-seconds is 3600")
+        return 2
+    log("starting encrypted spare-radio backchannel e2e" + (" (armed hold=%ds)" % args.hold_seconds if args.hold_seconds else ""))
     password = os.environ.get("BACKCHANNEL_SUDO_PASSWORD") or getpass.getpass(
         "owner sudo password for ws24 + Darkhouse (hidden): ")
     if not password:
@@ -114,9 +126,10 @@ def main():
         return 2
     ok = False
     try:
-        rc, out, err = run(["python3", str(SCRIPT), "--init-keys", "--wifi-psk-file", str(WIFI_LOCAL),
+        key_mode = "--rotate-keys" if args.rotate_keys else "--init-keys"
+        rc, out, err = run(["python3", str(SCRIPT), key_mode, "--wifi-psk-file", str(WIFI_LOCAL),
                             "--app-key-file", str(APP_LOCAL)], timeout=20, capture=True)
-        log("init keys rc=%s" % rc)
+        log("keys %s rc=%s" % (key_mode, rc))
         if rc != 0:
             return 1
         for host in (DH, LH):
@@ -188,6 +201,23 @@ def main():
             return 1
         rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --status", password, timeout=30, capture=True)
         log("host peers/status rc=%s %s" % (rc, brief(out, err)[:500]))
+        if args.hold_seconds > 0:
+            log("BACKCHANNEL_ARMED host=10.42.78.1 ws24=10.42.78.124 Lighthouse=10.42.78.101 tcp/8787 duration=%ds (Ctrl-C to stop early)" % args.hold_seconds)
+            deadline = time.time() + args.hold_seconds
+            last_sync = 0.0
+            try:
+                while time.time() < deadline:
+                    time.sleep(min(5.0, max(0.0, deadline - time.time())))
+                    if time.time() - last_sync >= 30.0:
+                        last_sync = time.time()
+                        rc1, o1, e1 = run(["python3", str(SCRIPT), "--client", "--node", "ws24",
+                                           "--server", "10.42.78.1", "--port", "8787",
+                                           "--key-file", str(APP_LOCAL)], timeout=25, capture=True)
+                        rc2, o2, e2 = ssh(LH, "python3 ~/.local/bin/wifi-backchannel.py --client --node Lighthouse --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key", timeout=25, capture=True)
+                        log("hold sync ws24_rc=%s lh_rc=%s" % (rc1, rc2))
+            except KeyboardInterrupt:
+                log("armed hold interrupted; cleaning up")
+            log("armed hold complete; cleaning up")
         ok = True
         log("BACKCHANNEL_E2E_PASS: isolated no-NAT host AP, static clients, AES-256-CBC+HMAC-SHA256 encrypted sync/guidance, simulated recovery verified")
         return 0
