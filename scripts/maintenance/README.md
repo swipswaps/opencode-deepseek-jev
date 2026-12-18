@@ -79,9 +79,14 @@ bash scripts/pressure-watch.sh
 python3 scripts/maintenance/timer-stagger.py --plan
 python3 scripts/maintenance/timer-stagger.py --apply
 
-# Internal loopback n8n metrics + Prometheus/Grafana (official dashboards)
+# Internal loopback n8n metrics + Prometheus/Grafana (official dashboards + alert rules)
 python3 scripts/maintenance/n8n-observability.py --status
 python3 scripts/maintenance/n8n-observability.py --up
+
+# Heavy-poll sequential coordinator + hot SQLite placement (/mnt/nvme symlinks)
+python3 scripts/maintenance/observability-cycle.py --status
+python3 scripts/maintenance/observability-cycle.py --install-service
+python3 scripts/maintenance/migrate-observability-storage.py --plan
 
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
@@ -123,6 +128,20 @@ set -a; . ./.env.local; set +a
 - Backchannel AP profiles set NetworkManager `ap-isolation=1`; optional
   `--tls-ca/--tls-cert/--tls-key` enables TLS 1.3 mutual-certificate transport
   with 0600 key checks (self-tested). Live radio e2e requires operator sudo.
+- Both timer strategies are implemented: `timer-stagger.py` jitter/idle I/O on
+  remaining user timers, and `observability-cycle.timer` runs topology-collect,
+  node-net-fleet, mesh-soak-report, desktop-forensics, and lifecycle-watch
+  sequentially with phase offsets, `OnUnitInactiveSec=15s`, jitter, and idle IO;
+  the five legacy timers are disabled while `observability-extras.timer` and
+  safety/recovery timers stay independent.
+- Hot SQLite DBs `lifecycle.db` and `desktop-forensics.db` are symlinked to
+  `/mnt/nvme/observability-data` (with `*.pre-nvme-*` backups and WAL/SHM on
+  `/dev/sda3`); `lifecycle-watch.sh` has query indexes + `synchronous=NORMAL`,
+  and `desktop-forensics.py` bounds journal size/autocheckpoint.
+- n8n community add-ons (`nonagenticai/n8n-nodes-observability`,
+  `n8n-nodes-local-hardware-monitor`) were evaluated but not installed; built-in
+  n8n metrics + official dashboards + Prometheus alert rules (`alerts.yml`) are
+  the supported read-only path. No Alertmanager receiver is configured yet.
 
 ## Design notes
 

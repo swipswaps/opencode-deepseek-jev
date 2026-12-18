@@ -44,7 +44,12 @@ curl -fsS http://127.0.0.1:3001/api/health
 
 Expected: `/healthz` and `/healthz/readiness` return `{"status":"ok"}`;
 Prometheus target `n8n` is `UP`; Grafana reports `database: ok` and provisions
-the n8n dashboards.
+the n8n dashboards. Read-only Prometheus alert rules in `alerts.yml` are loaded
+and visible at `http://127.0.0.1:19090/api/v1/rules` (`N8nMetricsTargetDown`,
+`N8nMetricsAbsent`, `N8nEventLoopLagHigh`). No Alertmanager/notification
+receiver is configured; alert state is read-only. After editing Prometheus
+config/alerts, recreate the container:
+`docker compose -f docker/docker-compose.n8n-observability.yml up -d --force-recreate prometheus`.
 
 ## Dashboards and version note
 
@@ -58,5 +63,11 @@ workflow count are available, while newer metrics (DB pool, webhook/form
 histograms, workflow info, system tasks, queue/scheduler) may be absent and
 their panels will be empty. The dashboards are still provisioned read-only for
 the metrics this version exposes; upgrade n8n deliberately before depending on
-the newer dashboard panels. The canonical docs and sources are in the root
+the newer dashboard panels. Community n8n add-ons were evaluated but not installed: the curated
+`n8n-nodes-observability` package adds Prometheus/Loki/Grafana query/metric
+push nodes, and `n8n-nodes-local-hardware-monitor` adds local hardware trigger
+nodes; both are third-party packages with install/restart/trust/version
+implications. The built-in metrics + official dashboards + Prometheus rules are
+the default; revisit the community observability node after a deliberate n8n
+upgrade and trust review. The canonical docs and sources are in the root
 [`README.md`](../../README.md#how-to-use).

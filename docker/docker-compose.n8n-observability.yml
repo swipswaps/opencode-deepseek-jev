@@ -12,6 +12,7 @@ services:
       - --web.listen-address=127.0.0.1:19090
     volumes:
       - ./n8n-observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./n8n-observability/alerts.yml:/etc/prometheus/alerts.yml:ro
       - n8n_prometheus_data:/prometheus
     restart: unless-stopped
 

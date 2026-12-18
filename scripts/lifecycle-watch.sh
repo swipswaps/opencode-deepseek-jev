@@ -26,14 +26,21 @@ esac
 
 sq() { local v="${1//\'/\'\'}"; printf '%s' "$v"; }
 now() { date -Iseconds; }
+dbq() { sqlite3 -cmd ".timeout 5000" -cmd "PRAGMA synchronous=NORMAL;" "$DB" "$@"; }
 
 init_db() {
     mkdir -p "$(dirname "$DB")" || return 1
-    sqlite3 -cmd ".timeout 5000" "$DB" "PRAGMA journal_mode=WAL;" || true
-    sqlite3 "$DB" "CREATE TABLE IF NOT EXISTS units(ts TEXT,scope TEXT,unit TEXT,active TEXT,sub TEXT,result TEXT,nrestarts INTEGER,exec_start TEXT,active_enter TEXT,inactive_enter TEXT,start_ms INTEGER,activating_ms INTEGER);"
-    sqlite3 "$DB" "CREATE TABLE IF NOT EXISTS containers(ts TEXT,name TEXT,state TEXT,restarts INTEGER,started TEXT,finished TEXT,health TEXT);"
-    sqlite3 "$DB" "CREATE TABLE IF NOT EXISTS timers(ts TEXT,scope TEXT,unit TEXT,last_us INTEGER,next_us INTEGER);"
-    sqlite3 "$DB" "CREATE TABLE IF NOT EXISTS flags(ts TEXT,kind TEXT,resource TEXT,observed INTEGER,threshold INTEGER,severity TEXT,detail TEXT);"
+    dbq "PRAGMA journal_mode=WAL;" || true
+    dbq "CREATE TABLE IF NOT EXISTS units(ts TEXT,scope TEXT,unit TEXT,active TEXT,sub TEXT,result TEXT,nrestarts INTEGER,exec_start TEXT,active_enter TEXT,inactive_enter TEXT,start_ms INTEGER,activating_ms INTEGER);"
+    dbq "CREATE TABLE IF NOT EXISTS containers(ts TEXT,name TEXT,state TEXT,restarts INTEGER,started TEXT,finished TEXT,health TEXT);"
+    dbq "CREATE TABLE IF NOT EXISTS timers(ts TEXT,scope TEXT,unit TEXT,last_us INTEGER,next_us INTEGER);"
+    dbq "CREATE TABLE IF NOT EXISTS flags(ts TEXT,kind TEXT,resource TEXT,observed INTEGER,threshold INTEGER,severity TEXT,detail TEXT);"
+    dbq "CREATE INDEX IF NOT EXISTS idx_units_unit_ts ON units(unit, ts DESC);"
+    dbq "CREATE INDEX IF NOT EXISTS idx_units_ts ON units(ts);"
+    dbq "CREATE INDEX IF NOT EXISTS idx_containers_name_ts ON containers(name, ts DESC);"
+    dbq "CREATE INDEX IF NOT EXISTS idx_timers_unit_ts ON timers(unit, ts DESC);"
+    dbq "CREATE INDEX IF NOT EXISTS idx_flags_kind_resource_ts ON flags(kind, resource, ts DESC);"
+    dbq "PRAGMA optimize;" || true
 }
 
 to_epoch() {
@@ -44,21 +51,21 @@ to_epoch() {
 flag() {
     if [ "$MODE" != dry ]; then
         local recent
-        recent="$(sqlite3 "$DB" "SELECT COUNT(*) FROM flags WHERE kind='$(sq "$1")' AND resource='$(sq "$2")' AND datetime(ts) > datetime('now','-30 minutes');")"
+        recent="$(dbq "SELECT COUNT(*) FROM flags WHERE kind='$(sq "$1")' AND resource='$(sq "$2")' AND datetime(ts) > datetime('now','-30 minutes');")"
         case "$recent" in ''|*[!0-9]*) recent=0 ;; esac
         if [ "$recent" -gt 0 ]; then return 0; fi
     fi
     if [ "$MODE" = dry ]; then
         printf 'FLAG  %-16s %-32s observed=%s threshold=%s [%s] %s\n' "$1" "$2" "$3" "$4" "$5" "$6"
     else
-        sqlite3 "$DB" "INSERT INTO flags VALUES('$(now)','$(sq "$1")','$(sq "$2")',$3,$4,'$(sq "$5")','$(sq "$6")');"
+        dbq "INSERT INTO flags VALUES('$(now)','$(sq "$1")','$(sq "$2")',$3,$4,'$(sq "$5")','$(sq "$6")');"
         printf 'FLAG  %-16s %-32s observed=%s threshold=%s [%s] %s\n' "$1" "$2" "$3" "$4" "$5" "$6"
     fi
 }
 
 median_start_ms() {
     local u="$1" vals n
-    vals="$(sqlite3 "$DB" "SELECT start_ms FROM units WHERE unit='$(sq "$u")' AND start_ms>0 ORDER BY ts DESC LIMIT 20;")"
+    vals="$(dbq "SELECT start_ms FROM units WHERE unit='$(sq "$u")' AND start_ms>0 ORDER BY ts DESC LIMIT 20;")"
     n="$(printf '%s\n' "$vals" | awk 'NF{n++} END{print n+0}')"
     [ "$n" -gt 0 ] || { printf '0'; return 0; }
     printf '%s\n' "$vals" | sort -n | awk '{a[NR]=$1} END{m=a[1]; if (NR%2==0) m=(a[NR/2]+a[NR/2+1])/2; else m=a[(NR+1)/2]; print int(m)}'
@@ -96,7 +103,7 @@ sample_unit() {
 
     base="$(median_start_ms "$u")"
     if [ "$MODE" != dry ]; then
-        sqlite3 "$DB" "INSERT INTO units VALUES('$(now)','$(sq "$scope")','$(sq "$u")','$(sq "$active")','$(sq "$sub")','$(sq "$result")',${nrestarts:-0},'$(sq "$es")','$(sq "$ae")','$(sq "$ie")',$start_ms,$act_ms);"
+        dbq "INSERT INTO units VALUES('$(now)','$(sq "$scope")','$(sq "$u")','$(sq "$active")','$(sq "$sub")','$(sq "$result")',${nrestarts:-0},'$(sq "$es")','$(sq "$ae")','$(sq "$ie")',$start_ms,$act_ms);"
     fi
 
     [ "$result" = "failed" ] && flag unit-failed "$u" 1 1 error "ActiveState=$active SubState=$sub"
@@ -123,10 +130,10 @@ sample_container() {
     started="$(printf '%s' "$line" | cut -d'|' -f3)"
     finished="$(printf '%s' "$line" | cut -d'|' -f4)"
     health="$(printf '%s' "$line" | cut -d'|' -f5)"
-    prev="$(sqlite3 "$DB" "SELECT MAX(restarts) FROM containers WHERE name='$(sq "$n")';")"
+    prev="$(dbq "SELECT MAX(restarts) FROM containers WHERE name='$(sq "$n")';")"
     case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
     if [ "$MODE" != dry ]; then
-        sqlite3 "$DB" "INSERT INTO containers VALUES('$(now)','$(sq "$n")','$(sq "$state")',${restarts:-0},'$(sq "$started")','$(sq "$finished")','$(sq "$health")');"
+        dbq "INSERT INTO containers VALUES('$(now)','$(sq "$n")','$(sq "$state")',${restarts:-0},'$(sq "$started")','$(sq "$finished")','$(sq "$health")');"
     fi
     if [ "${restarts:-0}" -gt "$prev" ]; then
         flag container-restart "$n" "${restarts:-0}" "$prev" warn "RestartCount increased"
@@ -148,7 +155,7 @@ for t in data:
 ' | while read -r unit last_us next_us; do
         [ -n "$unit" ] || continue
         if [ "$MODE" != dry ]; then
-            sqlite3 "$DB" "INSERT INTO timers VALUES('$(now)','$(sq "$scope")','$(sq "$unit")',${last_us:-0},${next_us:-0});"
+            dbq "INSERT INTO timers VALUES('$(now)','$(sq "$scope")','$(sq "$unit")',${last_us:-0},${next_us:-0});"
         fi
         nxt_s=$(( ${next_us:-0} / 1000000 ))
         now_s=$(date +%s)

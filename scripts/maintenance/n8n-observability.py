@@ -261,6 +261,8 @@ def self_test():
     check("target parser finds n8n up", (target_health_from_payload(sample) or {}).get("health") == "up")
     check("compose and dashboards present", COMPOSE.is_file()
           and (REPO / "docker/n8n-observability/grafana/dashboards").is_dir())
+    check("alerts config present", (REPO / "docker/n8n-observability/alerts.yml").is_file()
+          and "N8nMetricsTargetDown" in (REPO / "docker/n8n-observability/alerts.yml").read_text())
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

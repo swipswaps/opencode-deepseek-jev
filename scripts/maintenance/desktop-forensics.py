@@ -75,7 +75,10 @@ def connect(db_path):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path), timeout=5)
     con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
     con.execute("PRAGMA busy_timeout=5000")
+    con.execute("PRAGMA journal_size_limit=67108864")
+    con.execute("PRAGMA wal_autocheckpoint=1000")
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS snapshots (

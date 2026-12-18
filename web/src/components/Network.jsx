@@ -538,6 +538,9 @@ function BackchannelPanel({ data }) {
     : Object.values(resources).flatMap((r) => (r && Array.isArray(r.flags) ? r.flags : []));
   const resourceNodes = [...new Set(resourceIssues.map((f) => f.node).filter(Boolean))];
   const resourceSeverity = resourceIssues.some((f) => f.severity === "critical") ? "error" : "warning";
+  const storage = data.storage || {};
+  const storageFiles = Array.isArray(storage.files) ? storage.files : [];
+  const storageIssues = Array.isArray(storage.issues) ? storage.issues : [];
   const snapshotAge = ageLabel(data.ts);
   const snapshotMs = Date.parse(data.ts || "");
   const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
@@ -611,6 +614,11 @@ function BackchannelPanel({ data }) {
         {resourceIssues.length > 0 && (
           <Alert severity={resourceSeverity} sx={{ mt: 1.5 }}>
             Resource contention on {resourceNodes.join(", ")} ({resourceIssues.length} flag{resourceIssues.length === 1 ? "" : "s"}): high IO/load/memory/swap or D-state pressure can delay backchannel sync, SSH collection, recovery timers, and n8n SQLite reads.
+          </Alert>
+        )}
+        {storageIssues.length > 0 && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            Storage placement warning: {storageIssues.map((issue) => issue.message).join("; ")}. Use the read-only storage report and migrate-observability-storage.py in a safe window.
           </Alert>
         )}
         <Box sx={{ mt: 1.5 }}>
@@ -712,6 +720,22 @@ function BackchannelPanel({ data }) {
                 );
               })}
             </Box>
+          </Box>
+        )}
+        {storageFiles.length > 0 && (
+          <Box sx={{ mt: 1.5, p: 1.25, border: "1px solid", borderColor: storageIssues.length ? "warning.main" : "divider", borderRadius: 1.5 }}>
+            <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap" }}>
+              <Typography variant="caption" color="text.secondary">Observability storage placement (read-only)</Typography>
+              <Chip size="small" color={storageIssues.length ? "warning" : "success"} variant="outlined"
+                label={storageIssues.length ? `${storageIssues.length} issue${storageIssues.length === 1 ? "" : "s"}` : "hot DBs on /mnt/nvme"} sx={{ height: 20, fontSize: 10 }} />
+            </Stack>
+            {storageFiles.filter((f) => f.name.endsWith(".db")).map((f) => (
+              <Typography key={f.name} variant="caption" component="div"
+                color={(!f.on_nvme && (f.name === "lifecycle.db" || f.name === "desktop-forensics.db")) ? "warning.main" : "text.secondary"}
+                sx={{ fontFamily: "monospace", fontSize: 10 }}>
+                {f.name} → {f.resolved} · {f.mount || "?"} ({f.source || "?"}) · {f.size_bytes != null ? `${(f.size_bytes / 1048576).toFixed(1)} MB` : "?"}{f.symlink ? " · symlink" : ""}
+              </Typography>
+            ))}
           </Box>
         )}
         <Box sx={{ mt: 1.5, p: 1.25, border: "1px dashed", borderColor: "divider", borderRadius: 1.5 }}>

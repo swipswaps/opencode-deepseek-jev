@@ -212,16 +212,18 @@ README title names the stack; this line supplies the expansion that
   failed requests, and no horizontal overflow; n8n mobile table scrolls at 680px
   with a swipe hint. Reusable check: `scripts/test-backchannel-n8n.py`.
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
-  timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`,
-  `observability-extras`; `db-maintenance`, `desktop-forensics`,
-  `opencode-tui-watchdog`, `lifecycle-watch`, `recovery-panel` timers; plus
-  loopback `n8n-metrics.service` and `n8n-observability` Docker stack.
-  `timer-stagger.py --apply` added jitter/idle-I/O to 22 installed user
-  timer/service files; repo installers were updated to preserve the same
-  settings. Root `node-net-watchdog`/`peer-health`/`system-autoheal` timer
-  renderers were updated for jitter but live root units still need operator
-  sudo to apply. `wifi-monitor`/`device-manager-recover` old units and
-  dispatcher hook disabled on nodes (backup retained).
+  timers include `observability-cycle.timer` (sequential coordinator for
+  topology-collect, node-net-fleet, mesh-soak-report, desktop-forensics,
+  lifecycle-watch with phase offsets, `OnUnitInactiveSec=15s`, jitter, idle IO),
+  plus `observability-extras`, `eero-net-audit`, `wan-mtu-audit`, `host-autoheal`,
+  `opencode-tui-watchdog`, `recovery-panel`, `wifi-reconcile`, and
+  `db-maintenance` timers; plus loopback `n8n-metrics.service` and
+  `n8n-observability` Docker stack. `timer-stagger.py --apply` added
+  jitter/idle-I/O to 22 installed user timer/service files; root
+  `node-net-watchdog`/`peer-health`/`system-autoheal` renderers were patched for
+  jitter but live root units still need operator sudo. Earlier legacy timers
+  for the five coordinated tasks are disabled; old wifi-monitor/device-manager
+  units and dispatcher hook remain disabled with backups.
 - **Secrets:** app/Wi-Fi keys and Eero cookie live only outside the repo
   (`~/.config/wifi-backchannel.{key,psk}`, `~/.config/mesh-direct-link.psk`,
   `~/.local/share/eero-cookies`, mode 0600); never printed/logged/committed.
@@ -271,13 +273,11 @@ the monitor.
   `node-net-fleet`, `observability-extras`, `wifi-reconcile`, `eero-net-audit`,
   `wan-mtu-audit`). Timer next-run epochs are now spread rather than aligned.
   The same values were patched into the repo installers for persistence.
-- **Not done / next structural fixes:** did not auto-kill processes or relocate
-  live SQLite stores while the dashboard container depends on repo-path data.
-  Recommended next maintenance window: add `lifecycle` indexes and reduce
-  noncritical snapshot cadence, then move observability SQLite stores to
-  `/mnt/nvme` with an explicit container mount and dashboard restart plan.
-  Root/system timer jitter still requires operator sudo where `sudo -n` is
-  unavailable.
+- **Follow-through chosen by operator:** hot-SQLite migration via symlink,
+  both timer strategies (offsets/inactive cadence/jitter + consolidation),
+  SQLite code fixes + community n8n node evaluation, and read-only
+  drilldowns/alerts. Results are in section 4 below. Root/system timer jitter
+  still requires operator sudo where `sudo -n` is unavailable.
 
 #### 2. n8n metrics + internal Prometheus/Grafana (implemented)
 
@@ -324,6 +324,78 @@ the monitor.
   keyfile-verified. Run a recorded bounded e2e with operator credentials to
   validate the live AP property; do not leave an open AP running.
 
+#### 4. User-selected follow-through (implemented)
+
+- **Hot SQLite migration to `/dev/sda3` (`/mnt/nvme`):** added
+  `scripts/maintenance/migrate-observability-storage.py` (`--plan/--apply/--self-test`).
+  `--apply` stopped only the affected writers, checkpointed WAL, used SQLite
+  backup + `PRAGMA integrity_check`, created `/mnt/nvme/observability-data`,
+  moved `lifecycle.db` and `desktop-forensics.db` there, replaced repo paths
+  with symlinks, and restarted the timers. Backup originals remain as
+  `data/observability/*.pre-nvme-20261218T130606Z*`. Verified WAL/SHM sidecars
+  now live on `/mnt/nvme` (`/dev/sda3`, btrfs), reads through symlinks work, and
+  the web/dashboard container was **not** restarted (dashboard-read DBs remain
+  untouched on repo path). Storage snapshots now appear in `backchannel.json`
+  and the Network panel.
+- **SQLite read/write code improvements:**
+  - `scripts/lifecycle-watch.sh`: added a single `dbq` helper with
+    `busy_timeout=5000` + `synchronous=NORMAL`, indexes on
+    `units(unit, ts)`, `units(ts)`, `containers(name, ts)`,
+    `timers(unit, ts)`, `flags(kind, resource, ts)`, and `PRAGMA optimize`.
+    First run created the indexes; repeated full scans are avoided.
+  - `scripts/maintenance/desktop-forensics.py`: added `PRAGMA synchronous=NORMAL`,
+    `PRAGMA journal_size_limit=67108864`, and `PRAGMA wal_autocheckpoint=1000`
+    while retaining WAL/busy_timeout and snapshot retention.
+  - `observability-extras.py` reports `storage` file placement/mount/source/size
+    and raises a warning if hot DBs fall back to `/home`; the UI shows
+    `Observability storage placement (read-only)` with a `hot DBs on /mnt/nvme`
+    chip. This is read-only (no dashboard action buttons).
+- **Both timer strategies implemented:**
+  - `scripts/maintenance/observability-cycle.py` + `observability-cycle.timer`
+    now coordinate the five heavy periodic tasks sequentially with fixed phase
+    offsets, `OnUnitInactiveSec=15s` (instead of stacking `OnUnitActiveSec`),
+    `RandomizedDelaySec=3s`, and `IOSchedulingClass=idle`/`Nice=10`:
+    topology-collect (15s offset 0), node-net-fleet (30s offset 15),
+    mesh-soak-report (60s offset 30), desktop-forensics (60s offset 0),
+    lifecycle-watch (60s offset 45). The separate legacy timers for those five
+    were disabled; `observability-extras.timer` and safety/recovery timers
+    remain independent. First coordinator checks showed fast sequential runs
+    (topology ~1.7s, desktop-forensics ~1.25s, node-net-fleet ~2.85s).
+  - `timer-stagger.py` remains for the remaining user timers; root/system
+    renderers were patched but live root timers still need operator sudo.
+  - Periodic samples (window snapshots, container states, soak rollups) do not
+    map cleanly to event-only triggers; consolidation + phase offsets +
+    inactive cadence avoids overlap without changing data semantics.
+- **Read-only drilldowns + alerts:** Prometheus now loads
+  `docker/n8n-observability/alerts.yml` with `N8nMetricsTargetDown` (2m),
+  `N8nMetricsAbsent` (5m), and `N8nEventLoopLagHigh` (>0.5s for 5m); verified
+  via `/api/v1/rules` with health `ok`. 14 official n8n dashboards remain
+  provisioned in loopback Grafana; `:5099` adds storage placement visibility and
+  keeps manual/runbook-only recovery. Remote drilldown uses SSH tunnels to
+  loopback Grafana/Prometheus. Alert rules are visible at
+  `http://127.0.0.1:19090/alerts` / `/api/v1/rules`; no notification receiver
+  (Alertmanager/Slack) is configured yet, so this is read-only alert state only.
+- **n8n community add-on evaluation (not installed):** evaluated
+  [`@nonagenticai/n8n-nodes-observability`](https://github.com/nonagenticai/n8n-nodes-observability)
+  (Prometheus/Loki/Grafana query + metric push; community package; needs
+  install/restart/credentials and compatibility review with n8n 1.95.3) and
+  [`n8n-nodes-local-hardware-monitor`](https://github.com/DanEvenSegler/n8n-nodes-local-hardware-monitor)
+  (local CPU/memory/disk/service/Docker trigger nodes; would add polling load to
+  this constrained host and risks self-triggering loops). Verified partner/cloud
+  nodes (Checkmk, Gatus, Pulsetic, Uptime, etc.) require external services or
+  accounts. Decision: keep built-in n8n metrics + official dashboards +
+  Prometheus alert rules; revisit the observability community node after a
+  deliberate n8n upgrade and trust/version review if workflow-driven alert
+  enrichment is needed. No third-party plugin was installed.
+- **Residual contention:** `observability.db`, `code.db`, `ux.db`, and
+  `~/.n8n/database.sqlite` still reside on `/home`; long-lived `opencode`
+  (~36% CPU, ~2 GB RSS), dashboard node reads, and daily workload remain. A
+  pressure-watch sample after migration/coordinator still showed IO/CPU bursts
+  (IO `some avg10` ~50% at 18:17Z), so moving the n8n DB to `/mnt/nvme` with a
+  controlled n8n stop/symlink/restart, and planning a dashboard-container mount
+  for remaining observability DBs, are the next storage options. Do not
+  auto-kill processes from the monitor.
+
 ### How to use
 
 Run these from the repo root on ws24 unless a step is marked as a node/client.
@@ -347,6 +419,8 @@ python3 scripts/maintenance/observability-extras.py --self-test
 python3 scripts/maintenance/observability-extras.py --once
 systemctl --user is-active observability-extras.timer
 python3 scripts/maintenance/timer-stagger.py --plan
+python3 scripts/maintenance/observability-cycle.py --status
+python3 scripts/maintenance/migrate-observability-storage.py --plan
 python3 scripts/maintenance/n8n-observability.py --self-test
 python3 scripts/maintenance/n8n-observability.py --status
 
@@ -361,10 +435,11 @@ set -a; . ./.env.local; set +a
 ```
 
 Expected: collector `result: PASS` / `wrote .../n8n.json and .../backchannel.json`,
-timer `active`, timer-stagger plan `0` after apply, n8n stack loopback checks
-`true` with health/readiness/metrics 200, Playwright `result: PASS`, and the
-Network panel shows `latest PASS` with `snapshot <age>` plus resource flags
-(`resources ok` when clean). The n8n tab shows `editor listening (loopback)`
+timer `active`, timer-stagger plan `0` after apply, `observability-cycle.timer`
+active and migration plan `already_migrated`, n8n stack loopback checks `true`
+with health/readiness/metrics 200, Playwright `result: PASS`, and the Network
+panel shows `latest PASS` with `snapshot <age>` plus resource flags
+(`resources ok` when clean) and `hot DBs on /mnt/nvme` storage chip. The n8n tab shows `editor listening (loopback)`
 when `n8n-metrics.service` is up, a loopback SSH-tunnel note (no dead public
 editor link), and a host-resource contention alert when ws24 is under pressure;
 if n8n is stopped it shows `editor stopped` / `Historical snapshot`. Use the
@@ -413,6 +488,8 @@ python3 scripts/maintenance/wan-mtu-audit.py --once
 bash scripts/recovery-status.sh --write                    # recovery.json for /recovery
 bash scripts/pressure-watch.sh                              # observe-only PSI/load/D-state snapshot; run twice ~60s apart
 python3 scripts/maintenance/timer-stagger.py --plan          # check timer jitter/idle-IO config
+python3 scripts/maintenance/observability-cycle.py --status  # sequential coordinator state
+python3 scripts/maintenance/migrate-observability-storage.py --plan  # symlink/NVMe check
 python3 scripts/maintenance/n8n-observability.py --status    # loopback n8n/Prometheus/Grafana
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
@@ -546,14 +623,18 @@ This collector samples `io_full avg10`, load1/CPU, `MemAvailable/MemTotal`,
 swap used/total, and D-state count; the flags above are a starting point, not a
 replacement for a baseline. The monitor only reads and flags — investigate
 before acting, and never auto-kill processes or reset radios from this loop.
-**Triage note (2026-12-18):** `data/observability` sits on `/home` btrfs
-`/dev/sdb3`, not the `/mnt/nvme` data disk (`data/opencode` is a symlink to
-`/mnt/nvme/opencode-data`). Heavy `lifecycle.db` scans (151k+ unit rows, no
-index) and 133 MB `desktop-forensics.db` writes on that slow device explain the
-sustained IO bursts alongside long-lived `opencode`/dashboard load. Timer jitter
-mitigates synchronized spikes; moving those SQLite stores to `/mnt/nvme` with an
-explicit container mount and adding lifecycle indexes are the next structural
-fixes. Check `logs/pressure-*.log` and `ls -l data/observability/*.db` before
+**Storage/contention follow-through (2026-12-18):** the hot host-written DBs
+(`lifecycle.db`, `desktop-forensics.db`) were migrated to
+`/mnt/nvme/observability-data` via SQLite backup + integrity check and symlinked
+from `data/observability`; WAL/SHM now live on `/dev/sda3` (`/mnt/nvme`) with
+backups `*.pre-nvme-20261218T130606Z*`. Dashboard-read DBs/JSON and
+`~/.n8n/database.sqlite` remain on `/home`; `observability-extras.py` exposes
+`storage` and flags if hot DBs fall back. `lifecycle-watch` indexes and
+`desktop-forensics` pragmas reduce read/write amplification. The five heavy
+pollers run sequentially via `observability-cycle.timer` with phase offsets,
+`OnUnitInactiveSec=15s`, jitter, and idle IO. Residual contention still comes
+from `opencode`, dashboard/n8n/I/O on `/home`; check `logs/pressure-*.log`,
+`ls -l data/observability/*.db`, and `observability-cycle.py --status` before
 arming a heavy session.
 
 Security and operating limits (why the link is bounded and isolated):
@@ -682,6 +763,7 @@ stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite
 curl -fsS http://127.0.0.1:5678/healthz
 curl -fsS http://127.0.0.1:5678/healthz/readiness
 curl -fsS http://127.0.0.1:19090/api/v1/targets
+curl -fsS http://127.0.0.1:19090/api/v1/rules
 curl -fsS http://127.0.0.1:3001/api/health
 
 # Remote Grafana/Prometheus access: tunnel only, never publish these ports
@@ -804,7 +886,9 @@ Operator notes and boundaries:
 | n8n tab shows host resource contention | `host_resources` in `n8n.json`; `/api/backchannel` resource section | Same contention as ws24; investigate host pressure (`pressure-watch.sh`) before starting heavier jobs |
 | n8n tab says `editor stopped` / `unavailable` | `systemctl --user is-active n8n-metrics.service`; `python3 scripts/maintenance/n8n-observability.py --status` | Run `n8n-observability.py --up`; check journalctl for the user service; DB older than 7 days while stopped is labeled historical |
 | Prometheus/Grafana unreachable or n8n target down | `n8n-observability.py --status`; `docker ps` | Confirm `n8n-metrics.service` active and `127.0.0.1:5678/metrics` 200; check compose logs; ports must stay loopback-only |
-| Timers still cluster / IO bursts | `python3 scripts/maintenance/timer-stagger.py --plan`; `logs/pressure-*.log`; `ls -l data/observability/*.db` | Apply jitter/idle; investigate `/home` btrfs and heavy SQLite writers; do not auto-kill; consider moving observability DBs to `/mnt/nvme` with a mount plan |
+| Timers still cluster / IO bursts | `python3 scripts/maintenance/observability-cycle.py --status`; `timer-stagger.py --plan`; `logs/pressure-*.log`; `ls -l data/observability/*.db` | Check coordinator state, cycle timer, jitter; investigate `/home` btrfs and heavy SQLite writers; do not auto-kill; use migration plan before moving more DBs |
+| Storage chip says hot DBs on `/home` | `migrate-observability-storage.py --plan`; `observability-extras.py --once` | Run `migrate-observability-storage.py --apply` in a safe window; it checks integrity, backs up originals, and symlinks hot DBs to `/mnt/nvme/observability-data` |
+| Prometheus alert rules missing | `curl -fsS http://127.0.0.1:19090/api/v1/rules`; `docker/inspect`/`compose config` | Recreate loopback Prometheus so `alerts.yml` mounts; rules are read-only alert state, no Alertmanager receiver yet |
 | Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
@@ -847,6 +931,17 @@ Operator notes and boundaries:
   <https://github.com/n8n-io/n8n-observability> (commit
   `9c70d438a83f040a8cd3a48213d4e0f9f950bc23`), and
   <https://github.com/n8n-io/n8n/tree/master/packages/cli/src/metrics>
+- systemd timer/resource-control references:
+  <https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html>,
+  <https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html>
+- SQLite performance/concurrency references:
+  <https://sqlite.org/wal.html>,
+  <https://sqlite.org/pragma.html#pragma_synchronous>,
+  <https://sqlite.org/lang_optimize.html>,
+  <https://sqlite.org/backup.html>
+- Evaluated n8n community add-ons (not installed):
+  <https://github.com/nonagenticai/n8n-nodes-observability>,
+  <https://github.com/DanEvenSegler/n8n-nodes-local-hardware-monitor>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 

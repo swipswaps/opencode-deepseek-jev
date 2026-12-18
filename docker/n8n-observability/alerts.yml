@@ -1,0 +1,30 @@
+groups:
+  - name: ws24-n8n-local
+    rules:
+      - alert: N8nMetricsTargetDown
+        expr: up{job="n8n"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          host: ws24
+        annotations:
+          summary: "n8n metrics target down on ws24"
+          description: "Prometheus cannot scrape the loopback n8n /metrics endpoint for 2m. Check n8n-metrics.service and 127.0.0.1:5678."
+      - alert: N8nMetricsAbsent
+        expr: absent(up{job="n8n"})
+        for: 5m
+        labels:
+          severity: warning
+          host: ws24
+        annotations:
+          summary: "n8n metrics series absent"
+          description: "Prometheus has no up{job=\"n8n\"} series; verify the local stack and Prometheus config."
+      - alert: N8nEventLoopLagHigh
+        expr: n8n_nodejs_eventloop_lag_p99_seconds > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          host: ws24
+        annotations:
+          summary: "n8n event-loop lag p99 above 500ms"
+          description: "n8n main event-loop p99 lag exceeded 0.5s for 5m; check ws24 host contention, n8n load, and workflow queue."

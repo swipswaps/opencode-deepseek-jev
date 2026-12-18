@@ -43,8 +43,11 @@ The public Pages build lives in the separate `opencode-observability` repo.
   alert, queued allowlisted requests (never auto-executed), and provenance. A
   header jump button scrolls to the panel; `mode managed` / `AP idle` means the
   AP is off while resource flags show host contention independently of link
-  state AP profiles now set NetworkManager `ap-isolation=1`; optional TLS 1.3
-  mTLS is available on the backchannel CLI (see root README).
+  state. **Observability storage placement (read-only)** shows each SQLite DB's
+  resolved path, mount/source, size, symlink state, and a `hot DBs on /mnt/nvme`
+  chip or warning if lifecycle/desktop-forensics fall back to `/home`. AP
+  profiles now set NetworkManager `ap-isolation=1`; optional TLS 1.3 mTLS is
+  available on the backchannel CLI (see root README).
 - **n8n** — `/api/n8n`: read-only snapshot of the local n8n SQLite database
   plus loopback metrics status. Shows version, stopped/listening state and
   loopback scope, DB size/modified time, 30 s snapshot age, workflows
@@ -56,7 +59,10 @@ The public Pages build lives in the separate `opencode-observability` repo.
   node parameters, emails, or secrets are exposed. The read-only dashboard does
   not start/stop n8n; use `scripts/maintenance/n8n-observability.py` for the
   loopback `n8n-metrics.service` and Prometheus/Grafana stack (see
-  `docker/n8n-observability/README.md`).
+  `docker/n8n-observability/README.md`). The loopback stack also loads
+  read-only Prometheus alert rules (`N8nMetricsTargetDown`,
+  `N8nMetricsAbsent`, `N8nEventLoopLagHigh`); no Alertmanager receiver or UI
+  action buttons are configured.
 - **Activity timeline** — the same `/api/activity` rows: newest first, filters
   (All/Tools/Text/Reasoning/Errors), a Steps switch (off by default), `/`
   focuses search, last-30/all, expand/collapse, copy, duration, and a
@@ -104,8 +110,13 @@ contention alert when ws24 is under pressure. A stale-snapshot warning means
 `observability-extras.timer` is inactive: run
 `python3 scripts/maintenance/observability-extras.py --install-user-timer`.
 The loopback metrics stack is started/checked with
-`python3 scripts/maintenance/n8n-observability.py --up|--status`; timer jitter
-is checked/applied with `python3 scripts/maintenance/timer-stagger.py --plan|--apply`.
+`python3 scripts/maintenance/n8n-observability.py --up|--status`; timer
+coordinator state is shown by `python3 scripts/maintenance/observability-cycle.py --status`
+(legacy heavy timers are disabled while `observability-cycle.timer` runs them
+sequentially with phase offsets, inactive cadence, jitter, and idle I/O); timer
+jitter for remaining units is checked/applied with
+`python3 scripts/maintenance/timer-stagger.py --plan|--apply`; hot DB placement
+is checked with `migrate-observability-storage.py --plan`.
 The canonical full operating procedure, safety limits, and research references
 live in the root [`README.md`](../README.md#how-to-use). Do not expose n8n or the
 backchannel AP to untrusted networks; both are read-only in this app.
@@ -136,9 +147,9 @@ backchannel AP to untrusted networks; both are read-only in this app.
   navigation-abort, and helper checks; `python3 scripts/test-backchannel-n8n.py`
   verifies `/app/#network` and `/app/#n8n` at 1440×1000 and 390×844 with zero
   page errors, zero non-abort failed requests, no horizontal page overflow,
-  jump-button behavior, resource contention section, host-resource notice,
-  mobile scroll hint, DB size, and rendered backchannel/n8n data. Add
-  `--screenshots DIR` for full-page PNG evidence.
+  jump-button behavior, resource contention section, storage-placement section,
+  host-resource notice, mobile scroll hint, DB size, and rendered
+  backchannel/n8n data. Add `--screenshots DIR` for full-page PNG evidence.
 - Playwright (host browser) also exercised Overview, Activity, Sessions (123
   rows), Todos (5), desktop 1280×900 and mobile 390×844.
 - Screenshots (refreshed 2026-11-05):

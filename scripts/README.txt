@@ -26,6 +26,8 @@ Quick index by job:
                   maintenance/observability-extras.py, maintenance/llm-operator.py,
                   maintenance/node-net-fleet.py, maintenance/mesh-soak-report.py,
                   maintenance/n8n-observability.py, maintenance/timer-stagger.py,
+                  maintenance/observability-cycle.py,
+                  maintenance/migrate-observability-storage.py,
                   test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
@@ -82,7 +84,13 @@ read-only unless explicitly marked armed/recorded.
   Timer contention mitigation:
     python3 scripts/maintenance/timer-stagger.py --plan
     python3 scripts/maintenance/timer-stagger.py --apply
+    python3 scripts/maintenance/observability-cycle.py --status
+    python3 scripts/maintenance/observability-cycle.py --install-service
     bash scripts/pressure-watch.sh   # observe-only; run twice ~60s apart
+
+  Hot observability DB placement (/dev/sda3 /mnt/nvme via symlink; no container restart):
+    python3 scripts/maintenance/migrate-observability-storage.py --plan
+    python3 scripts/maintenance/migrate-observability-storage.py --apply
 
 Host access
 -----------
@@ -2254,3 +2262,5 @@ Catalog backfill — 2026-12-18
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
   maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
   maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).
+  maintenance/observability-cycle.py   sequential phase-offset coordinator for heavy observability pollers (--once/--status/--install-service/--self-test).
+  maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--self-test).

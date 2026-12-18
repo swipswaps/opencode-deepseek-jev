@@ -340,6 +340,62 @@ def local_resource_snapshot():
                                   "local:/proc+syswatch-24h")
 
 
+def _mount_info(path):
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return {}
+    best = None
+    try:
+        lines = Path("/proc/mounts").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mnt = parts[1].replace("\\040", " ")
+        try:
+            mst = os.stat(mnt)
+        except OSError:
+            continue
+        if mst.st_dev == st.st_dev and (best is None or len(mnt) > len(best[0])):
+            best = (mnt, parts[0], parts[2])
+    if not best:
+        return {}
+    return {"mount": best[0], "source": best[1], "fstype": best[2]}
+
+
+def storage_snapshot():
+    names = ("lifecycle.db", "desktop-forensics.db", "observability.db", "code.db", "ux.db", "llm-operator.db")
+    files = []
+    issues = []
+    for name in names:
+        p = OBS / name
+        if not p.exists() and not p.is_symlink():
+            continue
+        resolved = p.resolve()
+        try:
+            size = resolved.stat().st_size
+        except OSError:
+            size = None
+        info = _mount_info(resolved)
+        symlink = p.is_symlink()
+        on_nvme = str(resolved).startswith("/mnt/nvme/")
+        files.append({"name": name, "path": str(p), "resolved": str(resolved),
+                      "symlink": symlink, "size_bytes": size, "on_nvme": on_nvme,
+                      "mount": info.get("mount"), "source": info.get("source"),
+                      "fstype": info.get("fstype")})
+        if name in ("lifecycle.db", "desktop-forensics.db") and not on_nvme:
+            issues.append({
+                "node": "ws24", "severity": "warning", "kind": "storage_placement",
+                "message": "%s is on %s (%s), not /mnt/nvme/%s" % (
+                    name, info.get("mount") or "?", info.get("source") or "?",
+                    "observability-data"),
+            })
+    return {"files": files, "issues": issues, "overall": "warning" if issues else "ok"}
+
+
 IW_IFACE = "wlp0s18u1u1"
 DH_COLLECT_CMD = (
     "printf '@@REQUESTS\\n'; "
@@ -788,6 +844,7 @@ def backchannel_snapshot(host_resources=None):
     }
     out["resource_issues"] = [flag for res in out["resources"].values() for flag in res.get("flags", [])]
     out["resource_thresholds"] = RESOURCE_THRESHOLDS
+    out["storage"] = storage_snapshot()
     for line in "\n".join(sections.get("requests", [])).splitlines():
         try:
             req = json.loads(line)

@@ -35,6 +35,7 @@ def check_network(body, result):
         "host_role": "host role" in body,
         "host_rf": "Host RF (read-only from iw)" in body,
         "resource_section": "Backchannel node resource contention (read-only)" in body,
+        "storage_section": "Observability storage placement (read-only)" in body,
         "peer_bus": "peer bus:" in body,
         "request_queue": "queued allowlisted requests (" in body,
         "n8n_provenance": "data/observability/backchannel.json" in body,
