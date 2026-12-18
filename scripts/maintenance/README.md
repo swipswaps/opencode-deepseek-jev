@@ -94,6 +94,12 @@ python3 scripts/maintenance/n8n-editor-proxy.py --install-service
 python3 scripts/maintenance/n8n-plugins.py --status
 python3 scripts/maintenance/n8n-plugins.py --install observability
 
+# Crash/memory safeguards (resource gate + staged earlyoom policy)
+python3 scripts/maintenance/resource-gate.py --check
+python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
+python3 scripts/maintenance/memory-guard.py --plan
+sudo python3 scripts/maintenance/memory-guard.py --apply   # operator sudo required
+
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
 
@@ -158,6 +164,13 @@ set -a; . ./.env.local; set +a
   `/api/system` + `/app/#system` expose it with no action buttons.
 - NetworkManager tray: `nm-applet` restored with active XFCE session env after
   clearing the `host-autoheal` circuit; System tab reports running/ok.
+- 2026-12-18 16:00 ws24 hard freeze: unclean journals/pstore empty; last
+  syswatch sample 16:00:34 showed load1 34.25, zram swap 6.85GB/7.2GB,
+  mem_avail 1.18GB, D-state 10 under opencode/Firefox/tailscaled/Playwright
+  load; earlyoom -m 4 -M 409600 never fired. resource-gate + cgroup limits,
+  observability-cycle pressure backoff, service/container memory limits, and
+  previous-boot System evidence implemented; memory-guard earlyoom apply staged
+  for operator sudo.
 
 ## Design notes
 

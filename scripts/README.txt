@@ -29,6 +29,7 @@ Quick index by job:
                   maintenance/n8n-plugins.py, maintenance/timer-stagger.py,
                   maintenance/observability-cycle.py,
                   maintenance/migrate-observability-storage.py,
+                  maintenance/resource-gate.py, maintenance/memory-guard.py,
                   test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
@@ -102,6 +103,12 @@ read-only unless explicitly marked armed/recorded.
     python3 scripts/maintenance/n8n-plugins.py --install observability
     # editor: https://10.100.0.24:5099/app/#n8n-editor or /n8n/ (Basic + n8n owner login)
     # System read-only: https://10.100.0.24:5099/app/#system (system.json/API)
+
+  Crash/resource guards:
+    python3 scripts/maintenance/resource-gate.py --check
+    python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
+    python3 scripts/maintenance/memory-guard.py --plan
+    sudo python3 scripts/maintenance/memory-guard.py --apply    # operator sudo required
 
 Host access
 -----------
@@ -2275,5 +2282,7 @@ Catalog backfill — 2026-12-18
   maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).
   maintenance/observability-cycle.py   sequential phase-offset coordinator for heavy observability pollers (--once/--status/--install-service/--self-test).
   maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics and n8n SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--plan-n8n/--apply-n8n/--self-test).
+  maintenance/resource-gate.py          preflight memory/zram/IO/load gate + systemd-run cgroup limits for heavy jobs (--check/--run/--self-test).
+  maintenance/memory-guard.py           stage/apply earlyoom policy protecting opencode/XFCE and preferring browsers/Playwright (--plan/--apply/--self-test; root apply).
   maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
   maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).

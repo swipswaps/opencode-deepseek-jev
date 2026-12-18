@@ -76,6 +76,8 @@ def render_service():
         "Environment=N8N_HOST=127.0.0.1\n"
         "Environment=N8N_PATH=/n8n/\n"
         "Environment=N8N_PORT=%d\n"
+        "MemoryHigh=640M\n"
+        "MemoryMax=1G\n"
         "ExecStart=%s start\n"
         "Restart=on-failure\n"
         "RestartSec=10\n\n"
@@ -256,6 +258,7 @@ def self_test():
     check("service binds loopback", "Environment=N8N_LISTEN_ADDRESS=127.0.0.1" in unit
           and "Environment=N8N_HOST=127.0.0.1" in unit)
     check("service exec start", ("ExecStart=%s start" % N8N_BIN) in unit)
+    check("service has memory limits", "MemoryHigh=640M" in unit and "MemoryMax=1G" in unit)
     sample = {"data": {"activeTargets": [
         {"labels": {"job": "n8n"}, "health": "up", "scrapeUrl": "http://127.0.0.1:5678/metrics"},
         {"labels": {"job": "prometheus"}, "health": "down", "scrapeUrl": "http://127.0.0.1:19090/metrics"}]}}

@@ -20,6 +20,10 @@ function ageLabel(ts) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+function fmtGB(kb) {
+  return typeof kb === "number" && Number.isFinite(kb) ? `${(kb / 1048576).toFixed(2)} GB` : "—";
+}
+
 function stateColor(state) {
   if (state === "ok") return "success";
   if (state === "error") return "error";
@@ -75,6 +79,11 @@ export default function System() {
   const events = Array.isArray(doc.events) ? doc.events : [];
   const resources = doc.resources || {};
   const storage = doc.storage || {};
+  const prev = doc.previous_boot || {};
+  const lastSample = prev.last_syswatch_sample || {};
+  const topMemory = Array.isArray(doc.top_memory) ? doc.top_memory : [];
+  const gate = doc.resource_gate || null;
+  const backoff = doc.cycle_pressure_backoff || null;
   const storageFiles = Array.isArray(storage.files) ? storage.files : [];
   const resourceIssues = Array.isArray(resources.flags) ? resources.flags : [];
   const current = resources.current || {};
@@ -97,6 +106,40 @@ export default function System() {
       </Stack>
 
       {error && <Alert severity="warning" sx={{ mb: 2 }}>Refresh issue: {error}</Alert>}
+
+      {prev.checked && (
+        <Card variant="outlined" sx={{ mb: 2, borderColor: prev.unclean ? "warning.main" : "divider" }}>
+          <CardContent>
+            <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap", mb: 0.75 }}>
+              <Typography component="h2" variant="h6">Boot integrity & previous boot</Typography>
+              <Chip size="small" color={prev.unclean ? "warning" : "success"} variant="outlined"
+                label={prev.unclean ? "unclean shutdown" : "no unclean marker"} />
+            </Stack>
+            <Typography variant="body2" color="text.secondary" component="div">{prev.summary}</Typography>
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+              current boot {prev.current_boot_start || "—"} · up {prev.uptime_s != null ? `${Math.round(prev.uptime_s / 60)}m` : "—"}
+              {" "}· previous journal last {prev.previous_journal_last || "—"}
+              {" "}· last syswatch {lastSample.ts || "—"} · sample gap {prev.sample_gap_s != null ? `${prev.sample_gap_s}s` : "—"}
+            </Typography>
+            {lastSample.ts && (
+              <Typography variant="caption" color="text.secondary" component="div">
+                last sample before boot: load1 {lastSample.load1 ?? "—"} · IO full {lastSample.io_full ?? "—"}% · free mem {fmtGB(lastSample.mem_avail_kb)} · swap used {fmtGB(lastSample.swap_used_kb)} · D-state {lastSample.dstate ?? "—"} · wifi {lastSample.wifi || "—"}
+              </Typography>
+            )}
+            {prev.unclean && (
+              <Alert severity="warning" sx={{ mt: 1.25 }}>
+                Previous boot ended without a clean shutdown; persisted logs stopped before the freeze/reset. Last evidence is shown above; use <code>journalctl -b -1</code> and <code>syswatch.db</code> for deeper forensics. This panel is read-only.
+              </Alert>
+            )}
+            {(gate?.ts || backoff) && (
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
+                heavy-job gate: {gate?.ts ? (gate.allowed ? "allowed" : `blocked (${(gate.reasons || []).join("; ")})`) : "no runs logged"}
+                {" "}· cycle pressure backoff: {backoff?.active ? `active (${(backoff.reasons || []).join("; ")})` : "off"}
+              </Typography>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {resources.overall && resources.overall !== "ok" && (
         <Alert severity={resources.overall === "critical" ? "error" : "warning"} sx={{ mb: 2 }}>
@@ -136,8 +179,13 @@ export default function System() {
           <CardContent>
             <Typography component="h2" variant="h6" sx={{ mb: 1 }}>Resources & storage</Typography>
             <Typography variant="body2" color="text.secondary">
-              load {current.load1 ?? "—"}{current.cpu_count ? ` / ${current.cpu_count} CPU` : ""} · IO {current.io_full ?? "—"}% · mem available {current.mem_avail_kb != null ? `${(current.mem_avail_kb / 1048576).toFixed(2)} GB` : "—"} · swap {current.swap_used_kb != null ? `${(current.swap_used_kb / 1048576).toFixed(2)} GB` : "—"} · D-state {current.dstate ?? "—"}
+              load {current.load1 ?? "—"}{current.cpu_count ? ` / ${current.cpu_count} CPU` : ""} · IO {current.io_full ?? "—"}% · mem available {fmtGB(current.mem_avail_kb)} · swap {fmtGB(current.swap_used_kb)} · D-state {current.dstate ?? "—"}
             </Typography>
+            {topMemory.length > 0 && (
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.4 }}>
+                top memory: {topMemory.slice(0, 5).map((p) => `${p.comm} ${fmtGB(p.rss_kb ? p.rss_kb / 1024 : null)}`).join(" · ")}
+              </Typography>
+            )}
             {storageFiles.filter((f) => f.name.endsWith(".db")).map((f) => (
               <Typography key={f.name} variant="caption" color="text.secondary" component="div" sx={{ fontFamily: "monospace", mt: 0.4 }}>
                 {f.name} → {f.resolved} · {f.mount || "?"} ({f.source || "?"}) · {f.size_bytes != null ? `${(f.size_bytes / 1048576).toFixed(1)} MB` : "?"}

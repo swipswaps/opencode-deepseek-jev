@@ -971,6 +971,83 @@ def _lifecycle_events(limit=8):
     return events
 
 
+def _top_memory_processes(limit=6):
+    rows = []
+    try:
+        page = os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        page = 4096
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            comm = (p / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            statm = (p / "statm").read_text(encoding="utf-8").split()
+            rss_kb = int(statm[1]) * page // 1024
+        except (OSError, ValueError, IndexError):
+            continue
+        rows.append({"pid": int(p.name), "comm": comm, "rss_kb": rss_kb})
+    rows.sort(key=lambda x: x["rss_kb"], reverse=True)
+    return rows[:limit]
+
+
+def _previous_boot_audit():
+    out = {"checked": now_iso(), "unclean": False, "evidence": [],
+           "current_boot_start": None, "uptime_s": None,
+           "previous_journal_last": None, "last_syswatch_sample": None,
+           "journal_gap_s": None, "sample_gap_s": None}
+    boot_dt = None
+    try:
+        uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+        boot_dt = datetime.now().astimezone() - timedelta(seconds=uptime)
+        out["uptime_s"] = round(uptime)
+        out["current_boot_start"] = boot_dt.isoformat(timespec="seconds")
+    except (OSError, ValueError, IndexError):
+        pass
+    rc, last, err = run(["journalctl", "-b", "-1", "-n", "5", "--no-pager", "-o", "short-iso"], timeout=5)
+    if rc == 0 and last.strip():
+        line = last.strip().splitlines()[-1]
+        ts = line.split()[0] if line else None
+        out["previous_journal_last"] = ts
+        dt = parse_iso(ts)
+        if dt and boot_dt:
+            out["journal_gap_s"] = round(max(0.0, (boot_dt - dt).total_seconds()))
+    rc, grep, err = run(["journalctl", "-b", "0", "--no-pager", "-o", "cat", "--grep", "uncleanly shut down"], timeout=5)
+    if rc == 0 and grep.strip():
+        out["unclean"] = True
+        out["evidence"] = [line[:240] for line in grep.strip().splitlines()[:4]]
+    try:
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" % SYSWATCH_DB, uri=True, timeout=2)
+        try:
+            cutoff = (boot_dt - timedelta(seconds=5)).isoformat(timespec="seconds") if boot_dt else "9999"
+            row = con.execute(
+                "SELECT ts,wifi,io_full,load1,mem_avail_kb,swap_used_kb,dstate FROM samples "
+                "WHERE ts < ? ORDER BY rowid DESC LIMIT 1", (cutoff,)).fetchone()
+            if row:
+                dt = parse_iso(row[0])
+                out["last_syswatch_sample"] = {
+                    "ts": row[0], "wifi": row[1], "io_full": row[2], "load1": row[3],
+                    "mem_avail_kb": row[4], "swap_used_kb": row[5], "dstate": row[6]}
+                if dt and boot_dt:
+                    out["sample_gap_s"] = round(max(0.0, (boot_dt - dt).total_seconds()))
+            ev = con.execute("SELECT ts,kind,detail FROM events WHERE ts < ? ORDER BY rowid DESC LIMIT 1",
+                             (cutoff,)).fetchone()
+            if ev:
+                out["last_syswatch_event"] = {"ts": ev[0], "kind": ev[1], "detail": ev[2]}
+        finally:
+            con.close()
+    except Exception:
+        pass
+    if out["unclean"]:
+        out["summary"] = "Previous boot ended uncleanly; logs stopped before clean shutdown."
+    elif out["previous_journal_last"]:
+        out["summary"] = "No unclean-shutdown marker found in current boot journal."
+    else:
+        out["summary"] = "Previous-boot journal not available."
+    return out
+
+
 def system_snapshot():
     ts = now_iso()
     procs = _process_counts()
@@ -1031,6 +1108,22 @@ def system_snapshot():
     events.extend(_lifecycle_events())
     resources = local_resource_snapshot()
     storage = storage_snapshot()
+    previous_boot = _previous_boot_audit()
+    top_memory = _top_memory_processes()
+    resource_gate = read_json(OBS / "resource-gate.json")
+    cycle_state = read_json(OBS / "observability-cycle.json")
+    if previous_boot.get("unclean"):
+        sample = previous_boot.get("last_syswatch_sample") or {}
+        detail = "unclean shutdown; previous journal last %s; last syswatch %s" % (
+            previous_boot.get("previous_journal_last") or "?",
+            sample.get("ts") or "?")
+        if sample:
+            detail += " (load1=%s io_full=%s swap_used_kb=%s dstate=%s)" % (
+                sample.get("load1"), sample.get("io_full"),
+                sample.get("swap_used_kb"), sample.get("dstate"))
+        events.append({"ts": previous_boot.get("current_boot_start") or ts,
+                       "source": "boot", "unit": "previous_boot",
+                       "severity": "warning", "message": _redact_log(detail)})
     for f in resources.get("flags", []):
         events.append({"ts": ts, "source": "state:resources", "unit": f.get("node", "ws24"),
                        "severity": "error" if f.get("severity") == "critical" else "warning",
@@ -1078,7 +1171,10 @@ def system_snapshot():
                         "events": len(events), "errors": error_count, "warnings": warning_count,
                         "apps_failed": sum(1 for a in apps if a.get("state") == "error")},
             "apps": apps, "services": svc, "containers": containers,
-            "resources": resources, "storage": storage, "events": events}
+            "resources": resources, "storage": storage, "events": events,
+            "previous_boot": previous_boot, "top_memory": top_memory,
+            "resource_gate": resource_gate,
+            "cycle_pressure_backoff": (cycle_state or {}).get("pressure_backoff")}
 
 
 def self_test():
@@ -1182,6 +1278,9 @@ def self_test():
               and snap["workflows"]["items"][0].get("nodes") == 2
               and isinstance(snap.get("db_size_bytes"), int))
     check("log redaction masks secrets", "***" in _redact_log("token=abc123 password foo") and "abc123" not in _redact_log("token=abc123"))
+    check("top memory process helper", isinstance(_top_memory_processes(2), list))
+    pba = _previous_boot_audit()
+    check("previous boot audit shape", isinstance(pba, dict) and "unclean" in pba and "current_boot_start" in pba)
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

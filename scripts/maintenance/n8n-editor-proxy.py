@@ -181,7 +181,9 @@ def render_service():
         "ExecStart=/usr/bin/python3 %s --serve\n"
         "Restart=on-failure\n"
         "RestartSec=5\n"
-        "Nice=5\n\n"
+        "Nice=5\n"
+        "MemoryHigh=128M\n"
+        "MemoryMax=256M\n\n"
         "[Install]\n"
         "WantedBy=default.target\n" % (ENV_FILE, DEFAULT_BIND, DEFAULT_PORT, DEFAULT_ALLOW, script)
     )

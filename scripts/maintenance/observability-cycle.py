@@ -48,11 +48,11 @@ TASKS = [
      "cmd": [sys.executable, str(HERE / "topology-collect.py"), "--once"]},
     {"name": "node-net-fleet", "every": 30, "offset": 15, "timeout": 45,
      "cmd": [sys.executable, str(HERE / "node-net-fleet.py"), "--once"]},
-    {"name": "mesh-soak-report", "every": 60, "offset": 30, "timeout": 90,
+    {"name": "mesh-soak-report", "every": 60, "offset": 30, "timeout": 90, "optional": True,
      "cmd": [sys.executable, str(HERE / "mesh-soak-report.py"), "--once"]},
-    {"name": "desktop-forensics", "every": 60, "offset": 0, "timeout": 60,
+    {"name": "desktop-forensics", "every": 60, "offset": 0, "timeout": 60, "optional": True,
      "cmd": [sys.executable, str(HERE / "desktop-forensics.py"), "--snapshot"]},
-    {"name": "lifecycle-watch", "every": 60, "offset": 45, "timeout": 60,
+    {"name": "lifecycle-watch", "every": 60, "offset": 45, "timeout": 60, "optional": True,
      "cmd": ["/bin/bash", str(REPO / "scripts/lifecycle-watch.sh"), "--run"]},
 ]
 
@@ -74,6 +74,67 @@ def run_service(argv, timeout=30):
             except Exception:
                 pass
         return 124, "", str(exc)[:160]
+
+
+PRESSURE_LIMITS = {
+    "mem_avail_pct_below": 12.0,
+    "swap_used_pct_above": 70.0,
+    "load_per_cpu_above": 3.0,
+    "io_full_above": 50.0,
+}
+
+
+def read_pressure_metrics():
+    out = {"mem_avail_pct": None, "swap_used_pct": None,
+           "load_per_cpu": None, "io_full": None}
+    try:
+        info = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                parts = v.strip().split()
+                if parts:
+                    info[k.strip()] = int(parts[0])
+        mt = info.get("MemTotal")
+        ma = info.get("MemAvailable")
+        if mt and ma is not None:
+            out["mem_avail_pct"] = round(ma / mt * 100.0, 2)
+        st = info.get("SwapTotal", 0)
+        sf = info.get("SwapFree", 0)
+        if st:
+            out["swap_used_pct"] = round((st - sf) / st * 100.0, 2)
+    except (OSError, ValueError):
+        pass
+    try:
+        load1 = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
+        cpu = os.cpu_count() or 1
+        out["load_per_cpu"] = round(load1 / cpu, 2)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        for line in Path("/proc/pressure/io").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if parts and parts[0] == "full":
+                for tok in parts:
+                    if tok.startswith("avg10="):
+                        out["io_full"] = float(tok.split("=", 1)[1])
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def pressure_verdict(metrics):
+    reasons = []
+    m = metrics or {}
+    if m.get("mem_avail_pct") is not None and m["mem_avail_pct"] < PRESSURE_LIMITS["mem_avail_pct_below"]:
+        reasons.append("mem_avail %.1f%%" % m["mem_avail_pct"])
+    if m.get("swap_used_pct") is not None and m["swap_used_pct"] >= PRESSURE_LIMITS["swap_used_pct_above"]:
+        reasons.append("swap %.1f%%" % m["swap_used_pct"])
+    if m.get("load_per_cpu") is not None and m["load_per_cpu"] >= PRESSURE_LIMITS["load_per_cpu_above"]:
+        reasons.append("load/CPU %.2f" % m["load_per_cpu"])
+    if m.get("io_full") is not None and m["io_full"] >= PRESSURE_LIMITS["io_full_above"]:
+        reasons.append("IO full %.1f%%" % m["io_full"])
+    return {"active": bool(reasons), "reasons": reasons}
 
 
 def next_due(now, every, offset):
@@ -153,9 +214,21 @@ def run_cycle(state_path=STATE, now=None, execute=True, lock_path=LOCK):
         doc = load_state(state_path)
         now = float(time.time() if now is None else now)
         due = due_tasks(now, doc)
+        pressure_metrics = read_pressure_metrics()
+        pressure = pressure_verdict(pressure_metrics)
+        doc["pressure_backoff"] = {"ts": now_iso(), "active": pressure["active"],
+                                   "reasons": pressure["reasons"], "metrics": pressure_metrics}
         results = []
+        if pressure["active"]:
+            print("%s pressure_backoff active: %s" % (now_iso(), "; ".join(pressure["reasons"])))
         for task in due:
             entry = doc["tasks"].setdefault(task["name"], {})
+            if execute and pressure["active"] and task.get("optional"):
+                entry.update({"last_skip": now_iso(), "last_skip_reason": "; ".join(pressure["reasons"]),
+                              "next_due": next_due(time.time(), task["every"], task["offset"])})
+                print("%s task=%s SKIPPED pressure_backoff=%s" % (now_iso(), task["name"], "; ".join(pressure["reasons"])))
+                results.append({"name": task["name"], "skipped": True, "reason": "pressure_backoff"})
+                continue
             if execute:
                 rc, duration, detail = execute_task(task)
                 entry.update({"last_run": now_iso(), "last_rc": rc,
@@ -282,6 +355,13 @@ def self_test():
     check("service runs idle IO", "IOSchedulingClass=idle" in service and "Nice=10" in service)
     check("phase offsets present", all("offset" in t and "every" in t for t in TASKS))
     check("five heavy tasks managed", len(TASKS) == 5 and len(LEGACY_TIMERS) == 5)
+    prev = pressure_verdict({"mem_avail_pct": 8.0, "swap_used_pct": 85.0,
+                             "load_per_cpu": 5.0, "io_full": 60.0})
+    okp = pressure_verdict({"mem_avail_pct": 25.0, "swap_used_pct": 40.0,
+                            "load_per_cpu": 1.0, "io_full": 5.0})
+    check("pressure backoff detects danger", prev["active"] is True and len(prev["reasons"]) == 4)
+    check("pressure backoff allows normal", okp["active"] is False)
+    check("optional tasks include noncritical samplers", sum(1 for t in TASKS if t.get("optional")) == 3)
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

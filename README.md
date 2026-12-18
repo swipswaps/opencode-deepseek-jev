@@ -444,6 +444,27 @@ the monitor.
 - **Verification:** executor self-tests, updated Playwright Network/n8n/System/
   n8n-Editor desktop+mobile, `readme-audit`, and service/loopback checks pass.
 
+### Crash incident — 2026-12-18 16:00 ws24 hard freeze
+
+**What the logs/databases prove**
+
+- Last persisted journal entry: **15:59:01**; last `syswatch.db` sample: **16:00:34**; current boot: **16:15:41** (~15m gap). Current boot journal reports both `system.journal` and `user-1000.journal` **corrupted or uncleanly shut down**; `/dev/sdb2` fsck reports **Dirty bit is set / not properly unmounted**; `/sys/fs/pstore` is empty (`efi_pstore` skipped). No clean shutdown record exists.
+- **No kernel panic, OOM-kill, soft/hard lockup, thermal/MCE, or crash-time coredump was recorded** in persisted previous-boot journals. Kernel log ends at 15:58:54, so a late kernel/IO hang would not be retained.
+- **Precursor = severe memory/zram + CPU/IO thrash:** `load1` ~9.9 → **34.25** on 4 CPUs; PSI `io_full` **50–75%**; D-state **10–18**; `kswapd0` 14%; zram swap (`zram0`, lzo-rle, 7.2G) used **5.5 → 6.85 GB**; available RAM **0.74–1.2 GB**. Heavy processes: `opencode` **172–210% CPU**, Firefox **110%** + D-state child, `tailscaled` **96%**, Playwright/Chromium **D-state at 15:53–15:54**, `n8n`, `journald`, `containerd`, `btrfs-endio` workers. Earlyoom (`-m 4 -M 409600`) never crossed thresholds.
+- **Not cause:** USB disconnects at 15:37/15:38 were keyboard/mouse on `usb2` (SMR HDD `sdb` is on `usb6-2`/JMicron); btrfs device errors are 0; Xorg logged only input lag; peer/LAN probes failed at 15:57 while `wlp5s0` remained associated. **Conclusion:** ws24 hard-froze/was forcibly reset under memory/zram/IO saturation; exact final trigger (kernel/IO stall vs power/hardware reset) is not provable from persisted logs (pstore empty, journal stopped).
+- **Current state:** NetworkManager icon restored (22×22 tray window at top bar +1177+2; nm-applet active); services active; current snapshot RAM available ~2GB, zram swap ~3.1GB used, IO full ~1%, load ~5.
+
+**Safeguards implemented**
+
+- `scripts/maintenance/resource-gate.py`: preflight gate (blocks at available RAM <12%, zram swap used ≥70%, load/CPU ≥3.0, PSI IO full ≥50%) plus `systemd-run --user --scope` cgroup limits (`MemoryHigh/MemoryMax`, `CPUQuota=200%`, `IOWeight=100`); writes `data/observability/resource-gate.json`. Final Playwright run verified under 2GB max/1.5GB high scope.
+- `observability-cycle.py`: pressure backoff skips optional heavy samplers (`mesh-soak-report`, `desktop-forensics`, `lifecycle-watch`) at the same thresholds while keeping core topology/fleet collection.
+- Cgroup limits: `n8n-metrics.service` 640M high/1G max; `n8n-editor-proxy.service` 128M/256M; Grafana 512M; Prometheus 384M (verified applied).
+- Disabled failing KDE-only `kde-memory-manager.service` restart loop (desktop is XFCE; failing/restarting every ~30s).
+- System tab now shows **Boot integrity & previous boot**, top memory processes, last resource-gate decision, and cycle pressure-backoff; read-only.
+- **Staged root action (`sudo` needs operator password):** `sudo python3 scripts/maintenance/memory-guard.py --apply` backs up `/etc/default/earlyoom`, sets `-m 8 -M 1048576`, prefers Firefox/Chrome/Chromium/headless_shell/Web Content, avoids opencode/XFCE/nm-applet/system services. `memory-guard.py --plan` shows before/after; verify `systemctl show earlyoom -p ExecStart -p ActiveState`.
+
+### How to use
+
 ### How to use
 
 Run these from the repo root on ws24 unless a step is marked as a node/client.
@@ -473,11 +494,15 @@ python3 scripts/maintenance/n8n-observability.py --self-test
 python3 scripts/maintenance/n8n-observability.py --status
 python3 scripts/maintenance/n8n-editor-proxy.py --self-test
 python3 scripts/maintenance/n8n-plugins.py --status
+python3 scripts/maintenance/resource-gate.py --self-test
+python3 scripts/maintenance/resource-gate.py --check
+python3 scripts/maintenance/memory-guard.py --self-test
+python3 scripts/maintenance/memory-guard.py --plan
 
-# 2) Prove the two browser views (desktop + mobile; no secrets printed)
+# 2) Prove browser views under resource-gate cgroup limits (no secrets printed)
 set -a; . ./.env.local; set +a
-/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
-/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+python3 scripts/maintenance/resource-gate.py --run -- /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+python3 scripts/maintenance/resource-gate.py --run -- /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
 
 # 3) Open the human views (password from .env.local; never print it)
 # https://10.100.0.24:5099/app/#network    -> Encrypted spare-radio backchannel
@@ -492,8 +517,10 @@ and `system.json`; timer/stagger/cycle active; migration plans `already_migrated
 n8n metrics stack loopback checks `true`; editor proxy active; `n8n-plugins.py`
 shows observability `0.2.3`; Playwright `result: PASS`; Network shows the
 resource/storage chips; n8n shows `editor listening (loopback)`; System shows
-apps/services/containers/resources/events; n8n Editor embeds `/n8n/` with an
-Open-new-tab button. Use detailed sections when something is not green.
+apps/services/containers/resources/events and Boot integrity & previous boot;
+n8n Editor embeds `/n8n/` with an Open-new-tab button. Heavy jobs run via
+`resource-gate.py` cgroup limits; `memory-guard.py --plan` shows the staged
+earlyoom policy. Use detailed sections when something is not green.
 
 #### 1. Start/verify the dashboard and 30s snapshots
 
@@ -544,6 +571,8 @@ python3 scripts/maintenance/n8n-observability.py --status    # loopback n8n/Prom
 python3 scripts/maintenance/n8n-editor-proxy.py --self-test  # authenticated /n8n/ bridge
 python3 scripts/maintenance/n8n-plugins.py --status          # installed community nodes
 python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n  # n8n DB symlink
+python3 scripts/maintenance/resource-gate.py --check          # heavy-job preflight (RAM/zram/load/IO)
+python3 scripts/maintenance/memory-guard.py --plan            # staged earlyoom policy
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -886,14 +915,17 @@ curl -fsS http://127.0.0.1:3001/api/health
 `observability-extras.py --once` writes `data/observability/system.json`; open
 `https://10.100.0.24:5099/app/#system`. It shows applications/processes
 (nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
-services/timers, Docker containers, ws24 resources/storage placement, and
-deduplicated recent journal warnings/errors plus lifecycle/autoheal/resource/
-storage state issues (secrets redacted). Links go only to Network and n8n Editor;
-Grafana/Prometheus remain loopback-only via SSH tunnel. This view is read-only (no action buttons/auto-kill). If
-nm-applet is absent, check `host-autoheal.py --status`,
-`/mnt/nvme/syswatch/autoheal.json`, and `.xsession-errors`; clear the circuit
-after a backup and start the applet with the active XFCE environment. The live
-repair cleared the autoheal `nm-applet` circuit and started `/usr/bin/nm-applet`.
+services/timers, Docker containers, ws24 resources/storage placement, top memory
+processes, **Boot integrity & previous boot** (unclean-shutdown markers, last
+journal/syswatch sample/gaps, load/IO/swap/D-state), last resource-gate decision,
+cycle pressure-backoff state, and deduplicated recent journal warnings/errors plus
+lifecycle/autoheal/resource/storage state issues (secrets redacted). Links go only
+to Network and n8n Editor; Grafana/Prometheus remain loopback-only via SSH tunnel.
+This view is read-only (no action buttons/auto-kill). If nm-applet is absent,
+check `host-autoheal.py --status`, `/mnt/nvme/syswatch/autoheal.json`, and
+`.xsession-errors`; clear the circuit after a backup and start the applet with
+the active XFCE environment. For heavy work use `resource-gate.py --run -- <command>`;
+stage root earlyoom tuning with `memory-guard.py --apply` and run with operator sudo.
 
 #### 6. Persistent LLM operator console
 
@@ -968,6 +1000,9 @@ Operator notes and boundaries:
 | Community node missing | `python3 scripts/maintenance/n8n-plugins.py --status`; `journalctl --user -u n8n-metrics.service -n 80 --no-pager` | Confirm package in `~/.n8n/nodes/package.json`; restart service; reinstall via allowlisted helper if load error |
 | NetworkManager icon absent / autoheal circuit | `ps -eo pid,args | grep '[n]m-applet'`; `host-autoheal.py --status`; `.xsession-errors` | Back up autoheal state, clear `nm-applet` action, start `/usr/bin/nm-applet` with active XFCE `DISPLAY`/`XAUTHORITY`/`DBUS`/`XDG_RUNTIME_DIR`; check System tab |
 | System tab unavailable | `observability-extras.py --once`; `systemctl --user is-active observability-extras.timer`; `/api/system` | Refresh collector and check timer; system view is read-only |
+| Boot card warns unclean shutdown | `journalctl -b 0 --grep 'uncleanly shut down'`; `journalctl -b -1 --since ...`; `syswatch.db` last sample before `current_boot_start` | Use last sample (load/IO/swap/D-state) and `resource-gate.py`; `memory-guard.py --apply` requires operator sudo |
+| Heavy job blocked by resource-gate | `data/observability/resource-gate.json` | Wait for zram/memory/IO/load recovery; cgroup limits apply automatically; do not bypass casually with `--force` |
+| Memory pressure / swap near full | `free -m`; `zramctl`; `resource-gate.py --check`; System top-memory list | Stop/pause heavy browsers/agents; optional samplers auto-backoff; tune earlyoom with `sudo memory-guard.py --apply` |
 | Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
@@ -1025,6 +1060,10 @@ Operator notes and boundaries:
 - n8n editor/reverse-proxy path handling and N8N_PATH:
   <https://docs.n8n.io/hosting/configuration/configuration-examples/configuration-methods/>,
   <https://docs.n8n.io/hosting/configuration/environment-variables/deployment/>
+- Crash/memory/zram/earlyoom/systemd scope references:
+  <https://github.com/rfjakob/earlyoom>,
+  <https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html>,
+  <https://www.kernel.org/doc/html/latest/admin-guide/mm/zswap.html>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 

@@ -71,6 +71,7 @@ def check_system(body, result):
         "services": "Services & timers" in body,
         "containers": "Containers" in body,
         "resources_storage": "Resources & storage" in body,
+        "boot_panel": "Boot integrity & previous boot" in body,
         "events": "Recent errors & events" in body,
         "provenance": "data/observability/system.json" in body,
     }

@@ -61,9 +61,12 @@ The public Pages build lives in the separate `opencode-observability` repo.
   through Caddy TLS; direct `tcp/5678` and `/metrics` remain loopback-only.
 - **System** — `/api/system` read-only view of applications/processes
   (nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
-  services and timers, Docker containers, ws24 resources/storage placement, and
-  deduplicated recent journal warnings/errors plus lifecycle/autoheal/resource/
-  storage state issues (secrets redacted). Links go to Network, n8n Editor, and
+  services and timers, Docker containers, ws24 resources/storage placement, top
+  memory processes, Boot integrity & previous boot (unclean-shutdown evidence,
+  previous journal/syswatch sample/gaps, load/IO/swap/D-state), last resource-gate
+  decision, cycle pressure-backoff state, and deduplicated recent journal
+  warnings/errors plus lifecycle/autoheal/resource/storage state issues (secrets
+  redacted). Links go to Network, n8n Editor, and
   local Grafana; no action buttons/auto-kill. Use
   `scripts/maintenance/n8n-observability.py` for the loopback metrics stack
   and `n8n-plugins.py --status` for the installed observability node; no
@@ -105,8 +108,10 @@ python3 scripts/maintenance/n8n-plugins.py --status
 
 # Browser/UX verification (desktop 1440x1000 + mobile 390x844, 0 errors/failed requests/overflow)
 set -a; . ./.env.local; set +a
-/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
-/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --screenshots /tmp/opencode
+python3 scripts/maintenance/resource-gate.py --self-test
+python3 scripts/maintenance/resource-gate.py --check
+python3 scripts/maintenance/resource-gate.py --run -- /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+python3 scripts/maintenance/resource-gate.py --run -- /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --screenshots /tmp/opencode
 ```
 
 Expected: `result: PASS` from the self-test and Playwright; Network shows a fresh
@@ -159,7 +164,8 @@ backchannel AP to untrusted networks; both are read-only in this app.
   page errors, zero non-abort failed requests, no horizontal page overflow,
   jump-button behavior, resource contention/storage sections, host-resource
   notice, mobile scroll hint, DB size, System applications/services/containers/
-  resources/events, and n8n Editor iframe/open-new-tab checks. Add
+  resources/events/Boot-integrity panel, and n8n Editor iframe/open-new-tab
+  checks; heavy Playwright runs use resource-gate cgroup limits (2GB max/1.5GB high). Add
   `--screenshots DIR` for full-page PNG evidence.
 - Playwright (host browser) also exercised Overview, Activity, Sessions (123
   rows), Todos (5), desktop 1280×900 and mobile 390×844.
