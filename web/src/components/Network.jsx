@@ -46,6 +46,17 @@ function fmtClock(ms) {
   }
 }
 
+function ageLabel(iso) {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
 function fmtGB(kb) {
   if (typeof kb !== "number" || !Number.isFinite(kb)) return "—";
   return (kb / 1048576).toFixed(2) + " GB";
@@ -514,17 +525,38 @@ function BackchannelPanel({ data }) {
   const nodes = Array.isArray(data.nodes) ? data.nodes : [];
   const requests = Array.isArray(data.requests) ? data.requests : [];
   const peers = Array.isArray(data.peers) ? data.peers : [];
+  const nodeNet = data.node_network || {};
+  const rf = data.rf || {};
+  const rfStations = Array.isArray(rf.stations) ? rf.stations : [];
+  const rfIsAp = String(rf.mode || "").toLowerCase() === "ap";
+  const snapshotAge = ageLabel(data.ts);
+  const snapshotMs = Date.parse(data.ts || "");
+  const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
   const ok = Number(lr.hold_sync_ok || 0);
   const fail = Number(lr.hold_sync_fail || 0);
   const total = Math.max(1, ok + fail);
+  const joined = [
+    lr.host_started ? "host" : null,
+    lr.ws24_joined ? "ws24" : null,
+    lr.lighthouse_joined ? "Lighthouse" : null,
+  ].filter(Boolean);
+  const passAge = ageLabel(lp.ts);
   return (
-    <Card sx={{ mb: 2 }} variant="outlined">
+    <Card id="backchannel-panel" sx={{ mb: 2, scrollMarginTop: 80 }} variant="outlined">
       <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
         <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", md: "center" }} spacing={1}>
           <Box>
-            <Typography component="h2" variant="h6">Encrypted spare-radio backchannel</Typography>
+            <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap" }}>
+              <Typography component="h2" variant="h6">Encrypted spare-radio backchannel</Typography>
+              <Chip size="small" variant="outlined" label="on-demand" sx={{ height: 20, fontSize: 10 }} />
+              <Chip size="small" variant="outlined" color={snapshotStale ? "warning" : "default"}
+                label={snapshotAge ? `snapshot ${snapshotAge}` : "snapshot time unknown"} sx={{ height: 20, fontSize: 10 }} />
+            </Stack>
             <Typography variant="caption" color="text.secondary" component="div">
               Static no-NAT <code>{tr.subnet || "10.42.78.0/24"}</code> · host <code>{tr.host || "10.42.78.1"}</code>:<code>{tr.port || 8787}</code> · allowlist {((tr.allowed_peers || []).join(", ") || "—")} · {tr.link_security || "encrypted"} · app AES-CBC+HMAC
+            </Typography>
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+              Latest status is the last recorded armed run, not a continuous AP. The link is normally off.
             </Typography>
           </Box>
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
@@ -534,6 +566,12 @@ function BackchannelPanel({ data }) {
             <Chip size="small" variant="outlined" label={lr.hold_seconds ? `hold ${lr.hold_seconds}s` : "not armed"} />
           </Stack>
         </Stack>
+        {snapshotStale && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            Snapshot is older than 2 minutes; observability-extras.timer may be inactive. Run
+            <code> python3 scripts/maintenance/observability-extras.py --once</code> to refresh.
+          </Alert>
+        )}
         {lr.start_ts && !lr.pass && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
             Latest run failed ({lr.end_ts || "?"}, cleanup failures {lr.cleanup_failures ?? "?"}). Last passing run: {lp.ts || "—"} (rc {lp.rc ?? "?"}).
@@ -549,12 +587,13 @@ function BackchannelPanel({ data }) {
             <Box sx={{ width: `${(fail / total) * 100}%`, bgcolor: "error.main" }} />
           </Box>
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-            run {lr.start_ts || "—"} → {lr.end_ts || "—"} · duration {lr.duration_s ?? "—"}s · host_started={String(lr.host_started)} · ws24={String(lr.ws24_joined)} · Lighthouse={String(lr.lighthouse_joined)}
+            run {lr.start_ts || "—"} → {lr.end_ts || "—"} · duration {lr.duration_s ?? "—"}s · joined {joined.length ? joined.join(" + ") : "none"} · last pass {lp.ts || "—"}{passAge ? ` (${passAge})` : ""}
           </Typography>
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1.25, mt: 1.5 }}>
           {nodes.map((n) => {
             const g = n.guidance || {};
+            const net = nodeNet[n.name] || {};
             const stale = Array.isArray(g.stale_peers) ? g.stale_peers : [];
             const pcount = Array.isArray(g.peers) ? g.peers.length : 0;
             return (
@@ -569,7 +608,12 @@ function BackchannelPanel({ data }) {
                 <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", mt: 0.75 }}>
                   <Chip size="small" color={g.action === "recover_primary" ? "error" : g.action === "monitor_rf_risk" || g.action === "peer_missing_alert" ? "warning" : g.action ? "success" : "default"}
                     label={g.action || (n.role === "host" ? "host role" : "no guidance")} sx={{ height: 20, fontSize: 10 }} />
-                  {g.overall && <Chip size="small" variant="outlined" label={`overall ${g.overall}`} sx={{ height: 20, fontSize: 10 }} />}
+                  {g.overall ? (
+                    <Chip size="small" variant="outlined" label={`overall ${g.overall}`} sx={{ height: 20, fontSize: 10 }} />
+                  ) : net.overall ? (
+                    <Chip size="small" variant="outlined" color={net.overall === "healthy" ? "success" : net.overall === "degraded" ? "warning" : "default"}
+                      label={`node ${net.overall}`} sx={{ height: 20, fontSize: 10 }} />
+                  ) : null}
                   {g.severity && <Chip size="small" variant="outlined" label={g.severity} sx={{ height: 20, fontSize: 10 }} />}
                   {pcount > 0 && <Chip size="small" variant="outlined" label={`${pcount} peers`} sx={{ height: 20, fontSize: 10 }} />}
                 </Stack>
@@ -579,21 +623,46 @@ function BackchannelPanel({ data }) {
             );
           })}
         </Box>
-        {peers.length > 0 && (
+        <Box sx={{ mt: 1.5, p: 1.25, border: "1px dashed", borderColor: "divider", borderRadius: 1.5 }}>
+          <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap" }}>
+            <Typography variant="caption" color="text.secondary">Host RF (read-only from iw)</Typography>
+            <Chip size="small" variant="outlined" label={`mode ${rf.mode || "unknown"}`} sx={{ height: 20, fontSize: 10 }} />
+            {rf.channel ? <Chip size="small" variant="outlined" label={`ch ${rf.channel}`} sx={{ height: 20, fontSize: 10 }} /> : null}
+          </Stack>
+          {rfIsAp && rfStations.length > 0 ? (
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))" }, gap: 1, mt: 0.75 }}>
+              {rfStations.map((station) => (
+                <Box key={station.mac} sx={{ minWidth: 0 }}>
+                  <Typography variant="caption" component="div" sx={{ fontFamily: "monospace" }}>{station.mac}</Typography>
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    signal {station.signal_dbm ?? "—"} dBm{station.signal_avg_dbm != null ? ` (avg ${station.signal_avg_dbm})` : ""} · tx {station.tx_bitrate || "—"} · retries {station.tx_retries ?? "—"} / failed {station.tx_failed ?? "—"} · inactive {station.inactive_ms ?? "—"} ms · connected {station.connected_s ?? "—"} s
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          ) : (
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+              {rfIsAp ? "AP active; waiting for associated station counters." : "Host radio is not in AP mode (backchannel is armed on demand only)."}
+            </Typography>
+          )}
+        </Box>
+        {peers.length > 0 ? (
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
             peer bus: {peers.map((p) => `${p.node}=${p.overall || "?"}${p.stale ? " (stale)" : ""}`).join(" · ")}
           </Typography>
+        ) : (
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
+            peer bus: no peer summaries yet
+          </Typography>
         )}
-        {requests.length > 0 && (
-          <Box sx={{ mt: 1.25 }}>
-            <Typography variant="caption" color="text.secondary" component="div">queued allowlisted requests (operator review; never auto-executed)</Typography>
-            {requests.slice(-5).map((r, i) => (
-              <Typography key={i} variant="caption" component="div" sx={{ fontFamily: "monospace" }}>
-                {r.ts || "?"} · {r.node || "?"} · {r.action || "?"} · {r.status || "?"}
-              </Typography>
-            ))}
-          </Box>
-        )}
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
+          queued allowlisted requests ({requests.length}; operator review only, never auto-executed)
+        </Typography>
+        {requests.slice(-5).map((r, i) => (
+          <Typography key={i} variant="caption" component="div" sx={{ fontFamily: "monospace" }}>
+            {r.ts || "?"} · {r.node || "?"} · {r.action || "?"} · {r.status || "?"}
+          </Typography>
+        ))}
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
           Provenance: <code>data/observability/backchannel.json</code> · host log and run evidence · read-only; n8n workflows and executions are in the new <a href="/app/#n8n">n8n tab</a>.
         </Typography>
@@ -1053,6 +1122,14 @@ export default function Network() {
             sx={{ minWidth: 122, justifyContent: "center" }} />
           <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={reload} disabled={state.loading}>
             Refresh
+          </Button>
+          <Button size="small" variant="outlined"
+            color={backchannel ? (backchannel.latest_run?.pass ? "success" : "error") : "primary"}
+            aria-label="Jump to recorded backchannel status"
+            title="Jump to the recorded backchannel run status"
+            onClick={() => document.getElementById("backchannel-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          >
+            {backchannel ? `Backchannel ${backchannel.latest_run?.pass ? "PASS" : "FAIL"}` : "Backchannel"}
           </Button>
         </Stack>
       </Stack>

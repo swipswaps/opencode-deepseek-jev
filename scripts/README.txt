@@ -2192,3 +2192,10 @@ Catalog backfill — 2026-12-17
   install-opencode-tui-watchdog-timer.sh install/enable 15s TUI loop watchdog timer.
   install-recovery-watchdogs.sh  enable recovery-panel and web-health timers; seed web-health state; self-test.
   recover-opencode-tui.py        PID-specific hung TUI recovery (pointer reset, mouse-up, fresh terminal), logs forensic event.
+
+
+Catalog backfill — 2026-12-18
+-----------------------------
+
+  test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels.
+  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots.

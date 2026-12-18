@@ -565,7 +565,7 @@ def start_host(args):
         if rc == 0:
             if security == "open":
                 say("WARNING: WPA2 AP failed on %s; using isolated no-NAT open link with AES-256-CBC+HMAC-SHA256 application encryption" % args.iface)
-                log_line("WARNING link security open isolated no-NAT app AES256GCM iface=%s" % args.iface)
+                log_line("WARNING link security open isolated no-NAT app AES256CBC+HMAC-SHA256 iface=%s" % args.iface)
             selected_security = "wpa2-ccmp" if security == "rsn" else "open-isolated-aes-cbc-hmac"
             break
         say("AP security=%s failed rc=%s: %s" % (security, rc, detail))

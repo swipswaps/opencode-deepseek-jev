@@ -13,7 +13,7 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Current state — 2026-12-17
+## Current state — 2026-12-18
 
 ### How we got here
 
@@ -150,16 +150,24 @@ README title names the stack; this line supplies the expansion that
 - **Visualizations + n8n integration:** `observability-extras.py` refreshes
   read-only `data/observability/backchannel.json` and `n8n.json` every 30s.
   `/app/#network` now includes the **Encrypted spare-radio backchannel** panel
-  (transport/allowlist, latest run pass/fail, hold sync ok/fail bar, per-node
-  guidance, peer bus, queued requests, provenance). A new **`/app/#n8n` tab**
-  shows the actual local n8n install (`/home/owner/.n8n/database.sqlite`,
-  v1.95.3, currently stopped) with 14 workflows (9 active), 79 executions
-  (64 success / 15 error), recent runs, and read-only `/api/n8n`; no n8n
-  credentials/node parameters are exposed. Backend routes `/api/backchannel`
-  and `/api/n8n` were added and the web bundle rebuilt; Playwright verified both
-  pages at desktop 1440x1000 and mobile 390x844 with zero page errors, zero failed
-  requests, and no horizontal page overflow; n8n mobile execution table scrolls
-  horizontally at 680px instead of collapsing columns.
+  with an **on-demand** chip, snapshot age, recorded-run semantics, latest
+  PASS/FAIL + hold sync bar, per-node guidance/overall health, host RF from
+  `iw dev wlp0s18u1u1 info/station dump` (station RF fields appear only in AP
+  mode), peer bus, queued-request count, provenance, and a top **Backchannel
+  PASS/FAIL** jump button. A new **`/app/#n8n` tab** shows the actual local n8n
+  install (`/home/owner/.n8n/database.sqlite`, v1.95.3, currently stopped) with
+  14 workflows (9 active), 79 executions (64 success / 15 error, 81.0% success),
+  per-workflow run/error/last-run stats, recent runs, statuses including `other`,
+  snapshot freshness, and read-only `/api/n8n`; no n8n credentials/node
+  parameters are exposed. Backend routes `/api/backchannel` and `/api/n8n` were
+  added and the web bundle rebuilt. The collector now writes the n8n snapshot
+  first, batches Darkhouse SSH reads into one call (6.3s → 2.1s measured),
+  aggregates n8n execution stats in SQL and excludes soft-deleted rows. Playwright
+  verified both pages at desktop 1440x1000 and mobile 390x844 with zero page
+  errors, zero failed requests, and no horizontal page overflow; n8n mobile
+  execution table scrolls horizontally at 680px with a swipe hint. Host config
+  and DB permissions were tightened to `0600` after n8n warned its settings file
+  was too wide. Reusable check: `scripts/test-backchannel-n8n.py`.
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
   timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
   `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
@@ -205,6 +213,9 @@ and `data/observability/backchannel.json` atomically every 30 seconds and has
 no write access to n8n or the backchannel radios. The dashboard fetches them
 through `/api/n8n` and `/api/backchannel`. If either page looks empty, run
 `--once` above and reload; if the timer is inactive, reinstall it.
+The collector writes the n8n snapshot before querying remote hosts, and
+batches Darkhouse reads into one SSH call so a slow node cannot starve both
+snapshots.
 
 #### 2. Daily read-only fleet and backchannel checks (always safe)
 
@@ -256,9 +267,15 @@ While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
 - **Node cards** — Darkhouse is the AP host (`host role`); ws24 and Lighthouse
   show their encrypted guidance action (`standby`, `monitor_rf_risk`,
   `recover_primary`), overall health, peer count, stale peers, and last sync.
+- **Host RF row** — read-only `iw dev wlp0s18u1u1 info/station dump`. Outside
+  AP mode it shows `mode managed` (no backchannel running); while the AP is
+  active it shows per-station signal/avg, tx bitrate, retries/failed, inactive
+  time, and connected time.
+- **Top jump button** — the page header’s **Backchannel PASS/FAIL** button jumps
+  to the panel; it is a convenience link, not a live status indicator.
 - **Peer bus / requests** — peer summaries and stale-peer alerts from guidance;
-  queued allowlisted recovery requests are for **operator review and are never
-  auto-executed**.
+  queued allowlisted recovery requests (count shown even when zero) are for
+  **operator review and are never auto-executed**.
 - **Provenance** — read-only files under `data/observability/`; the n8n link
   goes to the separate read-only n8n tab.
 
@@ -346,20 +363,22 @@ DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
 
 The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`)
 read-only. It shows version, whether `tcp/5678` is listening, DB-modified time,
-workflow count/state, execution totals/status bar, and recent execution
-metadata. It **does not read or expose credentials, workflow node parameters,
-emails, or the n8n encryption key/config**. Currently n8n is installed
-(v1.95.3) but stopped, so the panel shows a historical snapshot (79 executions:
-64 success / 15 error; 14 workflows, 9 active).
+snapshot age, workflow count/state with per-workflow runs/errors/last run,
+execution totals/status bar (including `other` statuses), success rate, and
+recent execution metadata. It **does not read or expose credentials, workflow
+node parameters, emails, or the n8n encryption key/config**. Currently n8n is
+installed (v1.95.3) but stopped, so the panel shows a historical snapshot
+(79 executions: 64 success / 15 error, 81.0% success; 14 workflows, 9 active).
 
 - To keep the snapshot fresh: `python3 scripts/maintenance/observability-extras.py --once`.
 - If you intentionally need the editor/runtime, start it locally in the
   foreground with `~/.local/bin/n8n start` (default `http://127.0.0.1:5678/`;
   stop with Ctrl-C). Do not expose `tcp/5678` to untrusted networks; the
   dashboard itself does not proxy the editor. Refresh the collector afterwards.
-- Keep `~/.n8n/config` mode `0600` and never print it: it can contain encryption
-  keys/tunnel settings. n8n itself warns when its settings file permissions are
-  too wide.
+- Keep `~/.n8n/config` and `~/.n8n/database.sqlite` mode `0600` and never print
+  the config: it can contain encryption keys/tunnel settings. n8n itself warned
+  when its settings file was `0644`; the host files are now `0600` (verify with
+  `stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite`).
 - For production observability, follow n8n’s official guidance: enable the
   internal Prometheus `/metrics` endpoint with `N8N_METRICS=true` and scrape it
   from an internal Prometheus/Grafana stack, rather than exposing it publicly
@@ -411,9 +430,12 @@ python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
 bash scripts/readme-audit.sh
 
-# Playwright check from a node (load the dashboard password from .env.local; never echo it)
+# Playwright checks from a node (load the dashboard password from .env.local; never echo it)
 set -a; . ./.env.local; set +a
-/home/owner/.venvs/browser/bin/python scripts/test-network-rustdesk.py   --url https://127.0.0.1:5099/app/#network --min-reachable 3
+/home/owner/.venvs/browser/bin/python scripts/test-network-rustdesk.py \
+  --url https://127.0.0.1:5099/app/#network --min-reachable 3
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+# add --screenshots /tmp/opencode for full-page desktop/mobile evidence
 ```
 
 Operator notes and boundaries:

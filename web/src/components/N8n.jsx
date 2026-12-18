@@ -12,6 +12,17 @@ import {
 } from "@mui/material";
 import { fetchJSON } from "../lib.js";
 
+function ageLabel(iso) {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
 function fmtTime(value) {
   if (!value) return "—";
   try {
@@ -24,13 +35,14 @@ function fmtTime(value) {
   }
 }
 
-function StatusBar({ success, error, waiting, running }) {
-  const total = Math.max(1, (success || 0) + (error || 0) + (waiting || 0) + (running || 0));
+function StatusBar({ success, error, waiting, running, other }) {
+  const total = Math.max(1, (success || 0) + (error || 0) + (waiting || 0) + (running || 0) + (other || 0));
   const parts = [
     ["success", success || 0, "#3fb950"],
     ["error", error || 0, "#f85149"],
     ["waiting", waiting || 0, "#d29922"],
     ["running", running || 0, "#58a6ff"],
+    ["other", other || 0, "#8b949e"],
   ];
   return (
     <Box>
@@ -84,6 +96,13 @@ export default function N8n() {
   const recent = executions.recent || [];
   const dbAgeMs = doc?.db_modified ? Date.now() - Date.parse(doc.db_modified) : null;
   const historical = Boolean(doc?.available && !doc?.running && dbAgeMs != null && dbAgeMs > 7 * 86400000);
+  const snapshotAge = ageLabel(doc?.ts);
+  const snapshotMs = Date.parse(doc?.ts || "");
+  const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
+  const latest = recent[0] || null;
+  const successRate = executions.success_rate != null
+    ? `${Number(executions.success_rate).toFixed(1)}%`
+    : (executions.total ? `${((Number(executions.success || 0) / Number(executions.total)) * 100).toFixed(1)}%` : "—");
 
   return (
     <Box>
@@ -115,6 +134,12 @@ export default function N8n() {
         </Alert>
       )}
 
+      {doc?.available && snapshotStale && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Snapshot is older than 2 minutes; observability-extras.timer may be inactive. Run
+          <code> python3 scripts/maintenance/observability-extras.py --once</code> to refresh.
+        </Alert>
+      )}
       {doc?.available && historical && (
         <Alert severity="info" sx={{ mb: 2 }}>
           Historical snapshot: n8n is installed but not running, and its SQLite DB was last modified {doc.db_modified}. No new executions are being recorded until <code>~/.local/bin/n8n start</code> is started.
@@ -130,9 +155,12 @@ export default function N8n() {
                   <Typography variant="caption" color="text.secondary" component="div">
                     Source: n8n SQLite · modified {doc.db_modified || "—"} · credentials {doc.credentials_count ?? "—"} · users {doc.users_count ?? "—"}
                   </Typography>
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    snapshot {snapshotAge || "unknown"} · success rate {successRate} · latest run {latest ? fmtTime(latest.started) : "—"}
+                  </Typography>
                   <Box sx={{ mt: 1.25 }}>
                     <StatusBar success={executions.success} error={executions.error}
-                      waiting={executions.waiting} running={executions.running} />
+                      waiting={executions.waiting} running={executions.running} other={executions.other} />
                   </Box>
                 </Box>
                 <Box sx={{ minWidth: 220 }}>
@@ -173,6 +201,13 @@ export default function N8n() {
                   <Typography variant="caption" color="text.secondary" component="div">
                     updated {fmtTime(wf.updated)}
                   </Typography>
+                  {wf.executions > 0 ? (
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      runs {wf.executions} · {wf.success || 0} success · {wf.error || 0} error · last {wf.last_status || "?"} {wf.last_started ? `(${fmtTime(wf.last_started)})` : ""}
+                    </Typography>
+                  ) : (
+                    <Typography variant="caption" color="text.secondary" component="div">no executions recorded</Typography>
+                  )}
                 </CardContent>
               </Card>
             ))}
@@ -182,6 +217,10 @@ export default function N8n() {
           <Typography component="h2" variant="h6" sx={{ mb: 1 }}>Recent executions</Typography>
           <Card variant="outlined">
             <CardContent sx={{ p: 0 }}>
+              <Typography variant="caption" color="text.secondary" component="div"
+                sx={{ display: { xs: "block", md: "none" }, px: 1.25, pt: 1 }}>
+                Swipe horizontally to see mode, started time, and duration.
+              </Typography>
               <Box sx={{ overflowX: "auto" }}>
                 <Box component="table" sx={{ width: "100%", minWidth: 680, borderCollapse: "collapse", fontSize: 12 }}>
                   <Box component="thead">
