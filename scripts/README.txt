@@ -22,6 +22,10 @@ Quick index by job:
                   usability-guide.sh,
                   closeout-gate.py, web-build-restart.sh,
                   usability-install.sh, ux-test.py, a11y-audit.mjs
+  network/obs     maintenance/wifi-backchannel.py, maintenance/backchannel-e2e.py,
+                  maintenance/observability-extras.py, maintenance/llm-operator.py,
+                  maintenance/node-net-fleet.py, maintenance/mesh-soak-report.py,
+                  test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
 Conventions:
@@ -33,6 +37,37 @@ Conventions:
   tools.json + ./scripts/harness.sh.
 - Scripts print telemetry first; a timeout prints its measured basis, elapsed
   time, and last sample (RULES #91).
+
+Network, backchannel, and n8n how-to
+-------------------------------------
+Canonical full guide with safety limits and research links:
+../README.md#how-to-use. Run from the repo root on ws24. Everything below is
+read-only unless explicitly marked armed/recorded.
+
+  Read-only snapshots:
+    python3 scripts/maintenance/observability-extras.py --self-test
+    python3 scripts/maintenance/observability-extras.py --once
+    systemctl --user is-active observability-extras.timer
+    # install/repair the 30s user timer only if inactive:
+    python3 scripts/maintenance/observability-extras.py --install-user-timer
+    # views: https://10.100.0.24:5099/app/#network and /app/#n8n
+    # writes data/observability/backchannel.json and n8n.json (read-only inputs)
+
+  Backchannel planning/status (does not change radio state):
+    python3 scripts/maintenance/wifi-backchannel.py --plan
+    python3 scripts/maintenance/wifi-backchannel.py --status
+
+  Bounded armed run (asks one hidden sudo password; always cleans up; max 3600s):
+    python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+
+  Playwright UX/API check (loads OPENCODE_SERVER_PASSWORD from .env.local; never echo):
+    set -a; . ./.env.local; set +a
+    /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+    /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+
+  n8n remains stopped unless an operator starts it locally:
+    ~/.local/bin/n8n start   # foreground only; do not expose tcp/5678 publicly
+    # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
 
 Host access
 -----------
@@ -2197,5 +2232,8 @@ Catalog backfill — 2026-12-17
 Catalog backfill — 2026-12-18
 -----------------------------
 
-  test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels.
-  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots.
+  test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels (--self-test, --screenshots).
+  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots (--once, --self-test, --install-user-timer).
+  maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
+  maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
+  maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).

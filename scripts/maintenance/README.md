@@ -60,6 +60,39 @@ bash scripts/maintenance/ssh-harden-server.sh   # run on ws24 (self-elevates)
 maint preflight               # read-only PASS/FAIL
 ```
 
+## Backchannel and n8n observability
+
+Read-only snapshots and views for the Network backchannel and n8n tabs are
+installed alongside the maintenance suite; see the canonical root guide
+[`README.md`](../../README.md#how-to-use) before running anything armed.
+
+```
+python3 scripts/maintenance/observability-extras.py --self-test
+python3 scripts/maintenance/observability-extras.py --once
+systemctl --user is-active observability-extras.timer
+python3 scripts/maintenance/observability-extras.py --install-user-timer  # if inactive
+
+python3 scripts/maintenance/wifi-backchannel.py --plan
+python3 scripts/maintenance/wifi-backchannel.py --status
+
+# bounded e2e: one hidden sudo prompt, 600s hold, cleanup on timeout/Ctrl-C
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+
+# Playwright desktop/mobile verifies /app/#network and /app/#n8n
+set -a; . ./.env.local; set +a
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+```
+
+- The collector writes only `data/observability/backchannel.json` and
+  `data/observability/n8n.json`; it never writes n8n or the radios. n8n is
+  installed but stopped by default; do not expose `tcp/5678` or `~/.n8n/config`.
+- Backchannel monitoring is on-demand: `latest PASS` is the last recorded armed
+  run, not a continuous AP; use `mode AP`/`mode managed` in the host RF row and
+  compare cumulative `iw station dump` counter deltas over two samples. See the
+  root README for thresholds, security limits, and official/forum/GitHub
+  references.
+
 ## Design notes
 
 - **Mount name is stable.** Docker data-root, the Postgres bind, the opencode

@@ -15,6 +15,8 @@ README title names the stack; this line supplies the expansion that
 
 ## Current state — 2026-12-18
 
+> **New here?** Use [Current state — How to use](#how-to-use) below for the canonical read-only start path, bounded backchannel procedure, and n8n monitoring guide. Older "How to use" sections are historical snapshots.
+
 ### How we got here
 
 - Started with the three-node Nebula mesh (`ws24` `10.100.0.24`, `Lighthouse`
@@ -197,6 +199,30 @@ views for this work are:
 Keep normal operation **read-only first**. A green badge is evidence from a
 recorded snapshot, not permission to leave a spare-radio link or n8n public.
 
+#### 0. Quick path (read-only, ~5 minutes)
+
+```bash
+# 1) Refresh the read-only snapshots and prove the collector is scheduled
+python3 scripts/maintenance/observability-extras.py --self-test
+python3 scripts/maintenance/observability-extras.py --once
+systemctl --user is-active observability-extras.timer
+
+# 2) Prove the two browser views (desktop + mobile; no secrets printed)
+set -a; . ./.env.local; set +a
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+
+# 3) Open the human views (password from .env.local; never print it)
+# https://10.100.0.24:5099/app/#network  -> Encrypted spare-radio backchannel
+# https://10.100.0.24:5099/app/#n8n      -> n8n automation (read-only snapshot)
+```
+
+Expected: collector `result: PASS` / `wrote .../n8n.json and .../backchannel.json`,
+timer `active`, Playwright `result: PASS`, and the Network panel shows `latest PASS`
+with `snapshot <age>` while the n8n tab shows `editor stopped` (n8n is installed
+but not running) and `Historical snapshot` when the database is old. Use the
+detailed sections below when something is not green.
+
 #### 1. Start/verify the dashboard and 30s snapshots
 
 ```bash
@@ -213,9 +239,15 @@ and `data/observability/backchannel.json` atomically every 30 seconds and has
 no write access to n8n or the backchannel radios. The dashboard fetches them
 through `/api/n8n` and `/api/backchannel`. If either page looks empty, run
 `--once` above and reload; if the timer is inactive, reinstall it.
-The collector writes the n8n snapshot before querying remote hosts, and
-batches Darkhouse reads into one SSH call so a slow node cannot starve both
-snapshots.
+The collector writes the n8n snapshot before querying remote hosts, uses one
+batched SSH read for Darkhouse, and keeps each remote timeout bounded so a slow
+node cannot starve both snapshots. It records the snapshot timestamp; the UI
+warns after 120 seconds without a refresh. An inactive timer or stale
+`snapshot ...` label means the page is historical evidence, not live telemetry.
+
+If the dashboard page itself is down, restore it with `./scripts/web.sh`; if the
+web bundle was changed, run `npm --prefix web run build` and restart the
+dashboard. Never print `.env.local` or commit it.
 
 #### 2. Daily read-only fleet and backchannel checks (always safe)
 
@@ -249,12 +281,30 @@ Read the results in this order:
    `cleanup_failures`, `host_started`/`ws24_joined`/`lighthouse_joined`, and the
    latest asciinema `.cast`/`.txt`. The current latest clean run is
    `20261218T122419Z` (`rc=0`, 775s total, 600s hold, 19/19 syncs, cleanup 0).
-4. **Freshness** — `backchannel.json` and `n8n.json` have a `ts` field. A stale
-   file or an inactive collector timer means the panel is historical; refresh
-   with `--once` before trusting it. `latest PASS` is the last **recorded armed
-   run**, not a permanently running AP.
+4. **Freshness and active state** — `backchannel.json` and `n8n.json` have a
+   `ts` field. A stale file or an inactive collector timer means the panel is
+   historical; refresh with `--once` before trusting it. `latest PASS` is the
+   last **recorded armed run**, not a permanently running AP. The backchannel is
+   active now only when the host RF row reports `mode AP` (and stations appear);
+   `mode managed` normally means the on-demand link is off. A recorded PASS can
+   be hours old while the link is idle. Peer entries whose `last_received` is
+   older than 120 seconds are marked `(stale)` after collection; do not treat an
+   old peer bus line as a live heartbeat.
 
 #### 3. Read and monitor the backchannel correctly
+
+The Network panel is **read-only evidence plus live RF counters**, not a
+control switch. Monitoring has two layers:
+
+- **Control plane (continuous, read-only):** node network watchdogs, fleet
+  snapshots, soak reports, Eero/MTU audits, and the 30s collector. These detect
+  gateway loss, `attached_no_path`, sustained Lighthouse b43 retry risk, and
+  stale snapshots.
+- **Spare-radio data plane (bounded, on demand):** the e2e script arms Darkhouse
+  as an isolated no-NAT AP, joins ws24 + Lighthouse, exchanges encrypted
+  status/guidance, and always cleans up. While armed, the panel shows host `iw`
+  station counters and the host log tail; after cleanup it keeps the recorded
+  run as history. Nothing continuously broadcasts an open AP.
 
 While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
 
@@ -269,8 +319,11 @@ While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
   `recover_primary`), overall health, peer count, stale peers, and last sync.
 - **Host RF row** — read-only `iw dev wlp0s18u1u1 info/station dump`. Outside
   AP mode it shows `mode managed` (no backchannel running); while the AP is
-  active it shows per-station signal/avg, tx bitrate, retries/failed, inactive
-  time, and connected time.
+  active it shows the active-AP state, per-station signal/avg, tx/rx bitrate and
+  packet/byte counters, cumulative retries/failed, deltas since the previous
+  collector sample, inactive time, and connected time. The deltas matter more than
+  raw totals: `tx retries` and `tx failed` are cumulative. Compare two readings
+  10–30 seconds apart and look for growth; do not tune a radio from one sample.
 - **Top jump button** — the page header’s **Backchannel PASS/FAIL** button jumps
   to the panel; it is a convenience link, not a live status indicator.
 - **Peer bus / requests** — peer summaries and stale-peer alerts from guidance;
@@ -287,15 +340,19 @@ ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 station dump'
 ssh owner@10.100.0.25 'tail -n 40 /var/log/wifi-backchannel.log'
 ```
 
-In `iw station dump`, watch `signal`/`signal avg`, `tx bitrate`, `tx retries`,
-`tx failed`, `inactive time`, and `connected time` over several samples; do not
-treat a single reading or a chain bracket as a trend. The Linux wireless project
+In `iw station dump`, watch `signal`/`signal avg`, `tx bitrate`, `tx packets`,
+`tx retries`, `tx failed`, `inactive time`, `beacon loss`, and `connected time`
+as **deltas over two samples**, not a single reading. The Linux wireless project
 documents `iw dev <iface> station dump` for station statistics
 (<https://wireless.docs.kernel.org/en/latest/en/users/documentation/iw.html>);
-the OpenWrt forum discussion explains `signal` vs `signal avg` and per-chain
-values (<https://forum.openwrt.org/t/iw-dev-station-dump-interpretation/31890>).
-These checks supplement, not replace, the node watchdog’s retry/beacon and
-gateway probes.
+the OpenWrt forum discussion explains `signal` vs `signal avg`, per-chain values,
+and why cumulative counters must be sampled over time
+(<https://forum.openwrt.org/t/iw-dev-station-dump-interpretation/31890>); a
+second OpenWrt thread shows the retry/failure counter fields in practice
+(<https://forum.openwrt.org/t/wifi-statistic-where-i-can-see-how-many-packets-got-retransmitted-retransmission/143248>).
+Use signal average, negotiated MCS/bitrate, inactive time, and counter deltas
+together; signal alone can look good while noise/retries are high. These checks
+supplement, not replace, the node watchdog’s retry/beacon and gateway probes.
 
 Security and operating limits (why the link is bounded and isolated):
 
@@ -307,6 +364,17 @@ Security and operating limits (why the link is bounded and isolated):
   `10.42.78.1:8787`, only allow `.124`/`.101`, clear firewalld ports on cleanup,
   no NAT/default route, rotate keys (`--rotate-keys`), never log secret values,
   and always verify cleanup/primaries/watchdog after a run.
+- **Layer-2 isolation is a separate control from no-NAT routing.** The current
+  NetworkManager AP keyfile uses manual IPv4/`never-default` and the backchannel
+  firewalld zone opens only TCP/8787, but it does not set hostapd `ap_isolate`
+  or a per-station VLAN. We treat the peer allowlist/firewall as the boundary and
+  use only known clients; before treating the AP as untrusted-client-capable,
+  verify/configure `ap_isolate=1` (hostapd) and bridge-port isolation/VLANs.
+  OpenWrt/GitHub discussions show why AP-layer client isolation alone is weak:
+  see the OpenWrt thread on isolation mechanics
+  (<https://forum.openwrt.org/t/can-anyone-explain-how-isolate-clients-works/244879>)
+  and the OpenWrt WDS isolation issue showing bridge-port isolation is needed
+  for complete isolation (<https://github.com/openwrt/openwrt/issues/15728>).
 - The current static-key envelope does not give forward secrecy and is not a
   production transport. The upgrade path is a link layer with **WPA3-SAE or
   Wi-Fi Enhanced Open / OWE (RFC 8110) + Protected Management Frames**, or
@@ -317,6 +385,8 @@ Security and operating limits (why the link is bounded and isolated):
   limits (<https://www.wi-fi.org/system/files/Wi-Fi_CERTIFIED_Enhanced_Open_Technology_Overview.pdf>);
   its WPA3/Enhanced Open deployment guide covers PMF and STA-isolation practice
   (<https://www.wi-fi.org/system/files/WPA3%20and%20Wi-Fi%20Enhanced%20Open%20Deployment%20Guide%20v1.1.pdf>).
+  Rotate keys after any exposure; do not reuse the static app key outside this
+  bounded link.
 
 #### 4. Run, rotate, and clean up the armed backchannel
 
@@ -327,13 +397,13 @@ timeout or Ctrl-C. Use the recorded wrapper so evidence is reproducible:
 
 ```bash
 # Bounded live test with 600s hold (recommended; max is 3600s)
-python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use --   python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
 
 # Rotate local app/Wi-Fi keys before the next armed session (files remain 0600)
-python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use --   python3 scripts/maintenance/backchannel-e2e.py --rotate-keys --arm --hold-seconds 600
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --rotate-keys --arm --hold-seconds 600
 
 # Test only (does not arm a hold)
-python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel --   python3 scripts/maintenance/backchannel-e2e.py
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel -- python3 scripts/maintenance/backchannel-e2e.py
 ```
 
 Expect `BACKCHANNEL_E2E_PASS` and `RESULT=PASS` in the log; inspect
@@ -344,15 +414,15 @@ loop. `--request-action` is only for an armed client and queues one of the
 allowlisted actions for manual operator review:
 
 ```bash
-python3 scripts/maintenance/wifi-backchannel.py --client --node ws24   --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key   --request-action mesh_soak_report
+python3 scripts/maintenance/wifi-backchannel.py --client --node ws24 --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key --request-action mesh_soak_report
 ```
 
 Do **not** run `activate-fallback-e2e.py` casually; fallback is disabled by
 default. If you must rehearse it, record it and immediately deactivate:
 
 ```bash
-python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e --   python3 scripts/maintenance/activate-fallback-e2e.py
-python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate --   python3 scripts/maintenance/deactivate-fallback-all.py
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e -- python3 scripts/maintenance/activate-fallback-e2e.py
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate -- python3 scripts/maintenance/deactivate-fallback-all.py
 
 # Direct-link validation (the secure-only path refuses open/WPA1)
 python3 scripts/maintenance/validate-direct-link.py
@@ -362,44 +432,80 @@ DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
 #### 5. Operate and monitor n8n read-only
 
 The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`)
-read-only. It shows version, whether `tcp/5678` is listening, DB-modified time,
-snapshot age, workflow count/state with per-workflow runs/errors/last run,
-execution totals/status bar (including `other` statuses), success rate, and
-recent execution metadata. It **does not read or expose credentials, workflow
-node parameters, emails, or the n8n encryption key/config**. Currently n8n is
-installed (v1.95.3) but stopped, so the panel shows a historical snapshot
-(79 executions: 64 success / 15 error, 81.0% success; 14 workflows, 9 active).
+read-only. It shows version, whether `tcp/5678` is listening, DB size and
+DB-modified time, snapshot age, workflow count/state with per-workflow
+runs/errors/last run, execution totals/status bar (including `other` statuses),
+success rate, and recent execution metadata. It **does not read or expose
+credentials, workflow node parameters, emails, or the n8n encryption key/config**;
+node counts come from SQLite JSON length rather than loading workflow node JSON
+into the collector. Currently n8n is installed (v1.95.3) but stopped, so the
+panel shows a historical snapshot (79 executions: 64 success / 15 error, 81.0%
+success; 14 workflows, 9 active). The local DB is ~1.6 MB.
 
-- To keep the snapshot fresh: `python3 scripts/maintenance/observability-extras.py --once`.
-- If you intentionally need the editor/runtime, start it locally in the
-  foreground with `~/.local/bin/n8n start` (default `http://127.0.0.1:5678/`;
-  stop with Ctrl-C). Do not expose `tcp/5678` to untrusted networks; the
-  dashboard itself does not proxy the editor. Refresh the collector afterwards.
-- Keep `~/.n8n/config` and `~/.n8n/database.sqlite` mode `0600` and never print
-  the config: it can contain encryption keys/tunnel settings. n8n itself warned
-  when its settings file was `0644`; the host files are now `0600` (verify with
-  `stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite`).
-- For production observability, follow n8n’s official guidance: enable the
-  internal Prometheus `/metrics` endpoint with `N8N_METRICS=true` and scrape it
-  from an internal Prometheus/Grafana stack, rather than exposing it publicly
-  (<https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>).
-  Enable execution pruning and tune age/count limits; prune before growth causes
-  SQLite/database pain, and keep full payload retention short with sensitive
-  fields separated from long-term audit records
-  (<https://docs.n8n.io/deploy/host-n8n/configure-n8n/scaling/manage-execution-data>).
-  n8n publishes reusable dashboards/tools at
-  <https://github.com/n8n-io/n8n-observability>.
-- Monitor outcomes, not only green/error status: a workflow can finish
-  `success` after processing zero items, and an Error Trigger cannot fire for a
-  workflow that never started. Add outcome assertions and a dead-man’s-switch
-  heartbeat/alerts; keep queue lag, error fingerprints, and storage forecasts
-  visible. See the n8n community threads on pruning/audit separation
+```bash
+# Refresh the read-only snapshot after any n8n/manual change
+python3 scripts/maintenance/observability-extras.py --once
+
+# Safe read-only checks on n8n files
+stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite
+# These local health endpoints exist only while n8n is running:
+# curl -fsS http://127.0.0.1:5678/healthz
+# curl -fsS http://127.0.0.1:5678/healthz/readiness
+```
+
+- **Health vs readiness:** official n8n docs say `/healthz` returns HTTP 200
+  when the instance is reachable but does not test the DB; `/healthz/readiness`
+  returns 200 only when the DB is connected and migrated. Do not expose either
+  endpoint publicly; the collector does not probe them while n8n is stopped
+  (<https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/monitor-n8n>).
+- **Editor runtime:** if you intentionally need the editor, start it locally in
+  the foreground with `~/.local/bin/n8n start` (default `http://127.0.0.1:5678/`;
+  stop with Ctrl-C). Do not expose `tcp/5678` to untrusted networks; the dashboard
+  does not proxy the editor. Keep n8n auth/settings in place and refresh the
+  collector afterwards.
+- **Secrets:** keep `~/.n8n/config` and `~/.n8n/database.sqlite` mode `0600` and
+  never print the config: it can contain encryption keys/tunnel settings. n8n
+  warned when its settings file was `0644`; host files are now `0600` (verify
+  with `stat` above). Never add n8n API keys/credentials to the collector or
+  dashboard.
+- **Prometheus metrics (official, disabled by default):** set
+  `N8N_METRICS=true` only on an internally reachable instance and scrape
+  `http://127.0.0.1:5678/metrics` from an internal Prometheus/Grafana stack; never
+  expose `/metrics` publicly. Queue mode metrics need
+  `N8N_METRICS_INCLUDE_QUEUE_METRICS=true` plus
+  `N8N_METRICS_QUEUE_METRICS_INTERVAL`. Newer metrics (webhook/form, workflow
+  stats, system tasks, DB pool) are version-gated; v1.95.3 does not have all of
+  them, so upgrade deliberately before relying on those names. Sources:
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>,
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/use-environment-variables/endpoints>,
+  and official dashboards <https://github.com/n8n-io/n8n-observability>. n8n’s
+  backend observability docs warn not to label metrics with workflow/instance
+  IDs (each new value creates a time series):
+  <https://github.com/n8n-io/n8n/blob/master/docs/backend/observability.md>.
+- **Execution data and SQLite growth:** pruning is on by default
+  (`EXECUTIONS_DATA_PRUNE=true`, `EXECUTIONS_DATA_MAX_AGE=336h`,
+  `EXECUTIONS_DATA_PRUNE_MAX_COUNT=10000`, hard-delete buffer 1h). With SQLite,
+  pruning does not return disk space to the OS; n8n recommends
+  `DB_SQLITE_VACUUM_ON_STARTUP=true` or an explicit `VACUUM` after pruning, and
+  warns VACUUM temporarily needs extra free space. Back up first; never run
+  maintenance writes from the read-only collector. Monitor `db_size_bytes` in the
+  snapshot before disk pressure. Sources:
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/scaling/manage-execution-data>,
+  <https://github.com/n8n-io/n8n/blob/master/docs/backend/persistence.md>
+  (`execution_entity` metadata vs `execution_data` payloads), and
+  <https://community.n8n.io/t/n8n-database-sqlite-size-optimization/30509>.
+- **Outcome-aware monitoring:** a workflow can finish `success` after processing
+  zero items, and an Error Trigger cannot fire for a workflow that never started.
+  Add workflow assertions, dead-man’s-switch heartbeats, error fingerprints, and
+  storage forecasts; keep full payload retention short and separate from
+  long-term audit. See the n8n community threads on pruning/audit separation
   (<https://community.n8n.io/t/best-practice-for-keeping-30-days-of-execution-logs-in-a-high-volume-self-hosted-n8n-instance/306082>)
   and outcome-aware observability
   (<https://community.n8n.io/t/observability-across-a-large-multi-tenant-n8n-platform/302867>),
-  and the community SQLite/PostgreSQL dashboard patterns in
+  plus community Prometheus/PostgreSQL dashboards
   <https://github.com/nluecke/grafana-n8n-dashboards>. The current panel is a
-  read-only SQLite snapshot; Prometheus metrics/queue mode are not enabled yet.
+  read-only SQLite snapshot; Prometheus metrics and queue mode are not enabled
+  yet.
 
 #### 6. Persistent LLM operator console
 
@@ -432,8 +538,8 @@ bash scripts/readme-audit.sh
 
 # Playwright checks from a node (load the dashboard password from .env.local; never echo it)
 set -a; . ./.env.local; set +a
-/home/owner/.venvs/browser/bin/python scripts/test-network-rustdesk.py \
-  --url https://127.0.0.1:5099/app/#network --min-reachable 3
+/home/owner/.venvs/browser/bin/python scripts/test-network-rustdesk.py --url https://127.0.0.1:5099/app/#network --min-reachable 3
+/home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
 /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
 # add --screenshots /tmp/opencode for full-page desktop/mobile evidence
 ```
@@ -455,6 +561,41 @@ Operator notes and boundaries:
   `~/.config/wifi-backchannel.{key,psk}`, `~/.config/mesh-direct-link.psk`,
   `~/.local/share/eero-cookies`; never print, log, or commit them. `data/observability/`
   is gitignored.
+
+#### 8. Troubleshooting quick table
+
+| Symptom | Check | Action |
+|---|---|---|
+| Panel says `snapshot ...` > 2 min or warning | `systemctl --user is-active observability-extras.timer` | `python3 scripts/maintenance/observability-extras.py --once`; if inactive, `--install-user-timer` |
+| Backchannel `latest FAIL` or `cleanup_failures > 0` | `data/observability/asciinema/*.txt`, `wifi-backchannel.py --status` | Read the last run; do **not** retry in a loop. Run recorded `--cleanup`/verify primaries and watchdog |
+| Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
+| Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
+| n8n tab says `unavailable` or `Historical snapshot` | `stat -c '%a %n' ~/.n8n/database.sqlite`; `observability-extras.py --once` | n8n stopped is expected; start only locally when needed. DB older than 7 days is labeled historical |
+| Peer bus looks green but old | check `last_received`/`(stale)` age in panel or `backchannel.json` | Backchannel is off; peer summaries are last recorded run evidence, not live heartbeats |
+| Playwright test fails to read password | `.env.local` `OPENCODE_SERVER_PASSWORD` | `set -a; . ./.env.local; set +a` in the same shell; never echo the value |
+
+#### 9. Monitoring references (researched)
+
+- Linux wireless `iw` docs (station dump/signal/bitrate):
+  <https://wireless.docs.kernel.org/en/latest/en/users/documentation/iw.html>
+- OpenWrt forum: `iw station dump` interpretation and cumulative counters:
+  <https://forum.openwrt.org/t/iw-dev-station-dump-interpretation/31890>
+  and <https://forum.openwrt.org/t/wifi-statistic-where-i-can-see-how-many-packets-got-retransmitted-retransmission/143248>
+- OpenWrt/GitHub client-isolation caveats:
+  <https://forum.openwrt.org/t/can-anyone-explain-how-isolate-clients-works/244879>
+  and <https://github.com/openwrt/openwrt/issues/15728>
+- n8n official monitoring/health/metrics:
+  <https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/monitor-n8n>,
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>
+- n8n execution data/SQLite compaction:
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/scaling/manage-execution-data>,
+  <https://docs.n8n.io/deploy/host-n8n/configure-n8n/choose-n8ns-database>
+- n8n official repo observability/persistence and dashboard code:
+  <https://github.com/n8n-io/n8n/blob/master/docs/backend/observability.md>,
+  <https://github.com/n8n-io/n8n/blob/master/docs/backend/persistence.md>,
+  <https://github.com/n8n-io/n8n-observability>
+- Community n8n dashboard patterns:
+  <https://github.com/nluecke/grafana-n8n-dashboards>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 
@@ -555,6 +696,8 @@ Operator notes and boundaries:
   Settings → Security for unattended access (do not reuse the OS password).
 
 ### How to use
+
+> Historical snapshot — current operating instructions are in [Current state — How to use](#how-to-use).
 
 - **Provision/re-sync all mesh peers** (installs verified RustDesk update,
   owner/root configs, agent scripts, root watchdog, Playwright test tooling,
@@ -1140,6 +1283,8 @@ backchannel and n8n operating steps, limits, and source links see
 
 ### How to use
 
+> Historical snapshot — current operating instructions are in [Current state — How to use](#how-to-use).
+
 ```bash
 # One-time, on the client (Linux or macOS):
 git clone https://github.com/swipswaps/opencode-deepseek-jev
@@ -1436,6 +1581,8 @@ out at its first prose use where the abbreviation could be ambiguous):
   `scripts/web-restart.sh` are the canonical entry points.
 
 ### How to use now
+
+> Historical snapshot — current operating instructions are in [Current state — How to use](#how-to-use).
 
 ```
 cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
