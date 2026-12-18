@@ -5,8 +5,10 @@
 Read-only collectors:
   * n8n: SQLite /home/owner/.n8n/database.sqlite workflow/execution summaries
     (no credentials, node parameters, emails or secrets) -> data/observability/n8n.json
-  * backchannel: encrypted guidance snapshots, e2e log/index summary, queue and
-    host log evidence -> data/observability/backchannel.json
+  * backchannel: encrypted guidance snapshots, e2e log/index summary, queue,
+    host log/RF evidence, and per-node host resource contention (local /proc +
+    24h syswatch peaks; remote current /proc over the existing SSH calls)
+    -> data/observability/backchannel.json
 
 Modes:
   --once [--json]            write both snapshots and print summary
@@ -15,6 +17,7 @@ Modes:
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -23,7 +26,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -41,6 +45,36 @@ LH = "owner@10.100.0.1"
 
 def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def parse_iso(ts):
+    try:
+        dt = datetime.fromisoformat(str(ts or "").replace("Z", "+00:00").replace(" ", "T"))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt
+
+
+def age_seconds(ts):
+    dt = parse_iso(ts)
+    if dt is None:
+        return None
+    return max(0.0, (datetime.now().astimezone() - dt).total_seconds())
+
+
+def probe_http(path, port=5678, timeout=1.0):
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        resp.read(2048)
+        return {"path": path, "status": resp.status, "ok": 200 <= resp.status < 300}
+    except Exception as exc:
+        return {"path": path, "status": None, "ok": False, "error": type(exc).__name__}
+    finally:
+        conn.close()
 
 
 def run(argv, timeout=15):
@@ -76,6 +110,236 @@ def _first_int(value):
     return int(m.group(0)) if m else None
 
 
+def _num(value):
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+SYSWATCH_DB = Path("/mnt/nvme/syswatch/syswatch.db")
+RESOURCE_THRESHOLDS = {
+    "io_full_pct": {"warn": 30.0, "crit": 60.0},
+    "load_per_cpu": {"warn": 2.0, "crit": 4.0},
+    "mem_avail_pct": {"warn": 15.0, "crit": 8.0},
+    "swap_used_pct": {"warn": 50.0, "crit": 85.0},
+    "dstate": {"warn": 5, "crit": 10},
+}
+HOST_RES_CMD = (
+    "printf 'load1 '; awk '{print $1}' /proc/loadavg; "
+    "if [ -r /proc/pressure/io ]; then awk '/^full /{split($2,a,\"=\"); print \"io_full \" a[2]}' /proc/pressure/io; fi; "
+    "awk 'BEGIN{t=0;f=0} /^MemTotal:/{print \"mem_total_kb \" $2} "
+    "/^MemAvailable:/{print \"mem_avail_kb \" $2} "
+    "/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} "
+    "END{print \"swap_total_kb \" t; print \"swap_used_kb \" (t-f)}' /proc/meminfo; "
+    "printf 'cpu_count '; nproc; "
+    "printf 'dstate '; ps -eo stat= | awk '/^D/{n++} END{print n+0}'"
+)
+
+
+def parse_host_resources(text):
+    out = {"load1": None, "io_full": None, "mem_total_kb": None,
+           "mem_avail_kb": None, "swap_total_kb": None, "swap_used_kb": None,
+           "cpu_count": None, "dstate": None}
+    numeric = {"load1": float, "io_full": float, "mem_total_kb": int,
+               "mem_avail_kb": int, "swap_total_kb": int, "swap_used_kb": int,
+               "cpu_count": int, "dstate": int}
+    for line in (text or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2 or parts[0] not in numeric:
+            continue
+        try:
+            val = numeric[parts[0]](parts[1])
+        except ValueError:
+            continue
+        out[parts[0]] = max(0, val) if parts[0] in ("mem_avail_kb", "swap_used_kb", "mem_total_kb", "swap_total_kb") else val
+    return out
+
+
+def read_local_host_resources():
+    out = {"load1": None, "io_full": None, "mem_total_kb": None,
+           "mem_avail_kb": None, "swap_total_kb": None, "swap_used_kb": None,
+           "cpu_count": os.cpu_count(), "dstate": None}
+    try:
+        out["load1"] = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        for line in Path("/proc/pressure/io").read_text(encoding="utf-8").splitlines():
+            if line.startswith("full "):
+                m = re.search(r"avg10=([0-9.]+)", line)
+                if m:
+                    out["io_full"] = float(m.group(1))
+                break
+    except (OSError, ValueError):
+        pass
+    try:
+        info = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                parts = v.strip().split()
+                if parts:
+                    info[k.strip()] = int(parts[0])
+        out["mem_total_kb"] = info.get("MemTotal")
+        out["mem_avail_kb"] = info.get("MemAvailable")
+        swap_total = info.get("SwapTotal", 0)
+        swap_free = info.get("SwapFree", 0)
+        out["swap_total_kb"] = swap_total
+        out["swap_used_kb"] = max(0, swap_total - swap_free)
+    except (OSError, ValueError):
+        pass
+    try:
+        dstate = 0
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                stat = Path("/proc/%s/stat" % pid).read_text(encoding="utf-8", errors="replace")
+                rp = stat.rfind(")")
+                if rp > 0 and stat[rp + 2:rp + 3] == "D":
+                    dstate += 1
+            except OSError:
+                continue
+        out["dstate"] = dstate
+    except OSError:
+        pass
+    return out
+
+
+def read_syswatch_window(hours=24):
+    if not SYSWATCH_DB.is_file():
+        return {}
+    cutoff = (datetime.now().astimezone() - timedelta(hours=hours)).isoformat(timespec="seconds")
+    try:
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" % SYSWATCH_DB, uri=True, timeout=2)
+        try:
+            row = con.execute(
+                "SELECT COUNT(*), MAX(io_full), AVG(io_full), MAX(load1), AVG(load1), "
+                "MIN(mem_avail_kb), MAX(swap_used_kb), MAX(dstate) FROM samples WHERE ts >= ?",
+                (cutoff,)).fetchone()
+            try:
+                stalls = con.execute(
+                    "SELECT COUNT(*) FROM events WHERE kind='io-stall' AND ts >= ?",
+                    (cutoff,)).fetchone()[0]
+            except Exception:
+                stalls = None
+        finally:
+            con.close()
+        if not row or not row[0]:
+            return {}
+        return {
+            "hours": hours, "source": "syswatch.db", "since": cutoff,
+            "samples": row[0], "io_full_max": row[1], "io_full_avg": row[2],
+            "load1_max": row[3], "load1_avg": row[4],
+            "mem_avail_min_kb": row[5], "swap_used_max_kb": row[6],
+            "dstate_max": row[7], "io_stall_events": stalls,
+        }
+    except Exception:
+        return {}
+
+
+def evaluate_resource_node(node, role, current, window=None, source="unknown"):
+    current = current if isinstance(current, dict) else {}
+    window = window if isinstance(window, dict) else None
+    th = RESOURCE_THRESHOLDS
+    flags = []
+
+    def add(kind, severity, value, unit, threshold, message):
+        flags.append({"node": node, "kind": kind, "severity": severity,
+                      "value": round(float(value), 2), "unit": unit,
+                      "threshold": threshold, "message": message})
+
+    cur_io = _num(current.get("io_full"))
+    win_io = _num((window or {}).get("io_full_max"))
+    io_peak = max([v for v in (cur_io, win_io) if v is not None], default=None)
+    if io_peak is not None and io_peak >= th["io_full_pct"]["warn"]:
+        sev = "critical" if io_peak >= th["io_full_pct"]["crit"] else "warning"
+        basis = (f"24h peak {win_io:.1f}% (current {cur_io:.1f}%)"
+                 if win_io is not None and (cur_io is None or win_io >= cur_io)
+                 else f"current {cur_io:.1f}%")
+        add("io_pressure", sev, io_peak, "%", th["io_full_pct"]["warn"],
+            f"IO full pressure {basis} >= {th['io_full_pct']['warn']:.0f}% threshold")
+
+    cpu = _num(current.get("cpu_count"))
+    cur_load = _num(current.get("load1"))
+    win_load = _num((window or {}).get("load1_max"))
+    if cpu and cpu > 0:
+        candidates = []
+        if cur_load is not None:
+            candidates.append((cur_load / cpu, cur_load, "current"))
+        if win_load is not None:
+            candidates.append((win_load / cpu, win_load, "24h peak"))
+        if candidates:
+            per_cpu, raw, basis = max(candidates, key=lambda x: x[0])
+            if per_cpu >= th["load_per_cpu"]["warn"]:
+                sev = "critical" if per_cpu >= th["load_per_cpu"]["crit"] else "warning"
+                add("load_per_cpu", sev, per_cpu, "/cpu", th["load_per_cpu"]["warn"],
+                    f"load1 {raw:.1f} on {int(cpu)} CPU ({per_cpu:.2f}/CPU, {basis}) "
+                    f">= {th['load_per_cpu']['warn']:.1f}/CPU")
+
+    mem_total = _num(current.get("mem_total_kb"))
+    if mem_total and mem_total > 0:
+        candidates = []
+        cur_avail = _num(current.get("mem_avail_kb"))
+        win_avail = _num((window or {}).get("mem_avail_min_kb"))
+        if cur_avail is not None:
+            candidates.append((cur_avail / mem_total * 100.0, cur_avail, "current"))
+        if win_avail is not None:
+            candidates.append((win_avail / mem_total * 100.0, win_avail, "24h min"))
+        if candidates:
+            pct, raw, basis = min(candidates, key=lambda x: x[0])
+            if pct < th["mem_avail_pct"]["warn"]:
+                sev = "critical" if pct < th["mem_avail_pct"]["crit"] else "warning"
+                add("memory_low", sev, pct, "%", th["mem_avail_pct"]["warn"],
+                    f"mem available {raw / 1048576.0:.2f} GB ({pct:.1f}%, {basis}) "
+                    f"< {th['mem_avail_pct']['warn']:.0f}% threshold")
+
+    swap_total = _num(current.get("swap_total_kb"))
+    if swap_total and swap_total > 0:
+        candidates = []
+        cur_swap = _num(current.get("swap_used_kb"))
+        win_swap = _num((window or {}).get("swap_used_max_kb"))
+        if cur_swap is not None:
+            candidates.append((cur_swap / swap_total * 100.0, cur_swap, "current"))
+        if win_swap is not None:
+            candidates.append((win_swap / swap_total * 100.0, win_swap, "24h max"))
+        if candidates:
+            pct, raw, basis = max(candidates, key=lambda x: x[0])
+            if pct >= th["swap_used_pct"]["warn"]:
+                sev = "critical" if pct >= th["swap_used_pct"]["crit"] else "warning"
+                add("swap_high", sev, pct, "%", th["swap_used_pct"]["warn"],
+                    f"swap used {raw / 1048576.0:.2f} GB ({pct:.1f}%, {basis}) "
+                    f">= {th['swap_used_pct']['warn']:.0f}% threshold")
+
+    cur_ds = _num(current.get("dstate"))
+    win_ds = _num((window or {}).get("dstate_max"))
+    dmax = max([v for v in (cur_ds, win_ds) if v is not None], default=None)
+    if dmax is not None and dmax >= th["dstate"]["warn"]:
+        sev = "critical" if dmax >= th["dstate"]["crit"] else "warning"
+        basis = (f"24h peak {int(dmax)} (current {int(cur_ds or 0)})"
+                 if win_ds is not None and (cur_ds is None or win_ds >= cur_ds)
+                 else f"current {int(cur_ds or 0)}")
+        add("dstate", sev, dmax, "procs", th["dstate"]["warn"],
+            f"D-state processes {basis} >= {th['dstate']['warn']} threshold")
+
+    return {"node": node, "role": role, "source": source,
+            "current": current, "window_24h": window,
+            "flags": flags,
+            "overall": "critical" if any(f["severity"] == "critical" for f in flags)
+                       else ("warning" if flags else "ok")}
+
+
+def local_resource_snapshot():
+    current = read_local_host_resources()
+    window = read_syswatch_window(24)
+    return evaluate_resource_node("ws24", "control/client", current, window,
+                                  "local:/proc+syswatch-24h")
+
+
 IW_IFACE = "wlp0s18u1u1"
 DH_COLLECT_CMD = (
     "printf '@@REQUESTS\\n'; "
@@ -86,12 +350,22 @@ DH_COLLECT_CMD = (
     "if [ -r /var/log/wifi-backchannel.log ]; then tail -n 30 /var/log/wifi-backchannel.log; fi; "
     "printf '\\n@@IWINFO\\n'; iw dev %s info; "
     "printf '\\n@@IWSTATIONS\\n'; iw dev %s station dump; "
-    "printf '\\n@@END\\n'" % (IW_IFACE, IW_IFACE)
+    "printf '\\n@@HOSTRES\\n'; " % (IW_IFACE, IW_IFACE)
+    + HOST_RES_CMD
+    + "; printf '\\n@@END\\n'"
+)
+LH_COLLECT_CMD = (
+    "printf '@@GUIDANCE\\n'; "
+    "if [ -r %s ]; then cat %s; fi; "
+    "printf '\\n@@HOSTRES\\n'; " % (LH_GUIDANCE, LH_GUIDANCE)
+    + HOST_RES_CMD
+    + "; printf '\\n@@END\\n'"
 )
 
 
 def parse_sections(text):
     markers = {"@@REQUESTS": "requests", "@@SUMMARY": "summary", "@@LOG": "log",
+               "@@GUIDANCE": "guidance", "@@HOSTRES": "hostres",
                "@@IWINFO": "iwinfo", "@@IWSTATIONS": "iwstations", "@@END": "end"}
     sections = {}
     current = None
@@ -123,11 +397,16 @@ def parse_iw_station_dump(text):
     fields = {
         "signal": "signal_dbm", "signal avg": "signal_avg_dbm",
         "tx bitrate": "tx_bitrate", "rx bitrate": "rx_bitrate",
+        "tx packets": "tx_packets", "rx packets": "rx_packets",
+        "tx bytes": "tx_bytes", "rx bytes": "rx_bytes",
         "tx retries": "tx_retries", "tx failed": "tx_failed",
+        "rx drop misc": "rx_drop_misc", "beacon loss": "beacon_loss",
         "inactive time": "inactive_ms", "connected time": "connected_s",
-        "beacon loss": "beacon_loss",
+        "authorized": "authorized", "authenticated": "authenticated",
+        "associated": "associated",
     }
-    numeric = {"signal_dbm", "signal_avg_dbm", "tx_retries", "tx_failed",
+    numeric = {"signal_dbm", "signal_avg_dbm", "tx_packets", "rx_packets",
+               "tx_bytes", "rx_bytes", "tx_retries", "tx_failed", "rx_drop_misc",
                "inactive_ms", "connected_s", "beacon_loss"}
     for raw in (text or "").splitlines():
         line = raw.strip()
@@ -154,6 +433,7 @@ def n8n_snapshot(db_path=N8N_DB):
     out = {"ts": now_iso(), "source": "observability-extras.py",
            "available": False, "installed": False, "version": None,
            "running": False, "port": 5678, "editor_url": None,
+           "health": None, "readiness": None, "db_size_bytes": None,
            "workflows": {"total": 0, "active": 0, "inactive": 0, "items": []},
            "executions": {"total": 0, "success": 0, "error": 0, "waiting": 0,
                           "running": 0, "other": 0, "success_rate": None,
@@ -173,6 +453,8 @@ def n8n_snapshot(db_path=N8N_DB):
         out["running"] = False
     if out["running"]:
         out["editor_url"] = "http://10.100.0.24:5678/"
+        out["health"] = probe_http("/healthz", out["port"])
+        out["readiness"] = probe_http("/healthz/readiness", out["port"])
     p = Path(db_path)
     if not p.is_file():
         out["error"] = "n8n database not found at %s" % p
@@ -184,18 +466,14 @@ def n8n_snapshot(db_path=N8N_DB):
             if "workflow_entity" not in tables:
                 raise RuntimeError("workflow_entity table missing")
             wf_rows = con.execute(
-                "SELECT id,name,active,triggerCount,createdAt,updatedAt,nodes FROM workflow_entity "
-                "ORDER BY active DESC, updatedAt DESC, name").fetchall()
+                "SELECT id,name,active,triggerCount,createdAt,updatedAt,"
+                "CASE WHEN json_valid(nodes) THEN COALESCE(json_array_length(nodes),0) ELSE 0 END "
+                "FROM workflow_entity ORDER BY active DESC, updatedAt DESC, name").fetchall()
             items = []
             for raw in wf_rows:
-                wid, name, active, triggers, created, updated, nodes_json = raw
-                try:
-                    nodes = json.loads(nodes_json or "[]") if isinstance(nodes_json, str) else (nodes_json or [])
-                    node_count = len(nodes) if isinstance(nodes, list) else 0
-                except ValueError:
-                    node_count = 0
+                wid, name, active, triggers, created, updated, node_count = raw
                 items.append({"id": wid, "name": name or "(unnamed)", "active": bool(active),
-                              "triggers": int(triggers or 0), "nodes": node_count,
+                              "triggers": int(triggers or 0), "nodes": int(node_count or 0),
                               "created": created, "updated": updated,
                               "executions": 0, "success": 0, "error": 0,
                               "last_status": None, "last_started": None})
@@ -264,7 +542,9 @@ def n8n_snapshot(db_path=N8N_DB):
         finally:
             con.close()
         out["available"] = True
-        out["db_modified"] = datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+        stat = p.stat()
+        out["db_size_bytes"] = stat.st_size
+        out["db_modified"] = datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds")
     except Exception as exc:
         out["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:180])
     return out
@@ -345,7 +625,62 @@ def read_index_runs():
     return rows[-12:]
 
 
-def backchannel_snapshot():
+def add_rf_deltas(stations, prev_rf, window_s):
+    if not isinstance(prev_rf, dict) or window_s is None:
+        return stations
+    prev_by_mac = {s.get("mac"): s for s in (prev_rf.get("stations") or [])
+                   if isinstance(s, dict) and s.get("mac")}
+    keys = ("tx_packets", "rx_packets", "tx_retries", "tx_failed",
+            "tx_bytes", "rx_bytes", "beacon_loss", "rx_drop_misc")
+    for station in stations:
+        old = prev_by_mac.get(station.get("mac"))
+        if not old:
+            continue
+        if (old.get("connected_s") is None or station.get("connected_s") is None
+                or station["connected_s"] < old["connected_s"]):
+            continue
+        deltas = {}
+        for key in keys:
+            if old.get(key) is not None and station.get(key) is not None and station[key] >= old[key]:
+                deltas[key + "_delta"] = station[key] - old[key]
+        if deltas:
+            deltas["window_s"] = round(float(window_s), 1)
+            station["deltas"] = deltas
+    return stations
+
+
+def mark_peer_staleness(peers, now=None):
+    now_dt = now or datetime.now().astimezone()
+    for peer in peers:
+        if not isinstance(peer, dict):
+            continue
+        dt = parse_iso(peer.get("last_received") or peer.get("received"))
+        if dt is None:
+            continue
+        age = max(0.0, (now_dt - dt).total_seconds())
+        peer["age_s"] = round(age)
+        if age > 120:
+            peer["stale"] = True
+        elif peer.get("stale") is None:
+            peer["stale"] = False
+    return peers
+
+
+def add_guidance_age(nodes):
+    for node in nodes:
+        guidance = node.get("guidance") if isinstance(node, dict) else None
+        if not isinstance(guidance, dict):
+            continue
+        age = age_seconds(guidance.get("received"))
+        if age is not None:
+            guidance["age_s"] = round(age)
+            guidance["stale"] = bool(guidance.get("stale")) or age > 120
+    return nodes
+
+
+def backchannel_snapshot(host_resources=None):
+    if host_resources is None:
+        host_resources = local_resource_snapshot()
     out = {"ts": now_iso(), "source": "observability-extras.py",
            "transport": {"host": "10.42.78.1", "ws24": "10.42.78.124", "lighthouse": "10.42.78.101",
                          "port": 8787, "channel": 6, "subnet": "10.42.78.0/24",
@@ -363,36 +698,65 @@ def backchannel_snapshot():
     passes = [r for r in run_rows if r.get("rc") == 0]
     if passes:
         out["last_pass"] = passes[-1]
-    # Guidance snapshots from peers
+    # Guidance snapshots from peers; fetch Lighthouse and Darkhouse concurrently
     g_local = read_json(GUIDANCE_LOCAL)
-    rc, text, err = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", LH,
-                         "cat " + LH_GUIDANCE], timeout=10)
-    g_lh = {}
-    if rc == 0 and text.strip():
-        try:
-            g_lh = json.loads(text)
-        except ValueError:
-            g_lh = {}
+
+    def fetch_lh():
+        rc, text, err = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", LH,
+                             LH_COLLECT_CMD], timeout=10)
+        sections_lh = parse_sections(text)
+        guidance_text = "\n".join(sections_lh.get("guidance", [])).strip()
+        doc = {}
+        if rc == 0 and guidance_text:
+            try:
+                parsed = json.loads(guidance_text)
+                doc = parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                doc = {}
+        resources = parse_host_resources("\n".join(sections_lh.get("hostres", [])))
+        return {"ok": rc == 0, "rc": rc, "doc": doc, "resources": resources,
+                "error": " ".join((err or "").split())[:160]}
+
+    def fetch_dh():
+        return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", DH,
+                    DH_COLLECT_CMD], timeout=12)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        lh_future = pool.submit(fetch_lh)
+        dh_future = pool.submit(fetch_dh)
+        lh = lh_future.result()
+        dh_rc, dh_text, dh_err = dh_future.result()
+    g_lh = lh["doc"]
+    out["collection"] = {
+        "lighthouse": {"ok": lh["ok"], "rc": lh["rc"], "error": lh["error"]},
+        "darkhouse": {"ok": dh_rc == 0, "rc": dh_rc, "error": " ".join((dh_err or "").split())[:160]},
+    }
     out["guidance"] = {"ws24": g_local, "Lighthouse": g_lh}
-    out["nodes"] = [
+    out["nodes"] = add_guidance_age([
         {"name": "Darkhouse", "role": "host", "mesh_ip": "10.100.0.25", "backchannel_ip": "10.42.78.1",
          "iface": "wlp0s18u1u1", "driver": "rt73usb", "uplink": "wlp5s0 (wl)", "guidance": {}},
         {"name": "ws24", "role": "client", "mesh_ip": "10.100.0.24", "backchannel_ip": "10.42.78.124",
          "iface": "wlp0s16f0u1", "driver": "rtl8xxxu", "uplink": "wlp5s0 (rtl8188ee)", "guidance": g_local},
         {"name": "Lighthouse", "role": "client", "mesh_ip": "10.100.0.1", "backchannel_ip": "10.42.78.101",
          "iface": "wlp0s20u1", "driver": "zd1211rw", "uplink": "wlp2s0b1 (b43)", "guidance": g_lh},
-    ]
+    ])
     # Peers from any guidance message
     peer_map = {}
     for g in (g_local, g_lh):
         for p in (g or {}).get("peers") or []:
             if isinstance(p, dict) and p.get("node"):
                 peer_map[p["node"]] = p
-    out["peers"] = [peer_map[k] for k in sorted(peer_map)]
+    out["peers"] = mark_peer_staleness([peer_map[k] for k in sorted(peer_map)])
     # Host queue/log/RF in one batched SSH call (best effort; root-only files skip cleanly)
-    rc, text, err = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", DH,
-                         DH_COLLECT_CMD], timeout=12)
-    sections = parse_sections(text)
+    sections = parse_sections(dh_text)
+    dh_resources = parse_host_resources("\n".join(sections.get("hostres", [])))
+    out["resources"] = {
+        "ws24": host_resources,
+        "Darkhouse": evaluate_resource_node("Darkhouse", "host", dh_resources, None, "ssh:/proc"),
+        "Lighthouse": evaluate_resource_node("Lighthouse", "client", lh.get("resources") or {}, None, "ssh:/proc"),
+    }
+    out["resource_issues"] = [flag for res in out["resources"].values() for flag in res.get("flags", [])]
+    out["resource_thresholds"] = RESOURCE_THRESHOLDS
     for line in "\n".join(sections.get("requests", [])).splitlines():
         try:
             req = json.loads(line)
@@ -412,13 +776,25 @@ def backchannel_snapshot():
     log_lines = [l for l in sections.get("log", []) if l.strip()]
     if log_lines:
         out["host_log_tail"] = [l[:240] for l in log_lines[-20:]]
+    if dh_rc != 0:
+        out["collection"]["darkhouse"]["partial"] = True
     iw_info = parse_iw_info("\n".join(sections.get("iwinfo", [])))
     stations = parse_iw_station_dump("\n".join(sections.get("iwstations", [])))
+    prev_snapshot = read_json(BACK_OUT)
+    prev_rf = prev_snapshot.get("rf") if isinstance(prev_snapshot.get("rf"), dict) else {}
+    prev_age = age_seconds(prev_rf.get("collected")) if prev_rf else None
+    window_s = round(prev_age, 1) if prev_age is not None and 0 < prev_age <= 300 else None
+    stations = add_rf_deltas(stations, prev_rf, window_s)
+    mode = iw_info.get("mode") or "unknown"
     out["rf"] = {
         "iface": IW_IFACE,
-        "mode": iw_info.get("mode") or "unknown",
+        "mode": mode,
+        "active": mode.lower() == "ap",
         "channel": iw_info.get("channel"),
         "stations": stations,
+        "stations_count": len(stations),
+        "sample_window_s": window_s,
+        "previous_collected": prev_rf.get("collected"),
         "collected": now_iso(),
     }
     # Runtime health flags from the already-collected node snapshot (read-only)
@@ -464,10 +840,51 @@ def self_test():
     check("iw info parses AP mode", iw_info.get("mode") == "AP" and iw_info.get("channel") == 6)
     iw_sta = parse_iw_station_dump(
         "Station AA:BB:CC:DD:EE:FF (on wlp0s18u1u1)\n\tsignal:\t-61 dBm\n"
-        "\tsignal avg:\t-62 dBm\n\ttx bitrate:\t54.0 MBit/s\n\ttx retries:\t3\n"
-        "\ttx failed:\t1\n\tinactive time:\t120 ms\n\tconnected time:\t90 seconds\n")
+        "\tsignal avg:\t-62 dBm\n\ttx bitrate:\t54.0 MBit/s\n"
+        "\ttx packets:\t40\n\trx packets:\t12\n\ttx bytes:\t4000\n\trx bytes:\t1200\n"
+        "\ttx retries:\t3\n\ttx failed:\t1\n\trx drop misc:\t2\n\tbeacon loss:\t0\n"
+        "\tinactive time:\t120 ms\n\tconnected time:\t90 seconds\n\tauthorized:\tyes\n")
     check("iw station dump parses RF fields", len(iw_sta) == 1 and iw_sta[0].get("signal_dbm") == -61
-          and iw_sta[0].get("tx_retries") == 3 and iw_sta[0].get("connected_s") == 90)
+          and iw_sta[0].get("tx_packets") == 40 and iw_sta[0].get("rx_packets") == 12
+          and iw_sta[0].get("tx_bytes") == 4000 and iw_sta[0].get("rx_drop_misc") == 2
+          and iw_sta[0].get("tx_retries") == 3 and iw_sta[0].get("connected_s") == 90
+          and iw_sta[0].get("authorized") == "yes")
+    moved = add_rf_deltas([{"mac": "AA:BB:CC:DD:EE:FF", "connected_s": 120, "tx_packets": 50,
+                            "rx_packets": 15, "tx_retries": 5, "tx_failed": 2, "tx_bytes": 5000,
+                            "rx_bytes": 1800, "beacon_loss": 1, "rx_drop_misc": 3}],
+                          {"stations": [{"mac": "AA:BB:CC:DD:EE:FF", "connected_s": 90,
+                                        "tx_packets": 40, "rx_packets": 12, "tx_retries": 3,
+                                        "tx_failed": 1, "tx_bytes": 4000, "rx_bytes": 1200,
+                                        "beacon_loss": 0, "rx_drop_misc": 2}]}, 30.0)
+    check("iw station deltas are computed", moved[0].get("deltas", {}).get("tx_retries_delta") == 2
+          and moved[0].get("deltas", {}).get("tx_failed_delta") == 1
+          and moved[0].get("deltas", {}).get("window_s") == 30.0)
+    stale = mark_peer_staleness([{"node": "old", "last_received": "2000-01-01T00:00:00-05:00", "stale": False},
+                                 {"node": "new", "last_received": now_iso(), "stale": False}],
+                                now=datetime.now().astimezone())
+    check("peer staleness is age-based", stale[0].get("stale") is True and stale[1].get("stale") is False)
+    guided = add_guidance_age([{"name": "n", "guidance": {"received": "2000-01-01T00:00:00-05:00"}},
+                               {"name": "now", "guidance": {"received": now_iso()}}])
+    check("node guidance staleness is age-based", guided[0]["guidance"].get("stale") is True
+          and guided[1]["guidance"].get("stale") is False)
+    probe_sock = socket.socket()
+    probe_sock.bind(("127.0.0.1", 0))
+    closed_port = probe_sock.getsockname()[1]
+    probe_sock.close()
+    probe = probe_http("/healthz", closed_port, timeout=0.2)
+    check("health probe fails closed on stopped port", probe.get("status") is None and probe.get("ok") is False)
+    parsed_res = parse_host_resources(
+        "load1 7.5\nio_full 31.2\nmem_total_kb 8000000\nmem_avail_kb 900000\n"
+        "swap_total_kb 8000000\nswap_used_kb 5000000\ncpu_count 4\ndstate 6\n")
+    res_eval = evaluate_resource_node("test", "client", parsed_res, {
+        "hours": 24, "samples": 10, "io_full_max": 65.0, "load1_max": 19.77,
+        "mem_avail_min_kb": 871380, "swap_used_max_kb": 3969320,
+        "dstate_max": 19, "io_stall_events": 9})
+    check("host resource parser", parsed_res.get("load1") == 7.5 and parsed_res.get("io_full") == 31.2
+          and parsed_res.get("swap_used_kb") == 5000000 and parsed_res.get("cpu_count") == 4)
+    check("resource flags detect contention", res_eval.get("overall") in ("warning", "critical")
+          and len(res_eval.get("flags", [])) >= 4
+          and any(f.get("kind") == "io_pressure" for f in res_eval.get("flags", [])))
     import sqlite3
     with tempfile.TemporaryDirectory() as td:
         dbp = Path(td) / "n8n.db"
@@ -484,7 +901,9 @@ def self_test():
               and snap.get("executions", {}).get("success_rate") == 50.0)
         check("n8n snapshot per-workflow stats", snap["workflows"]["items"][0].get("success") == 1
               and snap["workflows"]["items"][0].get("error") == 1
-              and snap["workflows"]["items"][0].get("last_status") == "error")
+              and snap["workflows"]["items"][0].get("last_status") == "error"
+              and snap["workflows"]["items"][0].get("nodes") == 2
+              and isinstance(snap.get("db_size_bytes"), int))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -526,9 +945,15 @@ def main(argv=None):
         return self_test()
     if args.install_user_timer:
         return install_user_timer()
+    t0 = time.monotonic()
+    host_resources = local_resource_snapshot()
     n8n = n8n_snapshot()
+    n8n["host_resources"] = host_resources
+    n8n["collection_ms"] = round((time.monotonic() - t0) * 1000, 1)
     write_json(N8N_OUT, n8n)
-    back = backchannel_snapshot()
+    t1 = time.monotonic()
+    back = backchannel_snapshot(host_resources=host_resources)
+    back["collection_ms"] = round((time.monotonic() - t1) * 1000, 1)
     write_json(BACK_OUT, back)
     if args.json:
         print(json.dumps({"n8n": n8n, "backchannel": back}, indent=2, sort_keys=True))

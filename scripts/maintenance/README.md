@@ -72,6 +72,9 @@ python3 scripts/maintenance/observability-extras.py --once
 systemctl --user is-active observability-extras.timer
 python3 scripts/maintenance/observability-extras.py --install-user-timer  # if inactive
 
+# Read-only contention snapshot; run twice ~60s apart for context (observe-only)
+bash scripts/pressure-watch.sh
+
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
 
@@ -92,6 +95,13 @@ set -a; . ./.env.local; set +a
   compare cumulative `iw station dump` counter deltas over two samples. See the
   root README for thresholds, security limits, and official/forum/GitHub
   references.
+- Resource contention is tracked separately from connectivity: the collector
+  adds `resources`/`resource_issues` to `backchannel.json` and `host_resources`
+  to `n8n.json` (local `/proc` + 24h syswatch peaks; Darkhouse/Lighthouse
+  current `/proc` over existing SSH). Flags use IO full ≥30%, load/CPU ≥2,
+  memory available <15%, swap used ≥50%, D-state ≥5, with critical tiers in
+  `RESOURCE_THRESHOLDS`. Current audit flags are ws24-only; investigate with
+  `pressure-watch.sh` twice ~60s apart and do not auto-kill from the monitor.
 
 ## Design notes
 

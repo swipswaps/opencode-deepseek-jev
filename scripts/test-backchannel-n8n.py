@@ -31,8 +31,10 @@ def check_network(body, result):
         "recorded_semantics": "last recorded armed run" in body,
         "on_demand": "on-demand" in body,
         "snapshot_age": "snapshot " in body,
+        "ap_state": ("AP idle" in body or "AP active" in body),
         "host_role": "host role" in body,
         "host_rf": "Host RF (read-only from iw)" in body,
+        "resource_section": "Backchannel node resource contention (read-only)" in body,
         "peer_bus": "peer bus:" in body,
         "request_queue": "queued allowlisted requests (" in body,
         "n8n_provenance": "data/observability/backchannel.json" in body,
@@ -47,6 +49,8 @@ def check_n8n(body, result):
         "read_only": "No credentials, workflow parameters, or secrets are exposed." in body,
         "exec_health": "Execution health" in body and "success rate " in body,
         "snapshot_age": "snapshot " in body,
+        "db_size": "db " in body,
+        "host_resources": ("Host resource contention" in body or "host resources " in body),
         "statuses": "other " in body,
         "workflows": "Workflows" in body,
         "recent": "Recent executions" in body,
@@ -55,6 +59,10 @@ def check_n8n(body, result):
     }
     checks.update(result)
     return checks
+
+
+def is_navigation_abort(failure):
+    return "ERR_ABORTED" in str(failure or "")
 
 
 def summarize(results):
@@ -86,6 +94,8 @@ def self_test():
     check("summary accepts clean result", summarize(sample) is True)
     sample["desktop"]["errors"] = ["boom"]
     check("summary rejects page error", summarize(sample) is False)
+    check("navigation aborts are not failures", is_navigation_abort("net::ERR_ABORTED") is True
+          and is_navigation_abort("net::ERR_CONNECTION_REFUSED") is False)
     print("result: %s" % ("PASS" if failures == 0 else "FAIL"))
     return 0 if failures == 0 else 1
 
@@ -119,8 +129,14 @@ def main(argv=None):
                                       http_credentials={"username": args.username, "password": password})
             page = ctx.new_page()
             errors, failures, bad_responses = [], [], []
+
+            def on_request_failed(req):
+                if is_navigation_abort(req.failure):
+                    return
+                failures.append({"url": req.url, "failure": req.failure})
+
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.on("requestfailed", lambda req: failures.append(req.url))
+            page.on("requestfailed", on_request_failed)
             page.on("response", lambda resp: bad_responses.append({"status": resp.status, "url": resp.url})
                     if resp.status >= 400 else None)
             started = time.time()

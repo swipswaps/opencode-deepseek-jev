@@ -35,6 +35,13 @@ function fmtTime(value) {
   }
 }
 
+function fmtBytes(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1048576).toFixed(2)} MB`;
+}
+
 function StatusBar({ success, error, waiting, running, other }) {
   const total = Math.max(1, (success || 0) + (error || 0) + (waiting || 0) + (running || 0) + (other || 0));
   const parts = [
@@ -99,6 +106,9 @@ export default function N8n() {
   const snapshotAge = ageLabel(doc?.ts);
   const snapshotMs = Date.parse(doc?.ts || "");
   const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
+  const hostRes = doc?.host_resources || null;
+  const hostFlags = Array.isArray(hostRes?.flags) ? hostRes.flags : [];
+  const hostSeverity = hostFlags.some((f) => f.severity === "critical") ? "error" : "warning";
   const latest = recent[0] || null;
   const successRate = executions.success_rate != null
     ? `${Number(executions.success_rate).toFixed(1)}%`
@@ -145,6 +155,11 @@ export default function N8n() {
           Historical snapshot: n8n is installed but not running, and its SQLite DB was last modified {doc.db_modified}. No new executions are being recorded until <code>~/.local/bin/n8n start</code> is started.
         </Alert>
       )}
+      {hostFlags.length > 0 && (
+        <Alert severity={hostSeverity} sx={{ mb: 2 }}>
+          Host resource contention on {hostRes?.node || "ws24"} ({hostFlags.length} flag{hostFlags.length === 1 ? "" : "s"}): {hostFlags.slice(0, 2).map((f) => f.message).join(" · ")}. This can delay n8n and SQLite snapshot reads; see <a href="/app/#network">Network resource flags</a>.
+        </Alert>
+      )}
       {doc?.available && (
         <>
           <Card variant="outlined" sx={{ mb: 2 }}>
@@ -153,7 +168,7 @@ export default function N8n() {
                 <Box sx={{ minWidth: 0 }}>
                   <Typography component="h2" variant="h6">Execution health</Typography>
                   <Typography variant="caption" color="text.secondary" component="div">
-                    Source: n8n SQLite · modified {doc.db_modified || "—"} · credentials {doc.credentials_count ?? "—"} · users {doc.users_count ?? "—"}
+                    Source: n8n SQLite · modified {doc.db_modified || "—"} · db {fmtBytes(doc.db_size_bytes)} · host resources {hostRes?.overall || "—"} · credentials {doc.credentials_count ?? "—"} · users {doc.users_count ?? "—"}
                   </Typography>
                   <Typography variant="caption" color="text.secondary" component="div">
                     snapshot {snapshotAge || "unknown"} · success rate {successRate} · latest run {latest ? fmtTime(latest.started) : "—"}
@@ -166,6 +181,14 @@ export default function N8n() {
                 <Box sx={{ minWidth: 220 }}>
                   <Stack spacing={0.75}>
                     <Typography variant="body2"><strong>n8n {doc.version || "?"}</strong> · {doc.running ? `tcp/${doc.port} listening` : `not listening on tcp/${doc.port}`}</Typography>
+                    {doc.running && (
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+                        <Chip size="small" variant="outlined" color={doc.health?.ok ? "success" : "error"}
+                          label={`health ${doc.health?.status ?? "?"}`} />
+                        <Chip size="small" variant="outlined" color={doc.readiness?.ok ? "success" : "error"}
+                          label={`readiness ${doc.readiness?.status ?? "?"}`} />
+                      </Stack>
+                    )}
                     {doc.running && doc.editor_url ? (
                       <Button size="small" variant="outlined" component="a" href={doc.editor_url} target="_blank" rel="noopener">
                         Open n8n editor
@@ -184,33 +207,42 @@ export default function N8n() {
             </CardContent>
           </Card>
 
-          <Typography component="h2" variant="h6" sx={{ mb: 1 }}>Workflows</Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+            <Typography component="h2" variant="h6">Workflows</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {items.length ? `${items.length} workflow${items.length === 1 ? "" : "s"} · ${items.filter((w) => w.error > 0).length} with errors` : "no workflows"}
+            </Typography>
+          </Stack>
+          {items.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>No workflows recorded in the n8n database.</Typography>}
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))", lg: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mb: 2 }}>
-            {items.map((wf) => (
-              <Card key={wf.id} variant="outlined">
-                <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Typography variant="body2" sx={{ fontWeight: 700, wordBreak: "break-word" }}>{wf.name}</Typography>
-                    <Chip size="small" color={wf.active ? "success" : "default"}
-                      variant={wf.active ? "filled" : "outlined"}
-                      label={wf.active ? "active" : "inactive"} />
-                  </Stack>
-                  <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-                    id {wf.id} · {wf.nodes} node{wf.nodes === 1 ? "" : "s"} · {wf.triggers} trigger{wf.triggers === 1 ? "" : "s"}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" component="div">
-                    updated {fmtTime(wf.updated)}
-                  </Typography>
-                  {wf.executions > 0 ? (
-                    <Typography variant="caption" color="text.secondary" component="div">
-                      runs {wf.executions} · {wf.success || 0} success · {wf.error || 0} error · last {wf.last_status || "?"} {wf.last_started ? `(${fmtTime(wf.last_started)})` : ""}
+            {items.map((wf) => {
+              const wfSuccessPct = wf.executions ? ((wf.success || 0) / wf.executions) * 100 : null;
+              return (
+                <Card key={wf.id} variant="outlined" sx={{ borderColor: wf.error > 0 ? "warning.main" : "divider" }}>
+                  <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                      <Typography variant="body2" sx={{ fontWeight: 700, wordBreak: "break-word" }}>{wf.name}</Typography>
+                      <Chip size="small" color={wf.active ? "success" : "default"}
+                        variant={wf.active ? "filled" : "outlined"}
+                        label={wf.active ? "active" : "inactive"} />
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+                      id {wf.id} · {wf.nodes} node{wf.nodes === 1 ? "" : "s"} · {wf.triggers} trigger{wf.triggers === 1 ? "" : "s"}
                     </Typography>
-                  ) : (
-                    <Typography variant="caption" color="text.secondary" component="div">no executions recorded</Typography>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      updated {fmtTime(wf.updated)}
+                    </Typography>
+                    {wf.executions > 0 ? (
+                      <Typography variant="caption" color={wf.error > 0 ? "warning.main" : "text.secondary"} component="div">
+                        runs {wf.executions} · {wf.success || 0} success · {wf.error || 0} error{wfSuccessPct != null ? ` (${wfSuccessPct.toFixed(1)}% success)` : ""} · last {wf.last_status || "?"} {wf.last_started ? `(${fmtTime(wf.last_started)})` : ""}
+                      </Typography>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary" component="div">no executions recorded</Typography>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
           </Box>
 
           <Divider sx={{ my: 2 }} />

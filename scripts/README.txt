@@ -44,7 +44,7 @@ Canonical full guide with safety limits and research links:
 ../README.md#how-to-use. Run from the repo root on ws24. Everything below is
 read-only unless explicitly marked armed/recorded.
 
-  Read-only snapshots:
+  Read-only snapshots + resource contention:
     python3 scripts/maintenance/observability-extras.py --self-test
     python3 scripts/maintenance/observability-extras.py --once
     systemctl --user is-active observability-extras.timer
@@ -52,6 +52,10 @@ read-only unless explicitly marked armed/recorded.
     python3 scripts/maintenance/observability-extras.py --install-user-timer
     # views: https://10.100.0.24:5099/app/#network and /app/#n8n
     # writes data/observability/backchannel.json and n8n.json (read-only inputs)
+    # resources: local /proc + 24h syswatch peaks; remote Darkhouse/Lighthouse
+    # current /proc over the existing SSH calls; flags IO full >=30%, load/CPU
+    # >=2, mem available <15%, swap used >=50%, D-state >=5 (critical tiers in JSON)
+    bash scripts/pressure-watch.sh   # observe-only; run twice ~60s apart for contention
 
   Backchannel planning/status (does not change radio state):
     python3 scripts/maintenance/wifi-backchannel.py --plan
@@ -2233,7 +2237,7 @@ Catalog backfill — 2026-12-18
 -----------------------------
 
   test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels (--self-test, --screenshots).
-  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots (--once, --self-test, --install-user-timer).
+  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).

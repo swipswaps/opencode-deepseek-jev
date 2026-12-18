@@ -35,18 +35,24 @@ The public Pages build lives in the separate `opencode-observability` repo.
 - **Network** — `/api/network`, `/api/network/live`, and `/api/backchannel`:
   topology/fleet cards, RustDesk reachability, live telemetry, and the
   **Encrypted spare-radio backchannel** panel. The backchannel panel is read-only
-  and on-demand: it shows transport/allowlist, latest recorded PASS/FAIL and
-  hold-sync bar, snapshot age/staleness, per-node guidance, host `iw` RF station
-  counters (including deltas between collector samples), peer bus with stale
-  age, queued allowlisted requests (never auto-executed), and provenance. A
-  header jump button scrolls to the panel; `mode managed` means the AP is idle.
+  and on-demand: it shows transport/allowlist, AP idle/active state, latest
+  recorded PASS/FAIL and hold-sync bar, snapshot age/staleness, per-node
+  guidance, host `iw` RF station counters (including deltas between collector
+  samples), peer bus with stale age, **per-node resource contention** (load/CPU,
+  IO full, memory, swap, D-state, local 24h peaks) with threshold flags and an
+  alert, queued allowlisted requests (never auto-executed), and provenance. A
+  header jump button scrolls to the panel; `mode managed` / `AP idle` means the
+  AP is off while resource flags show host contention independently of link
+  state.
 - **n8n** — `/api/n8n`: read-only snapshot of the local n8n SQLite database.
   Shows version, stopped/listening state, DB size/modified time, 30 s snapshot
-  age, workflows active/inactive and per-workflow run counts, execution health
-  bar (success/error/waiting/running/other) with success rate, recent execution
-  metadata (no payloads), historical-snapshot notice, and mobile horizontal
-  table hint. No credentials, node parameters, emails, or secrets are exposed.
-  Starting n8n is an operator action, not a dashboard button.
+  age, workflows active/inactive with per-workflow runs/errors/success
+  percentage/error highlighting, execution health bar
+  (success/error/waiting/running/other) with success rate, recent execution
+  metadata (no payloads), historical-snapshot notice, host-resource contention
+  alert (`host_resources`), and mobile horizontal table hint. No credentials,
+  node parameters, emails, or secrets are exposed. Starting n8n is an operator
+  action, not a dashboard button.
 - **Activity timeline** — the same `/api/activity` rows: newest first, filters
   (All/Tools/Text/Reasoning/Errors), a Steps switch (off by default), `/`
   focuses search, last-30/all, expand/collapse, copy, duration, and a
@@ -86,10 +92,12 @@ set -a; . ./.env.local; set +a
 ```
 
 Expected: `result: PASS` from the self-test and Playwright; Network shows a fresh
-`snapshot ...` age and `latest PASS` evidence (normally on-demand/idle); n8n
-shows `editor stopped` and `Historical snapshot` when the DB is older than 7
-days. A stale-snapshot warning means `observability-extras.timer` is inactive:
-run `python3 scripts/maintenance/observability-extras.py --install-user-timer`.
+`snapshot ...` age, `latest PASS` evidence (normally on-demand/idle), and
+resource flags (`resources ok` when clean); n8n shows `editor stopped`,
+`Historical snapshot` when the DB is older than 7 days, and a host-resource
+contention alert when ws24 is under pressure. A stale-snapshot warning means
+`observability-extras.timer` is inactive; run
+`python3 scripts/maintenance/observability-extras.py --install-user-timer`.
 The canonical full operating procedure, safety limits, and research references
 live in the root [`README.md`](../README.md#how-to-use). Do not expose n8n or the
 backchannel AP to untrusted networks; both are read-only in this app.
@@ -116,12 +124,13 @@ backchannel AP to untrusted networks; both are read-only in this app.
 ## Tests / evidence
 
 - `npm run build` (Vite build is the source-level gate).
-- `python3 scripts/test-backchannel-n8n.py --self-test` proves its summary
-  parser; `python3 scripts/test-backchannel-n8n.py` verifies `/app/#network`
-  and `/app/#n8n` at 1440×1000 and 390×844 with zero page errors, zero failed
-  requests, no horizontal page overflow, jump-button behavior, mobile scroll
-  hint, and rendered backchannel/n8n data. Add `--screenshots DIR` for full-page
-  PNG evidence.
+- `python3 scripts/test-backchannel-n8n.py --self-test` proves its summary,
+  navigation-abort, and helper checks; `python3 scripts/test-backchannel-n8n.py`
+  verifies `/app/#network` and `/app/#n8n` at 1440×1000 and 390×844 with zero
+  page errors, zero non-abort failed requests, no horizontal page overflow,
+  jump-button behavior, resource contention section, host-resource notice,
+  mobile scroll hint, DB size, and rendered backchannel/n8n data. Add
+  `--screenshots DIR` for full-page PNG evidence.
 - Playwright (host browser) also exercised Overview, Activity, Sessions (123
   rows), Todos (5), desktop 1280×900 and mobile 390×844.
 - Screenshots (refreshed 2026-11-05):

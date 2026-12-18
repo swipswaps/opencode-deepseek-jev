@@ -529,9 +529,20 @@ function BackchannelPanel({ data }) {
   const rf = data.rf || {};
   const rfStations = Array.isArray(rf.stations) ? rf.stations : [];
   const rfIsAp = String(rf.mode || "").toLowerCase() === "ap";
+  const collection = data.collection || {};
+  const dhFailed = collection.darkhouse && collection.darkhouse.ok === false;
+  const lhFailed = collection.lighthouse && collection.lighthouse.ok === false;
+  const resources = data.resources || {};
+  const resourceIssues = Array.isArray(data.resource_issues)
+    ? data.resource_issues
+    : Object.values(resources).flatMap((r) => (r && Array.isArray(r.flags) ? r.flags : []));
+  const resourceNodes = [...new Set(resourceIssues.map((f) => f.node).filter(Boolean))];
+  const resourceSeverity = resourceIssues.some((f) => f.severity === "critical") ? "error" : "warning";
   const snapshotAge = ageLabel(data.ts);
   const snapshotMs = Date.parse(data.ts || "");
   const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
+  const hasRun = Boolean(lr.start_ts || lr.end_ts);
+  const rfAge = ageLabel(rf.collected);
   const ok = Number(lr.hold_sync_ok || 0);
   const fail = Number(lr.hold_sync_fail || 0);
   const total = Math.max(1, ok + fail);
@@ -561,9 +572,14 @@ function BackchannelPanel({ data }) {
           </Box>
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
             <Chip size="small" variant="outlined" label={`ch ${tr.channel || 6}`} />
-            <Chip size="small" color={lr.pass ? "success" : "error"} label={lr.pass ? "latest PASS" : "latest FAIL"} />
+            <Chip size="small" color={rfIsAp ? "warning" : "default"} variant={rfIsAp ? "filled" : "outlined"}
+              label={rfIsAp ? `AP active${rfStations.length ? ` · ${rfStations.length} sta` : ""}` : "AP idle"} />
+            <Chip size="small" color={hasRun ? (lr.pass ? "success" : "error") : "default"}
+              label={hasRun ? (lr.pass ? "latest PASS" : "latest FAIL") : "no recorded run"} />
             <Chip size="small" variant="outlined" label={`${ok}/${ok + fail} sync ok`} />
             <Chip size="small" variant="outlined" label={lr.hold_seconds ? `hold ${lr.hold_seconds}s` : "not armed"} />
+            <Chip size="small" variant="outlined" color={resourceIssues.length ? resourceSeverity : "success"}
+              label={resourceIssues.length ? `resource flags ${resourceIssues.length}` : "resources ok"} />
           </Stack>
         </Stack>
         {snapshotStale && (
@@ -575,6 +591,26 @@ function BackchannelPanel({ data }) {
         {lr.start_ts && !lr.pass && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
             Latest run failed ({lr.end_ts || "?"}, cleanup failures {lr.cleanup_failures ?? "?"}). Last passing run: {lp.ts || "—"} (rc {lp.rc ?? "?"}).
+          </Alert>
+        )}
+        {rfIsAp && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            AP is active now (live RF evidence). This is an on-demand hold with a bounded timeout; verify cleanup and primary restoration after it ends.
+          </Alert>
+        )}
+        {dhFailed && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            Darkhouse host RF/log collection failed (rc {collection.darkhouse.rc}); RF and host-log fields may be stale.
+          </Alert>
+        )}
+        {lhFailed && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            Lighthouse guidance collection failed (rc {collection.lighthouse.rc}); node guidance may be stale.
+          </Alert>
+        )}
+        {resourceIssues.length > 0 && (
+          <Alert severity={resourceSeverity} sx={{ mt: 1.5 }}>
+            Resource contention on {resourceNodes.join(", ")} ({resourceIssues.length} flag{resourceIssues.length === 1 ? "" : "s"}): high IO/load/memory/swap or D-state pressure can delay backchannel sync, SSH collection, recovery timers, and n8n SQLite reads.
           </Alert>
         )}
         <Box sx={{ mt: 1.5 }}>
@@ -594,6 +630,7 @@ function BackchannelPanel({ data }) {
           {nodes.map((n) => {
             const g = n.guidance || {};
             const net = nodeNet[n.name] || {};
+            const res = resources[n.name] || {};
             const stale = Array.isArray(g.stale_peers) ? g.stale_peers : [];
             const pcount = Array.isArray(g.peers) ? g.peers.length : 0;
             return (
@@ -616,29 +653,103 @@ function BackchannelPanel({ data }) {
                   ) : null}
                   {g.severity && <Chip size="small" variant="outlined" label={g.severity} sx={{ height: 20, fontSize: 10 }} />}
                   {pcount > 0 && <Chip size="small" variant="outlined" label={`${pcount} peers`} sx={{ height: 20, fontSize: 10 }} />}
+                  {res.flags && res.flags.length > 0 && (
+                    <Chip size="small" variant="outlined" color={res.overall === "critical" ? "error" : "warning"}
+                      label={`resource flags ${res.flags.length}`} sx={{ height: 20, fontSize: 10 }} />
+                  )}
                 </Stack>
                 {stale.length > 0 && <Typography variant="caption" color="warning.main" component="div" sx={{ mt: 0.5 }}>stale peers: {stale.join(", ")}</Typography>}
-                {g.overall && <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>last sync {g.received || "—"}</Typography>}
+                {g.overall && (
+                  <Typography variant="caption" color={g.stale ? "warning.main" : "text.secondary"} component="div" sx={{ mt: 0.5 }}>
+                    last sync {g.received || "—"}{g.stale ? " (stale)" : ""}
+                  </Typography>
+                )}
               </Box>
             );
           })}
         </Box>
+        {Object.keys(resources).length > 0 && (
+          <Box sx={{ mt: 1.5, p: 1.25, border: "1px solid", borderColor: resourceIssues.length ? (resourceSeverity === "error" ? "error.main" : "warning.main") : "divider", borderRadius: 1.5 }}>
+            <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap" }}>
+              <Typography variant="caption" color="text.secondary">Backchannel node resource contention (read-only)</Typography>
+              <Chip size="small" color={resourceIssues.length ? resourceSeverity : "success"} variant="outlined"
+                label={resourceIssues.length ? `${resourceIssues.length} flag${resourceIssues.length === 1 ? "" : "s"}` : "no flags"} sx={{ height: 20, fontSize: 10 }} />
+            </Stack>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1, mt: 0.75 }}>
+              {Object.entries(resources).map(([name, r]) => {
+                const cur = (r && r.current) || {};
+                const win = (r && r.window_24h) || null;
+                const flags = Array.isArray(r && r.flags) ? r.flags : [];
+                const cpu = Number(cur.cpu_count);
+                const load = Number(cur.load1);
+                const perCpu = cpu > 0 && Number.isFinite(load) ? load / cpu : null;
+                const tone = r && r.overall === "critical" ? "error" : r && r.overall === "warning" ? "warning" : "success";
+                return (
+                  <Box key={name} sx={{ minWidth: 0, p: 1, border: "1px solid", borderColor: flags.length ? (tone === "error" ? "error.main" : "warning.main") : "divider", borderRadius: 1 }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>{name} <span className="muted" style={{ fontWeight: 400 }}>({(r && r.role) || "node"})</span></Typography>
+                      <Chip size="small" color={tone} variant="outlined" label={(r && r.overall) || "?"} sx={{ height: 18, fontSize: 9 }} />
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.4 }}>
+                      load {fmtNum(cur.load1, 2)}{perCpu != null ? ` (${fmtNum(perCpu, 2)}/cpu)` : ""} · IO full {fmtNum(cur.io_full, 2)}% · mem {fmtGB(cur.mem_avail_kb)} · swap {fmtGB(cur.swap_used_kb)} · D-state {cur.dstate ?? "—"}
+                    </Typography>
+                    {win && win.samples ? (
+                      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+                        24h peak IO {fmtNum(win.io_full_max, 1)}% · load {fmtNum(win.load1_max, 1)} · mem min {fmtGB(win.mem_avail_min_kb)} · swap max {fmtGB(win.swap_used_max_kb)} · D-state {win.dstate_max ?? "—"} · io-stalls {win.io_stall_events ?? "—"} · {win.samples} samples
+                      </Typography>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+                        current snapshot only; no local 24h history collected for remote node
+                      </Typography>
+                    )}
+                    {flags.slice(0, 4).map((f, i) => (
+                      <Typography key={`${f.kind}-${i}`} variant="caption" component="div" color={f.severity === "critical" ? "error.main" : "warning.main"}>
+                        {f.message}
+                      </Typography>
+                    ))}
+                    {flags.length > 4 && <Typography variant="caption" color="text.secondary" component="div">+{flags.length - 4} more flag(s) in backchannel.json</Typography>}
+                  </Box>
+                );
+              })}
+            </Box>
+          </Box>
+        )}
         <Box sx={{ mt: 1.5, p: 1.25, border: "1px dashed", borderColor: "divider", borderRadius: 1.5 }}>
           <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ flexWrap: "wrap" }}>
             <Typography variant="caption" color="text.secondary">Host RF (read-only from iw)</Typography>
+            {rfAge ? <Typography variant="caption" color="text.secondary">sampled {rfAge}</Typography> : null}
             <Chip size="small" variant="outlined" label={`mode ${rf.mode || "unknown"}`} sx={{ height: 20, fontSize: 10 }} />
             {rf.channel ? <Chip size="small" variant="outlined" label={`ch ${rf.channel}`} sx={{ height: 20, fontSize: 10 }} /> : null}
           </Stack>
           {rfIsAp && rfStations.length > 0 ? (
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))" }, gap: 1, mt: 0.75 }}>
-              {rfStations.map((station) => (
-                <Box key={station.mac} sx={{ minWidth: 0 }}>
-                  <Typography variant="caption" component="div" sx={{ fontFamily: "monospace" }}>{station.mac}</Typography>
-                  <Typography variant="caption" color="text.secondary" component="div">
-                    signal {station.signal_dbm ?? "—"} dBm{station.signal_avg_dbm != null ? ` (avg ${station.signal_avg_dbm})` : ""} · tx {station.tx_bitrate || "—"} · retries {station.tx_retries ?? "—"} / failed {station.tx_failed ?? "—"} · inactive {station.inactive_ms ?? "—"} ms · connected {station.connected_s ?? "—"} s
-                  </Typography>
-                </Box>
-              ))}
+              {rfStations.map((station) => {
+                const sig = station.signal_avg_dbm ?? station.signal_dbm;
+                const sigColor = sig == null ? "default" : sig >= -67 ? "success" : sig >= -75 ? "warning" : "error";
+                const d = station.deltas || {};
+                const deltaParts = [
+                  d.tx_packets_delta != null ? `tx +${d.tx_packets_delta}` : null,
+                  d.rx_packets_delta != null ? `rx +${d.rx_packets_delta}` : null,
+                  d.tx_retries_delta != null ? `retries +${d.tx_retries_delta}` : null,
+                  d.tx_failed_delta != null ? `failed +${d.tx_failed_delta}` : null,
+                  d.beacon_loss_delta != null ? `beacon loss +${d.beacon_loss_delta}` : null,
+                ].filter(Boolean);
+                return (
+                  <Box key={station.mac} sx={{ minWidth: 0 }}>
+                    <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+                      <Typography variant="caption" component="div" sx={{ fontFamily: "monospace" }}>{station.mac}</Typography>
+                      {sig != null && <Chip size="small" color={sigColor} variant="outlined" label={`sig ${sig} dBm`} sx={{ height: 18, fontSize: 9 }} />}
+                      {d.window_s != null && <Chip size="small" variant="outlined" label={`Δ ${d.window_s}s`} sx={{ height: 18, fontSize: 9 }} />}
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      signal {station.signal_dbm ?? "—"} dBm{station.signal_avg_dbm != null ? ` (avg ${station.signal_avg_dbm})` : ""} · tx {station.tx_bitrate || "—"} · retries {station.tx_retries ?? "—"} / failed {station.tx_failed ?? "—"} · inactive {station.inactive_ms ?? "—"} ms · connected {station.connected_s ?? "—"} s
+                    </Typography>
+                    <Typography variant="caption" color={deltaParts.length ? "text.secondary" : "text.disabled"} component="div">
+                      {deltaParts.length ? `since last sample: ${deltaParts.join(" · ")}` : "next 30s sample adds rx/tx counter deltas"}
+                    </Typography>
+                  </Box>
+                );
+              })}
             </Box>
           ) : (
             <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
@@ -648,7 +759,11 @@ function BackchannelPanel({ data }) {
         </Box>
         {peers.length > 0 ? (
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
-            peer bus: {peers.map((p) => `${p.node}=${p.overall || "?"}${p.stale ? " (stale)" : ""}`).join(" · ")}
+            peer bus: {peers.map((p) => {
+              const age = ageLabel(p.last_received || p.received);
+              const stale = p.stale || p.stale_now;
+              return `${p.node}=${p.overall || "?"}${stale ? ` (stale${age ? `, ${age}` : ""})` : ""}`;
+            }).join(" · ")}
           </Typography>
         ) : (
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>

@@ -126,16 +126,52 @@ README title names the stack; this line supplies the expansion that
     stores `.cast` (timestamped timing/events) + `.txt` (plain text) under
     `data/observability/asciinema/`, and appends `index.jsonl` with the real
     child exit code. Use this for any privileged operator test.
+- Added **resource-contention monitoring** alongside connectivity:
+  - `observability-extras.py` samples local `/proc` (load1, PSI IO `full
+    avg10`, memory, swap, D-state, CPU count) and 24h local `syswatch.db` peaks,
+    plus current `/proc` on Darkhouse and Lighthouse over the existing SSH
+    calls — no new daemon and no writes.
+  - It evaluates documented thresholds (IO full ≥30%, load ≥2/CPU, available
+    memory <15%, swap used ≥50%, D-state ≥5), writes `resources` /
+    `resource_issues` in `backchannel.json` and `host_resources` in
+    `n8n.json`, and surfaces flags in `/app/#network` and `/app/#n8n`.
+  - Audit finding: **ws24 resource contention** — 24h peaks IO full 65.2% (avg
+    10.0%), load1 19.77 on 4 CPUs (4.94/CPU), available memory min 0.83 GB
+    (11.6%), swap max 3.79 GB (52.7%), D-state max 19, and 9 `io-stall` events;
+    Darkhouse/Lighthouse current samples were normal. Flags are diagnostic, not
+    automatic remediation.
 
 ### Where we are
 
-- **Nodes:** ws24 healthy (`rtl8188ee` primary); Lighthouse degraded only from
-  `b43` RF risk (`wlp2s0b1`, retry ~0.67, recovery latency avg ~2.6s/max 18s,
-  active `node_retry_high` alert); Darkhouse healthy (`wl` primary + `rt73usb`
-  secondary). All WAN/gateway MTUs 1500; RustDesk 1.5.5 port 21120; Nebula
-  control links up. Latest soak snapshot: 558 samples / 32,168s (~536 min),
-  50 incidents, 50 successful recoveries / 15 failed (failures are historical
-  test/duplicate-profile quiesce attempts; current paths healthy).
+- **Nodes:** latest `node-networks.json` (2026-12-18) reports ws24, Lighthouse,
+  and Darkhouse all `healthy` on their primary paths; **Lighthouse** still has
+  historical `b43` RF risk and the last recorded backchannel guidance (stale) is
+  `monitor_rf_risk`/`degraded` — monitor, do not retry vendor `wl`. All
+  WAN/gateway MTUs 1500; RustDesk 1.5.5 port 21120; Nebula control links up.
+  Latest soak snapshot: 1,408 samples / 84,147s (~1,402 min), 57 incidents,
+  56 successful recoveries / 18 failed (failures are historical
+  test/duplicate-profile quiesce attempts), 0 active alerts; Eero 2.4 GHz avg
+  15% / max 18%, `action=none`.
+- **Current flagged issues (2026-12-18 audit):**
+  - **ws24 resource contention (critical flags):** IO full pressure 24h peak
+    65.2% (avg 10.0%, current ~3–10%), load1 19.77 on 4 CPUs (4.94/CPU peak),
+    available memory min 0.83 GB (11.6%), swap used max 3.79 GB (52.7%),
+    D-state max 19, 9 `io-stall` events in 24h. Current swap remains ~3.8 GB and
+    current load 3–9; investigate with `scripts/pressure-watch.sh` (twice, ~60s
+    apart), `io-stall` events/D-state (`sqlite3`, `python3`, `journalctl`,
+    `kworker` seen historically), and top CPU/memory holders. This can delay
+    backchannel sync/SSH collection, recovery timers, and n8n SQLite snapshots.
+    Do not kill processes automatically from the monitor.
+  - **Backchannel connectivity/RF:** on-demand AP is **idle** (`mode managed`);
+    latest recorded run `20261218T122419Z` passed 19/19 syncs with cleanup
+    failures 0. Peer summaries/node guidance are from 07:36 and are now marked
+    `(stale)`; this is not a live heartbeat. Lighthouse b43 remains the known RF
+    risk; Eero has no sustained contention alert and stays read-only/monitor-only.
+  - **n8n:** installed v1.95.3 but **stopped**; DB is a historical snapshot
+    (14 workflows/9 active, 79 executions, 64 success/15 error = 81.0%, ~1.6 MB,
+    modified 2025-06-08). The n8n tab now warns about ws24 host contention and
+    shows per-workflow success/error context; structured `/metrics` is not
+    enabled yet (documented upgrade path below).
 - **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
   `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
   Backchannel is validated on-demand only; WPA2/WPA3 AP hardware is still needed
@@ -149,27 +185,28 @@ README title names the stack; this line supplies the expansion that
   automatic command execution with signed approvals, dynamic host election,
   full IP mesh/WireGuard overlay, continuous open AP (rejected until secure
   WPA2/WPA3 hardware exists).
-- **Visualizations + n8n integration:** `observability-extras.py` refreshes
-  read-only `data/observability/backchannel.json` and `n8n.json` every 30s.
-  `/app/#network` now includes the **Encrypted spare-radio backchannel** panel
-  with an **on-demand** chip, snapshot age, recorded-run semantics, latest
-  PASS/FAIL + hold sync bar, per-node guidance/overall health, host RF from
-  `iw dev wlp0s18u1u1 info/station dump` (station RF fields appear only in AP
-  mode), peer bus, queued-request count, provenance, and a top **Backchannel
-  PASS/FAIL** jump button. A new **`/app/#n8n` tab** shows the actual local n8n
-  install (`/home/owner/.n8n/database.sqlite`, v1.95.3, currently stopped) with
-  14 workflows (9 active), 79 executions (64 success / 15 error, 81.0% success),
-  per-workflow run/error/last-run stats, recent runs, statuses including `other`,
-  snapshot freshness, and read-only `/api/n8n`; no n8n credentials/node
-  parameters are exposed. Backend routes `/api/backchannel` and `/api/n8n` were
-  added and the web bundle rebuilt. The collector now writes the n8n snapshot
-  first, batches Darkhouse SSH reads into one call (6.3s → 2.1s measured),
-  aggregates n8n execution stats in SQL and excludes soft-deleted rows. Playwright
-  verified both pages at desktop 1440x1000 and mobile 390x844 with zero page
-  errors, zero failed requests, and no horizontal page overflow; n8n mobile
-  execution table scrolls horizontally at 680px with a swipe hint. Host config
-  and DB permissions were tightened to `0600` after n8n warned its settings file
-  was too wide. Reusable check: `scripts/test-backchannel-n8n.py`.
+- **Visualizations + n8n + resource monitoring:** `observability-extras.py`
+  refreshes read-only `data/observability/backchannel.json` and `n8n.json` every
+  30s. The collector writes the n8n snapshot first, fetches Lighthouse and
+  Darkhouse concurrently with bounded timeouts, exposes `collection_ms` (latest
+  full collection ~1.3–1.5s), aggregates n8n execution stats in SQL, excludes
+  soft-deleted rows, and no longer loads workflow `nodes` JSON into Python
+  (SQLite `json_array_length` only). `/app/#network` includes the **Encrypted
+  spare-radio backchannel** panel with on-demand/AP-idle/AP-active state,
+  snapshot age, latest PASS/FAIL + hold sync bar, peer/node staleness, host RF
+  from `iw dev wlp0s18u1u1 info/station dump` with counter deltas, **resource
+  contention flags** (IO/load/memory/swap/D-state + 24h local peaks), queued
+  requests, provenance, and top **Backchannel PASS/FAIL** jump button. The
+  **`/app/#n8n` tab** shows version, DB size/modified time, snapshot age,
+  stopped/listening state, health/readiness chips when listening, execution
+  health/statuses including `other`, success rate, workflows with per-workflow
+  success percentage/error highlighting, recent executions, historical notice,
+  and a ws24 host-resource warning. No n8n credentials/node parameters/secrets
+  are exposed. Backend routes `/api/backchannel` and `/api/n8n` serve the
+  snapshots. Playwright (Chromium + real Google Chrome) verified both pages at
+  desktop 1440x1000 and mobile 390x844 with zero page errors, zero non-abort
+  failed requests, and no horizontal overflow; n8n mobile table scrolls at 680px
+  with a swipe hint. Reusable check: `scripts/test-backchannel-n8n.py`.
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
   timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
   `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
@@ -219,9 +256,10 @@ set -a; . ./.env.local; set +a
 
 Expected: collector `result: PASS` / `wrote .../n8n.json and .../backchannel.json`,
 timer `active`, Playwright `result: PASS`, and the Network panel shows `latest PASS`
-with `snapshot <age>` while the n8n tab shows `editor stopped` (n8n is installed
-but not running) and `Historical snapshot` when the database is old. Use the
-detailed sections below when something is not green.
+with `snapshot <age>` plus resource flags (`resources ok` when clean). The n8n
+tab shows `editor stopped` (n8n is installed but not running), `Historical
+snapshot` when the DB is old, and a host-resource contention alert when ws24 is
+under pressure. Use the detailed sections below when something is not green.
 
 #### 1. Start/verify the dashboard and 30s snapshots
 
@@ -239,11 +277,17 @@ and `data/observability/backchannel.json` atomically every 30 seconds and has
 no write access to n8n or the backchannel radios. The dashboard fetches them
 through `/api/n8n` and `/api/backchannel`. If either page looks empty, run
 `--once` above and reload; if the timer is inactive, reinstall it.
-The collector writes the n8n snapshot before querying remote hosts, uses one
-batched SSH read for Darkhouse, and keeps each remote timeout bounded so a slow
-node cannot starve both snapshots. It records the snapshot timestamp; the UI
-warns after 120 seconds without a refresh. An inactive timer or stale
-`snapshot ...` label means the page is historical evidence, not live telemetry.
+The collector writes the n8n snapshot before querying remote hosts, fetches
+Lighthouse and Darkhouse concurrently (one batched SSH read for Darkhouse) with
+bounded timeouts, and includes `collection_ms` plus per-node collection status
+in `backchannel.json`. It also reads local `/proc` and 24h `syswatch.db` peaks,
+and adds current `/proc` load/IO/memory/swap/D-state from Darkhouse and
+Lighthouse over those same SSH calls; results go to `resources` /
+`resource_issues` in `backchannel.json` and `host_resources` in `n8n.json`.
+Partial SSH failures appear as a warning in the panel and do not silently
+masquerade as live data. It records the snapshot timestamp; the UI warns after
+120 seconds without a refresh. An inactive timer or stale `snapshot ...` label
+means the page is historical evidence, not live telemetry.
 
 If the dashboard page itself is down, restore it with `./scripts/web.sh`; if the
 web bundle was changed, run `npm --prefix web run build` and restart the
@@ -258,6 +302,7 @@ python3 scripts/maintenance/eero-net-audit.py --once       # read-only Eero seri
 python3 scripts/maintenance/eero-contention-analyze.py --once
 python3 scripts/maintenance/wan-mtu-audit.py --once
 bash scripts/recovery-status.sh --write                    # recovery.json for /recovery
+bash scripts/pressure-watch.sh                              # observe-only PSI/load/D-state snapshot; run twice ~60s apart
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -285,11 +330,20 @@ Read the results in this order:
    `ts` field. A stale file or an inactive collector timer means the panel is
    historical; refresh with `--once` before trusting it. `latest PASS` is the
    last **recorded armed run**, not a permanently running AP. The backchannel is
-   active now only when the host RF row reports `mode AP` (and stations appear);
-   `mode managed` normally means the on-demand link is off. A recorded PASS can
-   be hours old while the link is idle. Peer entries whose `last_received` is
-   older than 120 seconds are marked `(stale)` after collection; do not treat an
-   old peer bus line as a live heartbeat.
+   active now only when the host RF row reports `mode AP` / `AP active` (and
+   stations appear); `mode managed` / `AP idle` normally means the on-demand link
+   is off. A recorded PASS can be hours old while the link is idle. Peer entries
+   and node guidance whose timestamp is older than 120 seconds are marked
+   `(stale)` after collection; do not treat an old peer bus line or green
+   `overall` chip as a live heartbeat. `collection` records Lighthouse and
+   Darkhouse SSH status; a failed collection shows a warning.
+5. **Resource contention (beyond connectivity)** — inspect `backchannel.json` →
+   `resources`/`resource_issues` (and the Network/n8n alert), not just gateway
+   state. Local ws24 includes 24h syswatch peaks; Darkhouse/Lighthouse show
+   current `/proc` only. High IO/load/memory pressure can delay backchannel
+   syncs, SSH collection, recovery timers, and n8n SQLite reads even while the
+   network path is healthy. Use `scripts/pressure-watch.sh` twice ~60s apart and
+   inspect `io-stall` events/D-state; the monitor flags, it does not kill.
 
 #### 3. Read and monitor the backchannel correctly
 
@@ -316,7 +370,9 @@ While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
   treat cleanup failures as an incident, not a cosmetic warning.
 - **Node cards** — Darkhouse is the AP host (`host role`); ws24 and Lighthouse
   show their encrypted guidance action (`standby`, `monitor_rf_risk`,
-  `recover_primary`), overall health, peer count, stale peers, and last sync.
+  `recover_primary`), overall health, peer count, stale peers, and last sync
+  (marked `(stale)` when older than 120 seconds). A green `overall` chip is the
+  last recorded guidance, not a continuous live heartbeat.
 - **Host RF row** — read-only `iw dev wlp0s18u1u1 info/station dump`. Outside
   AP mode it shows `mode managed` (no backchannel running); while the AP is
   active it shows the active-AP state, per-station signal/avg, tx/rx bitrate and
@@ -326,6 +382,16 @@ While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
   10–30 seconds apart and look for growth; do not tune a radio from one sample.
 - **Top jump button** — the page header’s **Backchannel PASS/FAIL** button jumps
   to the panel; it is a convenience link, not a live status indicator.
+- **Resource contention (beyond connectivity)** — the panel shows per-node
+  `resources` with current load/CPU, IO full, memory available, swap used,
+  D-state, and local 24h peaks (`syswatch.db`), plus flags when thresholds are
+  crossed: IO full ≥30% (critical ≥60%), load1 ≥2/CPU (critical ≥4), memory
+  available <15% (critical <8%), swap used ≥50% (critical ≥85%), D-state ≥5
+  (critical ≥10). These are diagnostic flags; a healthy gateway/AP does not
+  mean the host is not saturated. Current audit flags are all on ws24 (IO peak
+  65.2%, load peak 19.77, memory min 0.83 GB, swap 52.7%, D-state 19); Darkhouse
+  and Lighthouse current samples are clean. See the resource-contention
+  subsection below for the PSI rationale and investigation steps.
 - **Peer bus / requests** — peer summaries and stale-peer alerts from guidance;
   queued allowlisted recovery requests (count shown even when zero) are for
   **operator review and are never auto-executed**.
@@ -353,6 +419,22 @@ second OpenWrt thread shows the retry/failure counter fields in practice
 Use signal average, negotiated MCS/bitrate, inactive time, and counter deltas
 together; signal alone can look good while noise/retries are high. These checks
 supplement, not replace, the node watchdog’s retry/beacon and gateway probes.
+
+**Resource contention is a separate failure domain.** Linux Pressure Stall
+Information (PSI) measures the share of wall time tasks are stalled; `full` is
+the time all non-idle tasks are stalled (thrashing), while `some` is an early
+latency signal (<https://docs.kernel.org/accounting/psi.html>; Kubernetes’
+PSI guide notes `full` is the severe shortage signal:
+<https://kubernetes.io/docs/reference/instrumentation/understand-psi-metrics/>).
+The Prometheus `node_exporter` pressure collector exports `full` stall counters
+(<https://github.com/prometheus/node_exporter/blob/master/collector/pressure_linux.go>),
+and its node mixin/community rules use load-per-CPU and memory-available
+thresholds (<https://github.com/prometheus/node_exporter/blob/master/docs/node-mixin/rules/rules.libsonnet>,
+<https://github.com/samber/awesome-prometheus-alerts/blob/master/dist/rules/host-and-hardware/node-exporter.yml>).
+This collector samples `io_full avg10`, load1/CPU, `MemAvailable/MemTotal`,
+swap used/total, and D-state count; the flags above are a starting point, not a
+replacement for a baseline. The monitor only reads and flags — investigate
+before acting, and never auto-kill processes or reset radios from this loop.
 
 Security and operating limits (why the link is bounded and isolated):
 
@@ -453,6 +535,11 @@ stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite
 # curl -fsS http://127.0.0.1:5678/healthz/readiness
 ```
 
+- The n8n tab warns when ws24 has host resource contention (`host_resources`
+  in `/api/n8n`), because high IO/load/memory pressure can delay n8n and its
+  SQLite snapshot even when the service is healthy. Per-workflow cards show
+  success percentage and highlight workflows with errors; execution statuses
+  include `other`.
 - **Health vs readiness:** official n8n docs say `/healthz` returns HTTP 200
   when the instance is reachable but does not test the DB; `/healthz/readiness`
   returns 200 only when the DB is connected and migrated. Do not expose either
@@ -568,6 +655,9 @@ Operator notes and boundaries:
 |---|---|---|
 | Panel says `snapshot ...` > 2 min or warning | `systemctl --user is-active observability-extras.timer` | `python3 scripts/maintenance/observability-extras.py --once`; if inactive, `--install-user-timer` |
 | Backchannel `latest FAIL` or `cleanup_failures > 0` | `data/observability/asciinema/*.txt`, `wifi-backchannel.py --status` | Read the last run; do **not** retry in a loop. Run recorded `--cleanup`/verify primaries and watchdog |
+| Panel warns Darkhouse/Lighthouse collection failed | `collection` in `backchannel.json`; `ssh -o BatchMode=yes owner@10.100.0.25 true` / `.1` | Wait for next 30s sample; check mesh/SSH and `node-net-fleet.py --once`; do not assume RF/guidance is fresh |
+| `resource flags N` / critical resource alert | `backchannel.json` → `resources`/`resource_issues`; `bash scripts/pressure-watch.sh` twice ~60s apart | Inspect top CPU/mem, D-state, `io-stall` events and `ps` wait; reduce load/backups/DB work; do not auto-kill from the monitor |
+| n8n tab shows host resource contention | `host_resources` in `n8n.json`; `/api/backchannel` resource section | Same contention as ws24; n8n stopped is expected historically. Investigate host pressure before starting heavier jobs |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
 | n8n tab says `unavailable` or `Historical snapshot` | `stat -c '%a %n' ~/.n8n/database.sqlite`; `observability-extras.py --once` | n8n stopped is expected; start only locally when needed. DB older than 7 days is labeled historical |
@@ -596,6 +686,12 @@ Operator notes and boundaries:
   <https://github.com/n8n-io/n8n-observability>
 - Community n8n dashboard patterns:
   <https://github.com/nluecke/grafana-n8n-dashboards>
+- Linux Pressure Stall Information (PSI) and resource-contention practice:
+  <https://docs.kernel.org/accounting/psi.html>,
+  <https://kubernetes.io/docs/reference/instrumentation/understand-psi-metrics/>,
+  <https://github.com/prometheus/node_exporter/blob/master/collector/pressure_linux.go>,
+  <https://github.com/prometheus/node_exporter/blob/master/docs/node-mixin/rules/rules.libsonnet>,
+  <https://github.com/samber/awesome-prometheus-alerts/blob/master/dist/rules/host-and-hardware/node-exporter.yml>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 
