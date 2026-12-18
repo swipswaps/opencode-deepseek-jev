@@ -12,7 +12,6 @@
 #   bash scripts/ux.sh findings          # guided :5099 findings (plain language)
 #   bash scripts/ux.sh recall [keyword]  # keyword recall, default: mesh
 #   bash scripts/ux.sh cost              # cost accounting
-#   bash scripts/ux.sh review            # pre-push semantic review (SKIP if uninstalled)
 #   bash scripts/ux.sh net               # DNS recovery-loop check (never mutates)
 #   bash scripts/ux.sh webdiag           # read-only :4096/:5099 access-plane diagnosis
 # Exit 0 all-green, 2 otherwise.
@@ -21,14 +20,13 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 3
 usage() {
-    printf 'usage: bash scripts/ux.sh [help|status|chrome|probe|findings|recall [kw]|cost|review|net]\n'
+    printf 'usage: bash scripts/ux.sh [help|status|chrome|probe|findings|recall [kw]|cost|net]\n'
     printf '  status   chrome + probe (the PASS check)\n'
     printf '  chrome   ensure CDP browser\n'
     printf '  probe    probe + telemetry\n'
     printf '  findings guided :5099 findings in plain language\n'
     printf '  recall   keyword recall over sessions (default: mesh)\n'
     printf '  cost     cost accounting\n'
-    printf '  review   pre-push semantic review (SKIP if reviewer absent)\n'
     printf '  net      DNS recovery-loop check (never mutates)\n'
     printf '  webdiag  read-only :4096/:5099 access-plane diagnosis\n'
 }
@@ -44,7 +42,6 @@ case "$cmd" in
         exit "$?"
         ;;
     cost) bash scripts/cost.sh; exit "$?" ;;
-    review) bash scripts/review-diff.sh; exit "$?" ;;
     net) bash scripts/dns-guard.sh; exit "$?" ;;
     webdiag) bash scripts/diag-opencode-web.sh; exit "$?" ;;
     status)

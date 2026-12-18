@@ -79,3 +79,26 @@ served container. `nimble` is commercial and not wanted for localhost work.
    (usability), or accept the table twins as the accessible path.
 5. If a browser is available on the host, run axe/Lighthouse as a periodic,
    non-blocking audit; do not make a network browser a container gate.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/plans/TOOL-AUDIT.md
+caac758b026c19551b104ff06a952bd1aa36ef6b 2026-11-10T19:53:06-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/plans/TOOL-AUDIT.md
+81
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records a read-only census of 58,991 parts across 106 sessions showing which agent tools are actually used (bash 8,114; edit 3,145) and which script and UX gaps are real rather than peer-repo noise.
+
+What will fail: this is a point-in-time snapshot, so the low counts for the durable-loop tools are expected from recency rather than disuse; the host-only work (axe/Lighthouse and screen-reader certification, durable agents) is not done in the container.
+
+Source: https://www.w3.org/WAI/WCAG22/quickref/
+
+Outstanding: arm the durable agents on the host (`durable-agents.sh --install`), wire README media-existence into `test-hygiene.sh`, decide on per-mark keyboard activation for treemap/sankey, and run axe/Lighthouse as a periodic host audit.
+
+Verify: `python3 scripts/answer-audit.py --text docs/plans/TOOL-AUDIT.md --require-telemetry --strict`; expected exit=0.

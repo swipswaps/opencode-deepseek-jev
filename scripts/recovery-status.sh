@@ -47,7 +47,7 @@ OUT=""
 build() {
     local root="$1"
     python3 - "$root" "${HOME:-/root}" << 'PYEOF'
-import json, os, sqlite3, sys, time
+import json, os, sqlite3, sys, time, ssl, urllib.request, urllib.error
 
 root, home = sys.argv[1], sys.argv[2]
 obs = os.path.join(root, "data", "observability")
@@ -197,6 +197,155 @@ else:
     if cst == "attention":
         actions.append("cache-hit below SLO: keep the prompt prefix stable and prune stale tool output before compaction")
 
+# Web access-plane probes (:4096 opencode web and :5099 dashboard).
+def probe_code(url):
+    try:
+        with urllib.request.urlopen(url, timeout=3, context=ssl._create_unverified_context()):
+            return 200
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+    except Exception:
+        return 0
+
+if os.environ.get("RECOVERY_SKIP_PROBES") == "1":
+    subs.append({"name": "web_4096", "state": "unknown", "detail": "probe skipped (self-test)"})
+    subs.append({"name": "web_5099", "state": "unknown", "detail": "probe skipped (self-test)"})
+else:
+    c4 = probe_code("https://127.0.0.1:4096/global/health")
+    c5 = probe_code("https://127.0.0.1:5099/api/health")
+    for name, code, port, path in (("web_4096", c4, 4096, "global/health"), ("web_5099", c5, 5099, "api/health")):
+        state = "ok" if code in (200, 401) else "fail"
+        subs.append({"name": name, "state": state, "detail": "https://127.0.0.1:%d/%s -> HTTP %s" % (port, path, code)})
+        if state == "fail":
+            actions.append("./scripts/web-health.sh --quiet   # probe + auto-recover :4096/:5099")
+
+# Live TUI watchdog state (CPU spin + zero-I/O loop proof).
+wpath = "/mnt/nvme/syswatch/opencode-tui-watchdog.json"
+try:
+    with open(wpath, encoding="utf-8") as fh:
+        wd = json.load(fh)
+except Exception:
+    wd = None
+if not wd:
+    subs.append({"name": "tui", "state": "unknown", "detail": "no opencode-tui-watchdog.json (timer not run yet)"})
+else:
+    overall = wd.get("overall") or "unknown"
+    states = {str(k): v for k, v in (wd.get("pids") or {}).items()}
+    detail_bits = []
+    for pid, info in states.items():
+        detail_bits.append("pid=%s status=%s state=%s cpu=%s%% io=%s/%s loop_streak=%s action=%s" % (
+            pid, info.get("status"), info.get("state"), info.get("recent_cpu"),
+            info.get("io_bytes_delta"), info.get("io_ops_delta"), info.get("loop_streak"),
+            info.get("action") or "none"))
+    if not states:
+        detail_bits.append("no opencode TUI process running")
+    state = "ok" if overall == "healthy" else ("fail" if overall in ("locked", "recovering") else "attention")
+    if not states and overall == "healthy":
+        state = "unknown"
+    subs.append({"name": "tui", "state": state, "detail": "; ".join(detail_bits)})
+    if state in ("attention", "fail"):
+        actions.append("python3 scripts/maintenance/opencode-tui-watchdog.py --status   # inspect loop evidence; auto-recovery timer is armed")
+
+# Eero RF/channel audit (read-only; eero-api has no channel/MTU writes).
+eero_path = os.path.join(obs, "eero-network.json")
+if os.path.isfile(eero_path):
+    try:
+        with open(eero_path, encoding="utf-8") as fh:
+            ee = json.load(fh)
+        ea = ee.get("assessment") or {}
+        erows = [r for r in (ee.get("utilization") or []) if r.get("band") == "band_2_4GHz"]
+        er = erows[0] if erows else {}
+        est = "ok" if ea.get("action") in (None, "none") else "attention"
+        edetail = "action=%s 2.4GHz ch=%s %s avg=%s%% max=%s%% over_busy_min=%s; signals=%s" % (
+            ea.get("action"), er.get("channel", "?"), er.get("channel_bandwidth", "?"),
+            er.get("average_utilization", "?"), er.get("max_utilization", "?"),
+            er.get("minutes_over_busy_threshold", "?"),
+            "; ".join((ea.get("signals") or [])[:2])[:420])
+        subs.append({"name": "eero", "state": est, "detail": edetail[:900]})
+        if est != "ok":
+            actions.append("./scripts/maintenance/eero-net-audit.py --once   # refresh read-only Eero RF/channel audit")
+    except Exception:
+        pass
+
+# Mesh soak report alerts (sustained b43 retry / Eero busy snapshots).
+soak_path = os.path.join(obs, "mesh-soak-report.json")
+if os.path.isfile(soak_path):
+    try:
+        with open(soak_path, encoding="utf-8") as fh:
+            so = json.load(fh)
+        sa = so.get("alerts") or []
+        st = "attention" if sa else "ok"
+        w = so.get("window") or {}
+        tot = so.get("totals") or {}
+        sdetail = "samples=%s window=%ss incidents=%s recoveries=%s/%s alerts=%s" % (
+            w.get("samples"), w.get("duration_s"), tot.get("incidents"),
+            tot.get("recoveries_ok"), tot.get("recoveries_fail"), len(sa))
+        if sa:
+            sdetail += "; " + "; ".join(str(a.get("detail") or a.get("kind")) for a in sa[:3])
+        subs.append({"name": "soak", "state": st, "detail": sdetail[:900]})
+        if sa:
+            actions.append("./scripts/maintenance/mesh-soak-report.py --once   # refresh soak alerts; investigate sustained loss/contention")
+    except Exception:
+        pass
+
+# Per-node gateway/WAN DF-MTU audit.
+mtu_path = os.path.join(obs, "wan-mtu.json")
+if os.path.isfile(mtu_path):
+    try:
+        with open(mtu_path, encoding="utf-8") as fh:
+            mm = json.load(fh)
+        missues = mm.get("issues") or []
+        mnodes = mm.get("nodes") or []
+        mst = "attention" if missues else "ok"
+        mbits = []
+        for n in mnodes[:6]:
+            if n.get("error"):
+                mbits.append("%s=error" % (n.get("name") or n.get("host") or "?"))
+            else:
+                gw = n.get("gateway") or {}
+                wn = n.get("wan") or {}
+                mbits.append("%s=%s/%s" % (n.get("name") or n.get("host") or "?",
+                                           gw.get("mtu") or "-", wn.get("mtu") or "-"))
+        subs.append({"name": "mtu", "state": mst,
+                     "detail": "gateway/wan " + "; ".join(mbits) + ("; " + "; ".join(missues[:3]) if missues else "")})
+        if missues:
+            actions.append("./scripts/maintenance/wan-mtu-audit.py --once   # refresh per-node gateway/WAN MTU evidence")
+    except Exception:
+        pass
+
+# Per-node network truth from node-net-fleet.py: surface unreachable nodes and
+# the causal why (NM connected-but-gateway-dead, flapping radio, etc.).
+nn_path = os.path.join(obs, "node-networks.json")
+if os.path.isfile(nn_path):
+    try:
+        with open(nn_path, encoding="utf-8") as fh:
+            nn = json.load(fh)
+        nodes = [n for n in (nn.get("nodes") or []) if isinstance(n, dict)]
+    except Exception:
+        nodes = []
+    if nodes:
+        bad = [n for n in nodes if n.get("error") or n.get("overall") in ("offline", "attached_no_path", "unknown")]
+        attn = [n for n in nodes if n.get("overall") == "degraded"]
+        if bad:
+            st = "fail"
+        elif attn:
+            st = "attention"
+        else:
+            st = "ok"
+        bits = []
+        for n in nodes:
+            label = n.get("name") or n.get("mesh_ip") or "?"
+            overall = n.get("overall") or "unknown"
+            if n.get("error"):
+                overall += "(unreachable)"
+            why = ""
+            if overall != "healthy":
+                why = ": " + ((n.get("why") or [""])[0] or "")[:120]
+            bits.append("%s=%s%s" % (label, overall, why))
+        subs.append({"name": "nodes", "state": st, "detail": "; ".join(bits)[:900]})
+        if st != "ok":
+            actions.append("./scripts/maintenance/node-net-fleet.py --once   # refresh per-node network truth and why")
+
 states = [s["state"] for s in subs]
 if "fail" in states or "attention" in states:
     overall = "degraded"
@@ -237,6 +386,7 @@ if acts:
 
 self_test() {
     local fail=0 w="" out=""
+    export RECOVERY_SKIP_PROBES=1
     w=$(mktemp -d)
     mkdir -p "$w/data/observability"
     printf '%s\n' '{"ts":"20260101T000000Z","passed":4,"failed":0}' > "$w/data/observability/last-gate.json"

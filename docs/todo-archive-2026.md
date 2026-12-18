@@ -1534,7 +1534,7 @@ Older Done entries (2026-10-22 and earlier), moved to hold the tier-1 read-first
       `openssh-client` in the Dockerfile (rebuild; `11 --install` for the
       current container).
 
-- [x] **Older Done (2026-10-22 and earlier) archived 2026-11-05.** See [`docs/todo-archive-2026.md`](docs/todo-archive-2026.md).
+- [x] **Older Done (2026-10-22 and earlier) archived 2026-11-05.** See [`docs/todo-archive-2026.md`](todo-archive-2026.md).
 
 
 
@@ -1717,7 +1717,7 @@ The completed entries below and the historical segmented plan were moved out of
       (`docs/HANDOFF-2026-11-24-guard-body.md`).
 
 Older Done entries are in
-[`docs/todo-archive-2026.md`](docs/todo-archive-2026.md) (newest-first); moving
+[`docs/todo-archive-2026.md`](todo-archive-2026.md) (newest-first); moving
 them holds the tier-1 read-first budget (RULE #77).
 
 ## Segmented plan (do not balloon — one segment per session)

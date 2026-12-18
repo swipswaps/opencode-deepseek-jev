@@ -44,7 +44,7 @@ Later same day (post-handoff):
 - **Rowid watermark — incremental is now O(new rows).** `semantic-search.sh`
   stores `r = MAX(rowid)` in `meta(n,m,r)` and selects `WHERE rowid > r`; the
   dashboard overlay (`query-lib.mjs`) uses the same `r`. An existing index
-  migrates once (add column + backfill `r` from `m`), then never rescans.
+  migrates once (add column + backfill `r` from `m`), then does not rescan.
   Measured on the live store: `secs` **217 → 3** (migration+31 new) and **1**
   (steady state) versus the old 201–217 s scan; `/api/resources.fts` shows
   `{"mode":"incremental","secs":1,...}`. Self-test now asserts the rowid range
@@ -91,7 +91,7 @@ Other repo (`proxmox-orchestrator`): `1e2a50f` cadvisor scrape `5s → 30s`
    target is `up` (~5 s scrape, 30 s interval unchanged). The scrape was then
    trimmed with `--disable_metrics=…,disk,diskIO`: 17.10 MB → 12.46 MB, no
    `container_fs_*`/`container_blkio_*`, no `fsHandler` errors (`ba9ce70`).
-   Grafana panels use SQLite, so this was never on the search path. Prometheus
+   Grafana panels use SQLite, so this was not on the search path. Prometheus
    remains an orphan to adopt after a safe stop/rename.
 3. **RESOLVED — untracked artifacts triaged.** `.gitignore` now ignores
    `data/foil-quarantine/` (so `data/` no longer masks the tree). The 2026-11-25
@@ -158,3 +158,26 @@ systemctl --user show opencode-fts-refresh.service -p IOSchedulingClass -p Nice 
   `printf`, not `echo`, and re-seed a fresh session baseline only once.
 - A blanked `dashboard-restart.sh` “did not stop” means a supervisor relaunched
   the dashboard with the new code (now handled as success).
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-12-01-search-fts-telemetry.md
+8c2a9d13cfae92a18706e51643e50514304f9657 2026-12-01T16:23:03-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-12-01-search-fts-telemetry.md
+160
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the 2026-12-01 work that made Activity search fast in the warm case (0.2–0.9 s), moved the FTS refresh to a rowid watermark (217 s down to 1–3 s), and trimmed the cAdvisor scrape (17.10 MB to 12.46 MB).
+
+What will fail: Prometheus is still an orphan and the tier-1 doc budget was over at ~35303 tokens versus 35000; a return to `mode=full` or `secs>30` in `/api/resources.fts` would signal a regression to the unbounded scan.
+
+Source: https://www.sqlite.org/lang_createtable.html
+
+Outstanding: adopt the orphan Prometheus volume after a safe stop/rename, bring tier-1 docs back under 35,000 tokens, and keep watching `/api/resources.fts` (`mode`, `secs`, `added`).
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-12-01-search-fts-telemetry.md --require-telemetry --strict`; expected exit=0.

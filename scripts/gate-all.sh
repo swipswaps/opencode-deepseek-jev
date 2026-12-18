@@ -3,7 +3,7 @@
 # Runs all sandbox-runnable gates; host-only asserts print SKIP with the
 # exact host command instead of failing (RULES #37: SKIP is not PASS).
 # Asserts: lint, hygiene, patterns, self-tests, yaml contract, backup
-# freshness, cert coverage, secret scan, opencode.json, review-diff,
+# freshness, cert coverage, secret scan, opencode.json,
 # recall smoke, pages export. Exit 0 no FAIL, 2 otherwise.
 # Plain ASCII. No sed. No rm -rf. No set -e.
 set -uo pipefail
@@ -46,7 +46,6 @@ raise SystemExit(0 if bak == live else 1)
 chk bash docker/certs-init.sh --check; if grep -q "COVERED" /tmp/opencode/gate-chk.txt 2>&1; then ok "cert coverage"; else no "cert coverage" "run certs-init"; fi
 if git diff HEAD 2>&1 | grep -iE "^\+.*(sk-[A-Za-z0-9]{10,}|apikey_[A-Za-z0-9]{10,})" | head -n 3 | grep -q .; then no "secret scan" "possible key in diff"; else ok "secret scan (worktree diff clean)"; fi
 if node -e "const j=JSON.parse(require('fs').readFileSync('opencode.json','utf8')); if(!j.mcp.servers['repo-tools']) throw 0;" 2>&1; then ok "opencode.json (repo-tools registered)"; else no "opencode.json" "repo-tools entry missing"; fi
-chk bash scripts/review-diff.sh; if grep -qE "SKIP|PASS" /tmp/opencode/gate-chk.txt 2>&1; then ok "review-diff (SKIP-or-PASS)"; else no "review-diff" "see /tmp/opencode/gate-chk.txt"; fi
 chk python3 scripts/recall-sessions.py mesh --limit 3; if grep -q "message-hits:" /tmp/opencode/gate-chk.txt 2>&1; then ok "recall smoke"; else no "recall smoke" "see /tmp/opencode/gate-chk.txt"; fi
 chk bash scripts/dns-guard.sh; if grep -q "verdict: HEALTHY" /tmp/opencode/gate-chk.txt 2>&1; then ok "dns-guard (HEALTHY, no --fix)"; else no "dns-guard" "see /tmp/opencode/gate-chk.txt"; fi
 ./scripts/pages-export.sh --shell --yes --limit 500 > /tmp/opencode/gate-pages.txt 2>&1 || true

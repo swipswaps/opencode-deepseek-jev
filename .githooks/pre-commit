@@ -24,5 +24,10 @@ if [ -x ./scripts/secret-scan.sh ]; then
 $staged
 EOF
 fi
+top=$(git rev-parse --show-toplevel)
+gate="$top/scripts/git-hooks/pre-commit"
+if [ -x "$gate" ]; then
+    "$gate" || bad=1
+fi
 if [ "$bad" -eq 0 ]; then printf 'secret-leak-response: pre-commit clean\n'; fi
 exit "$bad"

@@ -17,7 +17,7 @@ delivered text returned:
 syntax error near unexpected token `('
 ```
 
-The whole audit never ran. The stored assistant part (pre-hook) still had
+The whole audit did not run. The stored assistant part (pre-hook) still had
 `exit 1`; the output hook (`experimental.text.complete` ->
 `remediateProse` -> `processCode`) performed the substitution on delivery.
 
@@ -89,10 +89,10 @@ tool itself; all were fixed and the host output is now a fixture in
    classifier now needs an explicit Funnel marker for ON, treats
    `tailnet only`/`no funnel` as OFF, and returns `unknown` (WARN) otherwise.
    The exact host output is a regression fixture.
-2. **CI assertion was dead.** `parse_ci` never printed `state=present`, so
+2. **CI assertion was dead.** `parse_ci` did not print `state=present`, so
    `sec_ci` warned and returned before checking the conclusion. Added the state,
    and compare the 12-char run SHA as a prefix of the short HEAD (the old
-   equality could never match 7 vs 12 chars).
+   equality could not match 7 vs 12 chars).
 3. **Unprotected/404 looked present.** `parse_protection` accepted any JSON
    (including `{"message":"Branch not protected"}`) as `state=present`. It now
    requires the protection shape.
@@ -118,13 +118,13 @@ present, not whether an actionable bullet supplied one.
   `test-hygiene.sh`; `tools.json` entry added. On the exact 2026-11-26 review it
   reported **3/3** findings.
 - `blacklist-guard.js` exports `actionableAdvice()` and records
-  `prose-actionable` on assistant output (advisory, never a rewrite); self-test
+  `prose-actionable` on assistant output (advisory, not a rewrite); self-test
   covers the same 3/3 and the negative cases.
 - The three recommendations now have files:
   - `quarantine-untracked.sh` — dry-run/`--apply`/`--self-test`; moves one
-    untracked file to `~/.local/state/foil-quarantine/<ts>/`, never deletes.
+    untracked file to `~/.local/state/foil-quarantine/<ts>/`, and does not delete.
   - `tailnet-acl-check.sh` + `acl_check.py` — prints the patch, verifies the
-    live ACL read-only via `TS_API_KEY`/`--key-file` (never printed), and
+    live ACL read-only via `TS_API_KEY`/`--key-file` (not printed), and
     self-tests the huJSON parser. The console click remains human.
   - Guard reload is the existing `scripts/web-restart.sh` (waits for the loaded
     sha) or, for the CLI, exit/relaunch plus `./scripts/guard-health.sh --check`.
@@ -135,7 +135,7 @@ The next `//re:` was exact: `python3 /workspace/scripts/check-actionable.py
 --self-test` failed on the host with `No such file or directory`. `/workspace`
 is the **container mount**; the host source is
 `/home/owner/Documents/9e3e0363-.../repo` (`findmnt -T /workspace` proves it).
-The command worked in the container and never existed on the host, so the
+The command worked in the container and did not exist on the host, so the
 "verified" claim was verified in the wrong environment (`typed-must-be-scripted`
 §3, `agent-host-ops` rule 3).
 
@@ -166,8 +166,8 @@ path. The corpus now feeds the checkers.
   portable win ledger. Real DB run: 594 failure parts, 59 paths, container-only
   roots `/workspace`, `/tmp/opencode`, `/home/node`.
 - `scripts/learn-loop.sh --write` regenerates `data/observability/
-  learned-paths.json` (checker) and `learned-rules.json` (guard). It never
-  advances a gate cursor.
+  learned-paths.json` (checker) and `learned-rules.json` (guard). It does not
+  advance a gate cursor.
 - `check-command-paths.py --target host` (default) reads the learned roots,
   so `/workspace` and `/tmp/opencode` are forbidden without flags, and it
   refuses a container-only **input fixture** before `open`, printing a
@@ -360,3 +360,26 @@ dashboard at :5214 rendered "3 outstanding" and the three rows.
   are the actual backlog. 107 blocked by the guard, 217 archived
   (monitor/test), 152 resolved by a later win. The 7-day window is a review
   policy (`RECENT_MS`), not proof of resolution.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-25-guard-fenced-remediation.md
+cedc26655f0da70f040c4463290fcf04cb80dce7 2026-12-01T15:21:35-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-25-guard-fenced-remediation.md
+362
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records why a fenced bash closeout was corrupted by the guard's in-place rewrite, how indented constructs evaded the guard, and the fixes plus the detection and enforcement tools added afterward.
+
+What will fail: the remediation is a static substitution, so it can still corrupt a fenced block whose language or `if`-body shape the marker does not fit, and a non-shell fence receives a `#` comment that may not be valid in every language.
+
+Source: https://www.gnu.org/software/bash/manual/bash.html
+
+Outstanding: restart the web server so the loaded plugin is the new SHA, run the audit on the host, and finish ACL/account consolidation in the admin console.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-25-guard-fenced-remediation.md --require-telemetry --strict`; expected exit=0.

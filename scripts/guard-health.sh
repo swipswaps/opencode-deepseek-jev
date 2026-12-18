@@ -131,34 +131,53 @@ pick_guard_log() {
 loaded_check() {
     local plugin="$1" log="$2"
     local loaded="" loaded_sha="" hook="" file_sha="" file_mtime="" loaded_inst="" hook_inst=""
+    # A short-lived process (a self-test or `opencode run`) can write a `loaded`
+    # marker and exit before any tool fires. That marker must not mask the live
+    # session's loaded+hook pair. Select the newest loaded marker that has a
+    # hook from the same instance at or after it; if none exists, fall back to
+    # the newest markers so the failure is still reported.
     if [ -f "$log" ]; then
-        loaded_sha=$(grep '"verdict":"loaded"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
+        local sel=""
+        sel=$(python3 - "$log" <<'PY'
+import datetime, json, sys
+rows = []
 try:
-    d=json.load(sys.stdin); print(d.get("sha") or "")
-except Exception:
-    print("")' 2>&1)
-        loaded=$(grep '"verdict":"loaded"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys,datetime
-try:
-    d=json.load(sys.stdin); print(int(datetime.datetime.fromisoformat(d["ts"].replace("Z","+00:00")).timestamp()))
-except Exception:
-    print("")' 2>&1)
-        hook=$(grep '"verdict":"hook"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys,datetime
-try:
-    d=json.load(sys.stdin); print(int(datetime.datetime.fromisoformat(d["ts"].replace("Z","+00:00")).timestamp()))
-except Exception:
-    print("")' 2>&1)
-    fi
-    if [ -f "$log" ]; then
-        loaded_inst=$(grep '"verdict":"loaded"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
-try:
-    d=json.load(sys.stdin); print(d.get("instance") or "")
-except Exception:
-    print("")' 2>&1)
-        hook_inst=$(grep '"verdict":"hook"' "$log" 2>&1 | tail -1 | python3 -c 'import json,sys
-try:
-    d=json.load(sys.stdin); print(d.get("instance") or "")
-except Exception:
-    print("")' 2>&1)
+    for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if d.get("verdict") not in ("loaded", "hook"):
+            continue
+        try:
+            ts = int(datetime.datetime.fromisoformat(str(d.get("ts", "")).replace("Z", "+00:00")).timestamp())
+        except Exception:
+            continue
+        rows.append({"v": d["verdict"], "ts": ts, "sha": d.get("sha") or "", "inst": d.get("instance") or ""})
+except OSError:
+    pass
+loads = [r for r in rows if r["v"] == "loaded"]
+hooks = [r for r in rows if r["v"] == "hook"]
+sel = None
+h = None
+matched = [L for L in loads if any(H["inst"] == L["inst"] and H["ts"] >= L["ts"] for H in hooks)]
+if matched:
+    sel = max(matched, key=lambda x: x["ts"])
+    h = max([H for H in hooks if H["inst"] == sel["inst"] and H["ts"] >= sel["ts"]], key=lambda x: x["ts"])
+elif loads:
+    sel = max(loads, key=lambda x: x["ts"])
+    h = max(hooks, key=lambda x: x["ts"]) if hooks else None
+if sel:
+    print("%s|%s|%s|%s|%s" % (sel["ts"], sel["sha"], sel["inst"],
+                              (h or {}).get("ts", ""), (h or {}).get("inst", "")))
+PY
+)
+        if [ -n "$sel" ]; then
+            IFS='|' read -r loaded loaded_sha loaded_inst hook hook_inst <<< "$sel"
+        fi
     fi
     file_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$plugin" 2>&1)
     file_mtime=$(stat -c %Y "$plugin" 2>&1)

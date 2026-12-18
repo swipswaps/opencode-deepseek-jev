@@ -1,0 +1,30 @@
+@keyframes network-flow-dash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.network-flow {
+  stroke-dasharray: 3 9;
+  stroke-linecap: round;
+  animation: network-flow-dash 1.8s linear infinite;
+  pointer-events: none;
+}
+
+.net-node-extra {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.network-map-root.is-detailed .net-node-extra {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .network-flow {
+    animation: none;
+  }
+  .net-node-extra {
+    transition: none;
+  }
+}

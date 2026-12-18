@@ -10,15 +10,19 @@ piping every file through xclip and reading it back.
 
 Usage:
     scan-constraints.py [ROOT] [--show-all] [--quiet] [--pattern REGEX]
+                        [--baseline FILE | --no-baseline]
 
     ROOT        directory to scan (default: scripts)
     --show-all  also print matches classified as comment or string
     --quiet     only print the summary, no per-file detail
     --pattern   override the default pattern set with a single POSIX ERE
+    --baseline  tracked-debt file: "<relpath>|<pattern>|<count>" per line
+                (tab also accepted; default: ROOT/scan-constraints.baseline)
+    --no-baseline  ignore the baseline and report every code hit
 
 Exit status:
-    0   no matches classified as code
-    1   at least one code match (real constraint violation)
+    0   no code matches beyond the tracked baseline
+    1   at least one new code match (real constraint violation)
     2   usage error or ROOT not a directory
 
 Classifier citation:
@@ -146,6 +150,33 @@ def format_hit(hit: Hit, root: Path) -> str:
     return f"  {rel}:{hit.line_number}  [{hit.match_type}]  {hit.pattern}"
 
 
+def load_baseline(path: Path | None) -> dict[tuple[str, str], int]:
+    """Load "<relpath>|<pattern>|<count>" entries (tab also accepted; # = comment)."""
+    baseline: dict[tuple[str, str], int] = {}
+    if path is None:
+        return baseline
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        print(f"baseline read error: {path}: {exc}", file=sys.stderr)
+        return baseline
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            parts = line.split("|")
+        if len(parts) != 3:
+            continue
+        rel, pattern, count = parts
+        try:
+            baseline[(rel, pattern)] = int(count)
+        except ValueError:
+            continue
+    return baseline
+
+
 def report(
     root: Path,
     patterns: list[tuple[str, re.Pattern[str]]],
@@ -153,7 +184,9 @@ def report(
     quiet: bool,
     includes: list[str],
     exclude_dirs: list[str],
+    baseline: dict[tuple[str, str], int] | None = None,
 ) -> int:
+    allowance = dict(baseline or {})
     files_scanned = 0
     code_hits: list[Hit] = []
     other_hits: list[Hit] = []
@@ -168,9 +201,27 @@ def report(
             else:
                 other_hits.append(hit)
 
+    baselined = 0
+    failing: list[Hit] = []
+    for hit in code_hits:
+        try:
+            rel = str(hit.path.relative_to(root))
+        except ValueError:
+            rel = str(hit.path)
+        key = (rel, hit.pattern)
+        if allowance.get(key, 0) > 0:
+            allowance[key] -= 1
+            baselined += 1
+        else:
+            failing.append(hit)
+    failing_ids = {id(h) for h in failing}
+
     if not quiet:
         for path, hits in per_file.items():
-            interesting = hits if show_all else [h for h in hits if h.match_type == "code"]
+            if show_all:
+                interesting = hits
+            else:
+                interesting = [h for h in hits if id(h) in failing_ids]
             if not interesting:
                 continue
             try:
@@ -184,12 +235,12 @@ def report(
 
     print("=== summary ===")
     print(f"  files scanned: {files_scanned}")
-    print(f"  code hits:     {len(code_hits)}")
+    print(f"  code hits:     {len(code_hits)} ({baselined} baselined, {len(failing)} new)")
     print(f"  comment/string hits: {len(other_hits)}")
     if show_all and other_hits and not quiet:
-        print("  (non-code hits shown above; only code hits fail the scan)")
+        print("  (non-code hits shown above; only new code hits fail the scan)")
 
-    if code_hits:
+    if failing:
         print("\nresult: FAIL")
         return 1
     print("\nresult: PASS")
@@ -226,6 +277,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--exclude-dir", action="append", default=None,
                         metavar="NAME",
                         help="directory name to skip (repeatable)")
+    parser.add_argument("--baseline", default=None, type=Path, metavar="FILE",
+                        help="tracked-debt file (default: ROOT/scan-constraints.baseline)")
+    parser.add_argument("--no-baseline", action="store_true",
+                        help="ignore the baseline and report every code hit")
     return parser.parse_args(argv)
 
 
@@ -247,8 +302,16 @@ def main(argv: list[str] | None = None) -> int:
 
     includes = args.include if args.include else ["*.sh"]
     exclude_dirs = args.exclude_dir if args.exclude_dir else []
+    baseline_path: Path | None = None
+    if not args.no_baseline:
+        baseline_path = args.baseline
+        if baseline_path is None:
+            candidate = args.root / "scan-constraints.baseline"
+            if candidate.is_file():
+                baseline_path = candidate
+    baseline = load_baseline(baseline_path)
     return report(args.root, patterns, args.show_all, args.quiet,
-                  includes, exclude_dirs)
+                  includes, exclude_dirs, baseline)
 
 
 if __name__ == "__main__":

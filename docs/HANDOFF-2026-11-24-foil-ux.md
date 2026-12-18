@@ -100,7 +100,7 @@ returns a 404 and the primary badge still says `docker compose`.
      `Static demo · sample wing` (offline), and `Checking local solver` while
      probing.
    - Move the `docker compose` command into a secondary `Self-host the solver`
-     disclosure or the project documentation, never the primary badge.
+     disclosure or the project documentation, not the primary badge.
    - `src/sections/CfdLab.tsx`: replace `OpenFOAM ready` with `Solver ready`.
    - `src/sections/HydroLab.tsx`: replace `Local OpenFOAM/Visualization Toolkit (VTK) Node Online (127.0.0.1:8002)` with `Live solver connected`.
    - Keep a small technical details row (backend origin, solver version) behind
@@ -134,7 +134,7 @@ returns a 404 and the primary badge still says `docker compose`.
    - Ensure 44-pixel tap targets for the burger, close, tabs, solve, and probe
      actions.
 
-   Acceptance: keyboard Tab never enters a closed sidebar; Escape closes and
+   Acceptance: keyboard Tab does not enter a closed sidebar; Escape closes and
    restores focus; a 375-pixel viewport has no sub-44-pixel primary control.
 
 5. **Give the lab a keyboard and text path.**
@@ -385,3 +385,26 @@ the Google tailnet, not an extra node in the correct tailnet.
 
 
 
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-24-foil-ux.md
+76530c327f2ee6fcc815eb085ceae3c218716475 2026-11-30T16:32:34-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-24-foil-ux.md
+387
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the foil.cfd user-experience audit and plan: putting the app on one secure HTTPS origin, fixing user-facing status copy, and making the core solve task predictable and accessible.
+
+What will fail: the same-origin app breaks when built with `npm run build` (the Pages base) instead of `npx vite build --base=/`, returning 404 asset paths; and a tagged `ws24` would break SSH because the tag grant omits `tcp:22`.
+
+Source: https://tailscale.com/kb/1242/tailscale-serve
+
+Outstanding: the Tailscale ACL is still allow-all, future machines need auth keys and a `tag:server` tag, and the JEF placeholder cursor still needs a human disposition.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-24-foil-ux.md --require-telemetry --strict`; expected exit=0.

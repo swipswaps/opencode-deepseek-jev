@@ -51,7 +51,7 @@ Important: the container **can** reach the foil tree. `/audit` is a bind mount o
 
 So the autonomous contract is: do every container-side check yourself, then
 either (a) run the host block if the operator has given you host execution, or
-(b) print exactly one host block and stop. Never invent a host result.
+(b) print exactly one host block and stop. Do not invent a host result.
 
 ## Evidence snapshot (2026-11-24)
 
@@ -327,7 +327,7 @@ Run in the foil checkout after step 2. The spec fails closed: with
 The same-origin app must be built with `--base=/`. The repo's `vite.config.ts`
 sets `base: '/foil-cfd-site/'` for GitHub Pages, and `npm run build` writes that
 base; served from `/` it makes every asset path 404 (the proxy returns
-`index.html` with 200, so the app never boots and there is no badge). The secure
+`index.html` with 200, so the app does not boot and there is no badge). The secure
 script already builds with `--base=/`; a later Pages build overwrites it.
 
 ```bash
@@ -369,7 +369,7 @@ Fix in `src/hooks/useBackendProbe.ts`:
 A second run with `--retries=0` failed differently: the badge was absent for the
 whole 20s. The trace showed the index loading assets from `/foil-cfd-site/assets`
 while the proxy serves `/assets`; every JavaScript request got `index.html` with 200 and
-the app never booted. Cause: `npm run build` used the Pages base
+the app did not boot. Cause: `npm run build` used the Pages base
 `/foil-cfd-site/`. Fix: build the same-origin app with `npx vite build --base=/`
 before the e2e. This is a different failure from the first-paint race; both
 fixes are required.
@@ -456,7 +456,7 @@ bash "$HOME/.config/opencode/skills/agent-host-ops/push-all.sh"
    changes to land through a pull request. This is a repository policy decision,
    not a code defect.
 4. **Placeholder cursor.** Review the four historical part IDs from the JEF scan
-   and either accept them or baseline them explicitly. Never run `--advance` to
+   and either accept them or baseline them explicitly. Do not run `--advance` to
    make a red gate green.
 5. **Account consolidation.** Invite `ihydrocarbon@gmail.com` as a user/admin of
    `swipswaps.github`, and use auth keys with a `tag:server` tag for future
@@ -475,3 +475,26 @@ bash "$HOME/.config/opencode/skills/agent-host-ops/push-all.sh"
 - Do not emit ellipses or angle-bracket tokens in any command you offer. Resolve
   the Tailscale DNS Name or Tailscale IPv4 address inline.
 - Do not advance the placeholder cursor or weaken a gate to get a green line.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-24-foil-next.md
+ec2b798e577d558195b354289bacc592a5c537f7 2026-11-24T20:11:12Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-24-foil-next.md
+477
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records how the foil.cfd host closure was finished: the tailnet identity and TLS/Serve state, the same-origin app, the cold-start probe fix, and the live e2e result.
+
+What will fail: an asset path built with the GitHub Pages base `/foil-cfd-site/` breaks the same-origin app (the proxy returns `index.html` with 200 for every JavaScript request), so the app does not boot; a skipped tailnet spec is not a pass.
+
+Source: https://tailscale.com/kb/1242/tailscale-serve
+
+Outstanding: ACL narrowing, the e2e hard gate, the placeholder cursor disposition, and account consolidation remain open.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-24-foil-next.md --require-telemetry --strict`; expected exit=0.

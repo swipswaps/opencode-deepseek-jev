@@ -49,7 +49,7 @@ in isolation; the composition was unsatisfiable.
    `Error: failed to bind host port for 10.100.0.2:4096 ... cannot assign requested address`;
    `NetworkSettings.Ports {4096/tcp: null}`, `HostConfig.PortBindings {}` on web.
    `docker/docker-compose.yml` (caddy): `10.100.0.2:4096/5099` — `.2` is not a local
-   address on this host (`.24`). Caddy could never start here.
+   address on this host (`.24`). Caddy could not start here.
 5. **Store query:** `session WHERE id='ses_ee4ec6b14ffeN7ssA582NZBWgJ'` exists
    (`DeepSeek chat review and missing parts`, 2026-10-08, 160 messages, 564 parts);
    full transcript materialised to `logs/transcript-ses_ee4ec6b14ffe.md`.
@@ -71,7 +71,7 @@ in isolation; the composition was unsatisfiable.
 - `.45` did reboot (~18:04 EDT); now healthy, SELinux `enforcing`, no recent AVCs,
   `setroubleshootd` empty. Pre-reboot denial burst is no longer in the journal and
   cannot be reconstructed from `.24` — classified as transient, resolved by reboot.
-- `.24` was never down. The recurring `mesh-dispatcher: FAIL: loopback down and repair
+- `.24` stayed up. The recurring `mesh-dispatcher: FAIL: loopback down and repair
   refused` is a **false positive**: `lo` is `LOOPBACK,UP,LOWER_UP`; the probe shells
   `sudo ip link set lo up` without a passwordless grant, so it fails every minute.
   Genuine mesh event 15:09 EDT: peer `10.100.0.1` unreachable → `nebula.service`
@@ -111,7 +111,7 @@ in isolation; the composition was unsatisfiable.
 
 - Browser on `.24`: `https://127.0.0.1:4096/` (or `https://192.168.4.24:4096/` from LAN,
   `https://10.100.0.24:4096/` over mesh). User `opencode`, password =
-  `OPENCODE_SERVER_PASSWORD` in `.env.local` (never paste the value into chat).
+  `OPENCODE_SERVER_PASSWORD` in `.env.local` (do not paste the value into chat).
   Expect one-time CA warning until `./docker/certs-trust.sh` + browser relaunch.
 - `curl`: always `https://` + `-k` (or `--cacert docker/certs/ca.crt`):
   `curl -kI https://192.168.4.24:4096/` → `401`; bare `curl -I http://…` → `400` by design.
@@ -130,3 +130,26 @@ in isolation; the composition was unsatisfiable.
    vs. dispatcher ownership.
 4. Decide whether `.2` in compose history denotes a retired lighthouse address; if so,
    grep remaining references (`10.100.0.2`) and correct or document them.
+
+
+<!-- gate-backfill 2026-12-11T09:55:31-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:31-0500] $ git log -1 --format='%H %cI' -- docs/handoff-20261011-4096-outage.md
+d106b1e6585cb61fe53766300f872954567c645a 2026-10-20T17:34:06Z
+[2026-12-11T09:55:31-0500]   exit=0
+[2026-12-11T09:55:31-0500] $ wc -l < docs/handoff-20261011-4096-outage.md
+132
+[2026-12-11T09:55:31-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document explains why the local OpenCode Web service on TCP/4096 refused connections after a reboot — a stale publish address left the TLS terminator unstarted — and records the fix that publishes it on loopback, LAN, and mesh.
+
+What will fail: `scripts/web.sh` in the working tree is drifted (its TLS/certs block is deleted) and still probes plaintext `http://127.0.0.1:4096`, so it cannot bring up the TLS-via-Caddy path until it is reconciled.
+
+Source: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy
+
+Outstanding: reconcile `scripts/web.sh` with the Caddy design, fix or remove the mesh-dispatcher `ip link set lo up` sudo false alarm, investigate the Nebula tunnel flap, and resolve remaining `10.100.0.2` references.
+
+Verify: `python3 scripts/answer-audit.py --text docs/handoff-20261011-4096-outage.md --require-telemetry --strict`; expected exit=0.

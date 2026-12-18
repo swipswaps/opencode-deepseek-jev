@@ -246,6 +246,36 @@ const multiSessionOk = typeof laterBefore === "function" && laterThrew;
 if (!multiSessionOk) fail++;
 console.log((multiSessionOk ? "  PASS " : "  FAIL ") + "a later session still gets a blocking hook (no process-global dedupe)");
 
+// Subagent-shaped calls: the plugin must not exempt a bash call just because it
+// came from a child session. The runtime decides whether subagent hooks fire
+// (the upstream report was not reproduced); this locks the guard-side rule that
+// every bash call is inspected the same way.
+const hookShapeOk = typeof hooks["tool.execute.before"] === "function" &&
+  typeof hooks["tool.execute.after"] === "function" &&
+  typeof hooks["experimental.text.complete"] === "function";
+if (!hookShapeOk) fail++;
+console.log((hookShapeOk ? "  PASS " : "  FAIL ") + "factory registers before/after/text.complete hooks");
+
+let childBashThrew = false;
+try {
+  await before(
+    { tool: "bash", sessionID: "ses_child", parentID: "ses_parent", callID: "call_child" },
+    { args: { command: "sed -n 1p f" } },
+  );
+} catch { childBashThrew = true; }
+if (!childBashThrew) fail++;
+console.log((childBashThrew ? "  PASS " : "  FAIL ") + "subagent-shaped bash call still blocks sed");
+
+let taskThrew = false;
+try {
+  await before(
+    { tool: "task", sessionID: "ses_parent", callID: "call_task" },
+    { args: { description: "scan", prompt: "run sed -n 1p f", subagent_type: "general" } },
+  );
+} catch { taskThrew = true; }
+if (taskThrew) fail++;
+console.log((taskThrew ? "  FAIL " : "  PASS ") + "task prompt is not misread as a bash command (nested tools are the coverage point)");
+
 // edit pre-check: an absent oldString and an identical oldString/newString
 // must block before the tool call; a real edit must pass.
 const guardLogPath = tmp + "/data/observability/guard.log";

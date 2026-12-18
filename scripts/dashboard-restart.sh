@@ -155,10 +155,20 @@ apply() {
     done
     [ -z "$oldleft" ] || { fail "dashboard pid(s) still alive:$oldleft"; return 1; }
     pass "dashboard stopped"
-    # A container supervisor may relaunch the dashboard immediately with the
-    # new code already loaded. Treat that as success and do NOT start a second
-    # copy (it would hit EADDRINUSE).
+    # A container supervisor may relaunch the dashboard after a short sleep
+    # with the new code already loaded. Wait for that relaunch before deciding
+    # to start a detached copy; starting earlier causes a permanent
+    # supervisor-vs-detached EADDRINUSE retry loop.
     new_pids=$(dashboard_pids)
+    if [ -z "$new_pids" ]; then
+      i=0
+      while [ "$i" -lt 5 ]; do
+        sleep 1
+        new_pids=$(dashboard_pids)
+        [ -n "$new_pids" ] && break
+        i=$((i + 1))
+      done
+    fi
     if [ -n "$new_pids" ]; then
       pass "supervisor relaunched dashboard ($(printf '%s ' $new_pids)); new code loaded"
     fi

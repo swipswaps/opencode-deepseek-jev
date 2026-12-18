@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJSON } from "./lib.js";
+
+const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
 const initial = {
   cost: null,
@@ -23,11 +25,6 @@ export function useLive() {
     let watchdog = null;
     let lastEventAt = Date.now();
     const POLL_MS = 15000;
-    // If the SSE opens but then stalls (e.g. an oversized snapshot aborts
-    // mid-stream), onerror may not fire promptly. Treat a long gap between
-    // events as a drop and fall back to polling so the Activity pane can never
-    // stay stuck at "loading". DASH_SSE_MS is 30 s in the deployed restart
-    // script, so the threshold must be comfortably above that cadence.
     const STALE_MS = 65000;
 
     const stopPoll = () => {
@@ -39,11 +36,8 @@ export function useLive() {
     const apply = (payload) => {
       if (closed || !payload) return;
       lastEventAt = Date.now();
-      stopPoll();
+      if (!payload.shed) stopPoll();
       setState((s) => {
-        // Under CPU pressure the server sheds activity and sends []. Keep the
-        // last good list (from the poll fallback) so the pane shows data plus a
-        // "paused" chip instead of going empty.
         const nextActivity = Array.isArray(payload.activity) ? payload.activity : null;
         const keepActivity = nextActivity && (nextActivity.length || !payload.shed)
           ? nextActivity
@@ -64,6 +58,7 @@ export function useLive() {
     };
 
     const fallback = async () => {
+      if (closed || isHidden()) return;
       try {
         const [cost, activity, todos] = await Promise.all([
           fetchJSON("/api/cost").catch(() => null),
@@ -83,7 +78,7 @@ export function useLive() {
       }
     };
     const startPoll = () => {
-      if (poll) return;
+      if (poll || closed) return;
       poll = setInterval(fallback, POLL_MS);
       fallback();
     };
@@ -93,7 +88,9 @@ export function useLive() {
         es = new EventSource("/api/stream");
         const onflow = (ev) => {
           try {
-            apply(JSON.parse(ev.data));
+            const payload = JSON.parse(ev.data);
+            apply(payload);
+            if (payload && payload.shed) startPoll();
           } catch {
           }
         };
@@ -112,14 +109,19 @@ export function useLive() {
       }
     }
 
-    fallback();
     if (!es) startPoll();
+    const onVisibility = () => {
+      if (closed) return;
+      if (!isHidden() && poll) fallback();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     watchdog = setInterval(() => {
       if (!closed && Date.now() - lastEventAt > STALE_MS) startPoll();
     }, 10000);
 
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (es) es.close();
       stopPoll();
       if (watchdog) clearInterval(watchdog);
@@ -130,35 +132,84 @@ export function useLive() {
 }
 
 export function useRemote(path, interval = 60000, rev = null) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const [state, setState] = useState({ data: null, error: null, updated: 0 });
+  const loadRef = useRef(null);
+  const lastLoadAt = useRef(0);
+  const firstRev = useRef(true);
 
   useEffect(() => {
     let closed = false;
     let timer = null;
-    let load;
-    const schedule = (ms) => {
-      if (!closed) timer = setTimeout(load, ms);
-    };
-    load = async () => {
-      try {
-        const next = await fetchJSON(path);
-        if (closed) return;
-        setData(next);
-        setError(null);
-        schedule(interval);
-      } catch (e) {
-        if (closed) return;
-        setError(e.message || "request failed");
-        schedule(Math.min(interval, 5000));
+    let controller = null;
+    let inFlight = false;
+    const clear = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
       }
     };
-    load();
+    const load = async () => {
+      if (closed || isHidden()) return;
+      clear();
+      if (controller) controller.abort();
+      const ac = new AbortController();
+      controller = ac;
+      inFlight = true;
+      lastLoadAt.current = Date.now();
+      try {
+        const next = await fetchJSON(path, 18000, { signal: ac.signal });
+        if (closed || ac.signal.aborted) return;
+        inFlight = false;
+        setState({ data: next, error: null, updated: Date.now() });
+        schedule(interval);
+      } catch (e) {
+        if (closed || ac.signal.aborted || (e && e.name === "AbortError")) return;
+        inFlight = false;
+        setState((s) => ({ ...s, error: e.message || "request failed" }));
+        schedule(Math.min(interval, 5000));
+      } finally {
+        if (controller === ac) inFlight = false;
+      }
+    };
+    const schedule = (ms) => {
+      clear();
+      if (closed || isHidden()) return;
+      timer = setTimeout(load, ms);
+    };
+    const onVisibility = () => {
+      if (closed) return;
+      if (isHidden()) {
+        clear();
+        if (controller) controller.abort();
+        return;
+      }
+      if (!timer && !inFlight) load();
+    };
+    loadRef.current = load;
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!isHidden()) load();
     return () => {
       closed = true;
-      if (timer) clearTimeout(timer);
+      loadRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibility);
+      clear();
+      if (controller) controller.abort();
     };
-  }, [path, interval, rev]);
+  }, [path, interval]);
 
-  return { data, error };
+  useEffect(() => {
+    if (firstRev.current) {
+      firstRev.current = false;
+      return;
+    }
+    if (rev == null) return;
+    if (Date.now() - lastLoadAt.current < 2000) return;
+    if (loadRef.current) loadRef.current();
+  }, [rev]);
+
+  const reload = useCallback(() => {
+    if (loadRef.current) loadRef.current();
+  }, []);
+
+  return { ...state, reload };
 }

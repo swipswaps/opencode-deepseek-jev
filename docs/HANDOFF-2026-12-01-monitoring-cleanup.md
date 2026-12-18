@@ -32,7 +32,7 @@ original queue is kept for provenance.
   `prometheus` (`prom/prometheus:v3.15.1`, 7-day retention) with the existing
   data volume pinned by name as `repo_prom-data` (`external: true`). The old
   container was stopped and renamed `prometheus-legacy`, Compose recreated it,
-  and the stopped legacy container was removed; the volume was never touched.
+  and the stopped legacy container was removed; the volume was not touched.
   `docker compose ps` lists it under `repo-monitoring`, and the Prometheus
   targets API reports the `cadvisor` job `up` (scrape ~3.4 s).
 - **Grafana port aligned.** The compose default is now `${GRAFANA_PORT:-3002}`,
@@ -203,7 +203,7 @@ cd /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
 
 - Prometheus: `docker compose -f docker-compose.monitoring.yml stop prometheus`
   then revert commit `43d6ed5`. The `repo_prom-data` volume is external and was
-  never modified by Compose.
+  not modified by Compose.
 - Grafana port: revert the one-line default change; the running container stays
   on 3002 either way.
 - Docs: revert the TODO/archive move; the content is preserved in git.
@@ -240,3 +240,26 @@ monitoring checkout. No monitoring-cleanup work remains.
 - **FTS (full-text search):** the searchable index over session parts.
 - **FTS5 (full-text search, version 5):** the SQLite module behind the index.
 - **rowid watermark:** `meta.r = MAX(rowid)`; incremental work starts above it.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-12-01-monitoring-cleanup.md
+c7aa4702d031272d7b7454369834f11eeed7f3dc 2026-12-01T16:58:06-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-12-01-monitoring-cleanup.md
+242
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the monitoring cleanup: adopting Prometheus as a managed Compose service on the existing `repo_prom-data` volume, aligning Grafana's compose default to its running port, and bringing tier-1 docs back under budget.
+
+What will fail: removing the named volumes to "fix" the orphan destroys Grafana history and Prometheus data; the external `repo_prom-data` volume is what preserves the Prometheus data.
+
+Source: https://prometheus.io/docs/introduction/overview/
+
+Outstanding: Grafana has no datasources (the old SQLite note is no longer accurate), and the operator-side `proxmox-dual-plane-mesh#5` and tunnel task remain in `TODO.md`.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-12-01-monitoring-cleanup.md --require-telemetry --strict`; expected exit=0.

@@ -50,7 +50,7 @@ condition measurable.**
   old tool output ([Config § Compaction](https://opencode.ai/docs/config/#compaction)).
 - `setCacheKey` on a provider to keep a cache key present.
 - `subagent_depth` to cap nested subagents; `task` permission to gate them.
-- `instructions` / `AGENTS.md` as the supported always-loaded rule mechanism
+- `instructions` / `AGENTS.md` as the supported auto-loaded rule mechanism
   ([Rules](https://opencode.ai/docs/rules/)).
 
 **Repo controls already present**
@@ -201,3 +201,26 @@ The containment branch was executed on `ws24`:
   `TODO.md`, `docs/HANDOFF-2026-11-05.md`, `scripts/preflight.sh`,
   `scripts/session-guard.sh`, `scripts/auto-handoff.sh`,
   `scripts/blacklist-guard-self-test.mjs`.
+
+
+<!-- gate-backfill 2026-12-11T09:55:31-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:31-0500] $ git log -1 --format='%H %cI' -- docs/AUDIT-2026-11-05-opencode-go.md
+03e63adfba6a405d54c1431c4273230269fe130d 2026-11-05T12:19:40-05:00
+[2026-12-11T09:55:31-0500]   exit=0
+[2026-12-11T09:55:31-0500] $ wc -l < docs/AUDIT-2026-11-05-opencode-go.md
+203
+[2026-12-11T09:55:31-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document fact-checks a third-party audit of OpenCode Go against official OpenCode docs, the issue tracker, and this repository, then lists the real failure modes and containment steps.
+
+What will fail: the repo can still disclose credentials through `opencode debug config` (during the audit it printed a live LiteLLM master key and console token), and because the YouTube transcript was unavailable this audits the Gemini claim set rather than the video audio.
+
+Source: https://opencode.ai/docs/go/
+
+Outstanding: revoke the OpenCode console token that `opencode debug config` printed (no script rotates it), re-run the Go smoke with the exact prompt, revoke the old SUBQ and Anthropic keys, and reconcile the handoff's next actions with `next-action.sh`.
+
+Verify: `python3 scripts/answer-audit.py --text docs/AUDIT-2026-11-05-opencode-go.md --require-telemetry --strict`; expected exit=0.

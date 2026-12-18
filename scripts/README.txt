@@ -22,6 +22,15 @@ Quick index by job:
                   usability-guide.sh,
                   closeout-gate.py, web-build-restart.sh,
                   usability-install.sh, ux-test.py, a11y-audit.mjs
+  network/obs     maintenance/wifi-backchannel.py, maintenance/backchannel-e2e.py,
+                  maintenance/observability-extras.py, maintenance/llm-operator.py,
+                  maintenance/node-net-fleet.py, maintenance/mesh-soak-report.py,
+                  maintenance/n8n-observability.py, maintenance/n8n-editor-proxy.py,
+                  maintenance/n8n-plugins.py, maintenance/timer-stagger.py,
+                  maintenance/observability-cycle.py,
+                  maintenance/migrate-observability-storage.py,
+                  maintenance/resource-gate.py, maintenance/memory-guard.py,
+                  test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
 Conventions:
@@ -33,6 +42,73 @@ Conventions:
   tools.json + ./scripts/harness.sh.
 - Scripts print telemetry first; a timeout prints its measured basis, elapsed
   time, and last sample (RULES #91).
+
+Network, backchannel, and n8n how-to
+-------------------------------------
+Canonical full guide with safety limits and research links:
+../README.md#how-to-use. Run from the repo root on ws24. Everything below is
+read-only unless explicitly marked armed/recorded.
+
+  Read-only snapshots + resource contention:
+    python3 scripts/maintenance/observability-extras.py --self-test
+    python3 scripts/maintenance/observability-extras.py --once
+    systemctl --user is-active observability-extras.timer
+    # install/repair the 30s user timer only if inactive:
+    python3 scripts/maintenance/observability-extras.py --install-user-timer
+    # views: https://10.100.0.24:5099/app/#network and /app/#n8n
+    # writes data/observability/backchannel.json and n8n.json (read-only inputs)
+    # resources: local /proc + 24h syswatch peaks; remote Darkhouse/Lighthouse
+    # current /proc over the existing SSH calls; flags IO full >=30%, load/CPU
+    # >=2, mem available <15%, swap used >=50%, D-state >=5 (critical tiers in JSON)
+    bash scripts/pressure-watch.sh   # observe-only; run twice ~60s apart for contention
+
+  Backchannel planning/status (does not change radio state):
+    python3 scripts/maintenance/wifi-backchannel.py --plan
+    python3 scripts/maintenance/wifi-backchannel.py --status
+
+  Bounded armed run (asks one hidden sudo password; always cleans up; max 3600s):
+    python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+
+  Playwright UX/API check (loads OPENCODE_SERVER_PASSWORD from .env.local; never echo):
+    set -a; . ./.env.local; set +a
+    /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
+    /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
+
+  Internal n8n metrics stack (loopback only: n8n 5678, Prometheus 19090, Grafana 3001):
+    python3 scripts/maintenance/n8n-observability.py --self-test
+    python3 scripts/maintenance/n8n-observability.py --up
+    python3 scripts/maintenance/n8n-observability.py --status
+    python3 scripts/maintenance/n8n-observability.py --down
+    # n8n-metrics.service sets N8N_METRICS=true/N8N_LISTEN_ADDRESS=127.0.0.1;
+    # official dashboards under docker/n8n-observability/; never expose TCP/5678/19090/3001
+    # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
+
+  Timer contention mitigation:
+    python3 scripts/maintenance/timer-stagger.py --plan
+    python3 scripts/maintenance/timer-stagger.py --apply
+    python3 scripts/maintenance/observability-cycle.py --status
+    python3 scripts/maintenance/observability-cycle.py --install-service
+    bash scripts/pressure-watch.sh   # observe-only; run twice ~60s apart
+
+  Hot observability DB placement (/dev/sda3 /mnt/nvme via symlink; no container restart):
+    python3 scripts/maintenance/migrate-observability-storage.py --plan
+    python3 scripts/maintenance/migrate-observability-storage.py --apply
+    python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n
+    # n8n DB target: /mnt/nvme/n8n-data/database.sqlite (stop/restart service)
+
+  In-app n8n editor + reviewed community node:
+    python3 scripts/maintenance/n8n-editor-proxy.py --self-test
+    python3 scripts/maintenance/n8n-editor-proxy.py --install-service
+    python3 scripts/maintenance/n8n-plugins.py --status
+    python3 scripts/maintenance/n8n-plugins.py --install observability
+    # editor: https://10.100.0.24:5099/app/#n8n-editor or /n8n/ (Basic + n8n owner login)
+    # System read-only: https://10.100.0.24:5099/app/#system (system.json/API)
+
+  Crash/resource guards:
+    python3 scripts/maintenance/resource-gate.py --check
+    python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
+    python3 scripts/maintenance/memory-guard.py --plan
+    sudo python3 scripts/maintenance/memory-guard.py --apply    # operator sudo required
 
 Host access
 -----------
@@ -350,14 +426,28 @@ lint.sh
 scan-constraints.py
     Classifier-backed scan of shell scripts for the blacklist (sed,
     2>/dev/null, rm -rf, set -e, exit 1, subprocess.run, bare kill), reporting
-    each match as code/string/comment and failing only on code. lint.sh runs it
-    on scripts/*.sh (archive excluded).
+    each match as code/string/comment and failing only on code. A tracked
+    baseline (scripts/scan-constraints.baseline, "file|pattern|count") keeps
+    known legacy `exit 1` sites from failing while any NEW hit still fails;
+    --no-baseline shows the raw set. lint.sh runs it on scripts/**/*.sh
+    (archive excluded).
 
 answer-audit.py
     Audits an operator-facing answer for the delivery rules: measure-before-
     assert, source citation, "what will fail", plain language, and a
     verification line. --self-test proves the detectors; --json for machines.
+    --require-telemetry additionally fails a report that lacks a verbatim
+    evidence block (a `$ <command>` line, an ISO timestamp, and an `exit=<code>`
+    line together) — this is the check the 2026-12-09 corpus kept asking for.
     Companion to response-gate.py (which enforces the final message contract).
+
+check-script-telemetry.py
+    Flags scripts that can stall with zero telemetry (silent wait loops,
+    rsync without progress, blocking systemctl start, long ops) and prose-only
+    state lines. `--report FILE` applies the same evidence rule to a report:
+    it fails unless the report shows a `$ <command>` + ISO timestamp +
+    `exit=<code>` block. `--self-test` proves both modes; response-gate.sh runs
+    --report on any command-bearing draft.
 
 audit-tool-calls.py
     Audits the agent's own runtime tool calls (read-only from opencode.db) for
@@ -549,7 +639,7 @@ usability-suite.py
     320px (WCAG 1.4.10), reduced motion, optional axe-core. SUS is recorded
     only when supplied (--sus/--sus-file); SKIP is never PASS. Writes
     usability_run/usability_result + data/observability/usability.json.
-    --static-only/--browser/--axe/--json/--check/--watch/--runs/--self-test.
+    --static-only/--browser/--headed/--axe/--json/--check/--watch/--runs/--self-test.
     Method and references: docs/USABILITY-TESTING.md.
 
 usability-browser.sh
@@ -557,7 +647,8 @@ usability-browser.sh
     throwaway fixture DB, starts dashboard.mjs with DASH_AUTH=off, waits for
     HTTP 200 instead of a blind sleep, runs usability-suite.py --browser --axe,
     writes data/observability/usability-browser.json, prints the failures, and
-    cleans up. --static; USABILITY_PORT/USABILITY_REPORT overrides. Exit 2 on a
+    cleans up. --static/--headed; USABILITY_PORT/USABILITY_REPORT overrides.
+    --headed opens a visible browser (headless=false) and needs a display. Exit 2 on a
     missing Playwright or an unreachable dashboard, because SKIP is not PASS.
 
 usability-guided.py
@@ -1672,15 +1763,9 @@ audit-config.sh
 gate-all.sh
     Every assert in one command (implements the agents contract): lint, hygiene,
     patterns, self-tests, yaml contract, backup freshness, cert coverage, secret
-    scan, opencode.json, review-diff, recall smoke, pages export. Host-only
+    scan, opencode.json, recall smoke, pages export. Host-only
     asserts print SKIP with the exact host command instead of failing (RULES #37).
     Exit 0 no FAIL, 2 otherwise.
-
-review-diff.sh
-    Pre-push semantic review gate over the working-tree diff (deterministic file
-    selection plus an LLM pass). Degrades to SKIP when the reviewer is not
-    installed — never FAIL, because a missing optional tool must not block a
-    push (RULES #37). Exit 0 clean or SKIP, 2 findings.
 
 review-gate.py
     Independent adversarial review of the redacted working-tree diff by a separate
@@ -1984,6 +2069,27 @@ wifi-link-forensics.sh
     --json machine contract; --self-test offline. Exit 0 healthy, 2 link-layer
     cause proven, 3 cannot run. Gated in test-hygiene.sh.
 
+wifi-prefer.sh
+    Keep the better wireless link primary and revert automatically from
+    telemetry, so the monitor stops re-healing a dead link and a recovered USB
+    can be re-preferred. Reads unit args, iw link/station stats, gateway loss,
+    and wifi-monitor FAILOVER/MON:OK events. Plans/actions: revert-int on USB
+    loss >=20%, missing route/link, or "failed over from USB"; probe-usb while
+    b43 is primary, then prefer-usb only after STREAK healthy probes and
+    RECOVER_HOLD. Every swap backs up the unit and rolls back unless MON:OK
+    names the new primary in 30 s. --install enables wifi-prefer.timer every 2
+    minutes. --plan read-only; --rollback DIR; --self-test offline. Exit 0
+    ok/noop, 1 failed, 2 usage.
+
+terminal-guard-install.sh
+    Install/upgrade the ~/.bashrc TUI guard. v6 preserves the cursor with
+    DECSC/DECRC around the scroll-region/origin reset and exits the alternate
+    screen only after a wrapped TUI, so a prompt advances below existing output
+    instead of redrawing at the top and losing the first character. --check
+    exits 0 only for v6; --uninstall removes the managed block. Replaces older
+    v1-v5 blocks so exactly one guard remains, and writes a timestamped backup.
+    check-invariants.sh fails on v1-v5 and passes only on v6.
+
 terminal-reset.sh
     Clear leaked SGR mouse reports (the ESC[<b;x;yM tail shows as
     `35;55;16M35;55;16M...`) and a leftover alt-screen after a crashed or
@@ -2110,3 +2216,73 @@ PATCH_EOF, WATCH_EOF), on a line of its own with no leading whitespace.
   Bash here-documents:
     https://www.gnu.org/software/bash/manual/html_node/Here-Documents.html
   Raymond, "The Art of Unix Programming", AW, 2003, §1.6.2 "Rule of Clarity".
+
+remote-run.sh
+    RULES #105 deploy-and-execute: `--host H --script PATH [--dest D] [--log-dir D] [--timeout S]
+    [--dry-run] [-- args]`. BatchMode reachability probe, stream the script over
+    SSH, run it, save data/observability/remote/<host>-<ts>.log, print the
+    `$ command` + exit. Unreachable -> prints BLOCKER=unreachable and the one user
+    command, exit 3. `--self-test` proves the dry-run path.
+
+Catalog backfill — 2026-12-12
+-----------------------------
+
+Entries that were tracked but missing from this reference. Each is a real tool;
+run `--help` or read its header for the current flags.
+
+  backfill-report-telemetry.sh   append a genuine timestamped evidence block to a report.
+  check-command-portability.py   flag commands that fail when pasted (sudo path, cwd, background).
+  cleanup-page.mjs               read-only Docker cleanup panel for :5099.
+  cleanup-partial-cache.sh       remove only aborted relocation copies under /mnt/nvme/active.
+  cleanup-recovery.py            rebuild-recovery map + repo hygiene findings for Docker inventory.
+  diagnose-client-scroll.sh      diagnose and reset a stuck terminal scrollback.
+  docker-cleanup-inventory.sh    read-only reclaimable-Docker inventory for the cleanup panel.
+  docker-cleanup-runner.sh       snapshot, plan, apply, restore for Docker cleanup.
+  documents-id-list.py           list token-named ~/Documents folders; writes id-folders.json.
+  documents-inventory.py         classify ~/Documents folders and attribute provider from notes.
+  firefox-cache-off.sh           disable Firefox disk cache on the shared SSD; reversible.
+  firefox-history-map.py         map folder tokens to providers from Firefox history.
+  guard-evidence.py              turn the :5099 guard API into JSON, Markdown, and an SVG chart.
+  host-preflight.sh              measure host state read-only before asserting health.
+  install-git-hooks.sh           activate the repo pre-commit gates.
+  install-local-bin.sh           symlink operator scripts into ~/bin.
+  lifecycle-watch.sh             record unit/container/timer timings and flag delays.
+  link-comments.py               link near-identical code comments to captured chat history.
+  move-opencode-db.sh            move the session DB off the SMR disk to the SSD, with verify/cutover.
+  stop-mothballed-containers.sh  reversible control of project stubs that should not run at boot.
+  usb3-verify.sh                 verbatim telemetry check of the USB-3 SSD link and data.
+
+Catalog backfill — 2026-12-17
+-----------------------------
+
+  docker-install.sh              install/check Docker Engine and compose support on a host.
+  onboard-client.py              interactive mesh/node onboarding: bundle mint/join, SSH provisioning, CA trust, repair, cleanup.
+  setup-rustdesk-mesh.sh         configure/verify RustDesk direct access over Nebula on this node (port 21120, config, firewall, watchdog).
+  test-network-crossengine.py    cross-engine browser check for the network/topology UI and endpoints.
+  test-network-rustdesk.py       Playwright test for the /app/#network RustDesk panel (reachability, copy action, zero page errors).
+  db-maintenance.sh              host wrapper for scheduled SQLite/PostgreSQL check+backup with retention and state JSON.
+  db-ops.py                      bounded DB ops: SQLite check/backup/recover, PostgreSQL check/init/backup, self-tests.
+  harden-mesh-fleet.py           controller: stage/apply per-node Nebula/firewall/Docker/SSH hardening bundle over SSH.
+  install-db-maintenance-timer.sh install/enable the user db-maintenance timer (weekly backup, retention 3).
+  install-desktop-forensics-timer.sh install/enable 60s desktop-forensics snapshot timer.
+  install-opencode-tui-watchdog-timer.sh install/enable 15s TUI loop watchdog timer.
+  install-recovery-watchdogs.sh  enable recovery-panel and web-health timers; seed web-health state; self-test.
+  recover-opencode-tui.py        PID-specific hung TUI recovery (pointer reset, mouse-up, fresh terminal), logs forensic event.
+
+
+Catalog backfill — 2026-12-18
+-----------------------------
+
+  test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels (--self-test, --screenshots).
+  maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
+  maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
+  maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
+  maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
+  maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
+  maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).
+  maintenance/observability-cycle.py   sequential phase-offset coordinator for heavy observability pollers (--once/--status/--install-service/--self-test).
+  maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics and n8n SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--plan-n8n/--apply-n8n/--self-test).
+  maintenance/resource-gate.py          preflight memory/zram/IO/load gate + systemd-run cgroup limits for heavy jobs (--check/--run/--self-test).
+  maintenance/memory-guard.py           stage/apply earlyoom policy protecting opencode/XFCE and preferring browsers/Playwright (--plan/--apply/--self-test; root apply).
+  maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
+  maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).

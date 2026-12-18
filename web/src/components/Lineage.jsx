@@ -31,10 +31,16 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import { copyText, dateStr, fetchJSON, sessionHref } from "../lib.js";
+import { copyText, dateStr, sessionHref } from "../lib.js";
+import { useRemote } from "../useLive.js";
+import { useD3 } from "../d3Loader.js";
 import DiagnosticsMap from "./DiagnosticsMap.jsx";
 
 const SOURCES = ["all", "guard", "ledger", "chat", "rules", "diagnostics"];
+const SOURCE_LINK_SX = {
+  display: "inline-flex", alignItems: "center", minHeight: 44, minWidth: 44, px: 1, py: 0.5,
+  borderRadius: 1, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
+};
 // The API keeps stable status keys for tooling. The UI must never show the
 // internal verbs "caught"/"accepted": "Blocked by guard" says who stopped it,
 // and "Archived (monitor/test)" says why it is not a backlog item.
@@ -130,8 +136,8 @@ function HoverCard({ hover, theme }) {
 
 export default function Lineage({ lineageRev }) {
   const theme = useTheme();
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const { d3, error: d3Error } = useD3();
+  const { data, error, updated, reload: load } = useRemote("/api/lineage", 60000, lineageRev);
   const [selected, setSelected] = useState(null);
   const [kind, setKind] = useState("all");
   const [status, setStatus] = useState("all");
@@ -140,7 +146,6 @@ export default function Lineage({ lineageRev }) {
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [view, setView] = useState("graph");
   const [limit, setLimit] = useState(200);
-  const [updated, setUpdated] = useState(0);
   const mobileDefaulted = useRef(false);
   const svgRef = useRef(null);
   const wrapRef = useRef(null);
@@ -158,35 +163,17 @@ export default function Lineage({ lineageRev }) {
   }, []);
   const hideHover = useCallback(() => setHover(null), []);
   const resetZoom = useCallback(() => {
-    const d3 = window.d3;
     if (!d3 || !svgRef.current || !zoomRef.current) return;
     d3.select(svgRef.current).transition().duration(250).call(zoomRef.current.transform, d3.zoomIdentity);
-  }, []);
+  }, [d3]);
 
-  const load = useCallback(async () => {
-    try {
-      const next = await fetchJSON("/api/lineage");
-      setData(next);
-      setError(null);
-      setUpdated(Date.now());
-    } catch (e) {
-      setError(e.message || String(e));
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (isMobile && !mobileDefaulted.current) {
       mobileDefaulted.current = true;
       setView("table");
     }
   }, [isMobile]);
-  useEffect(() => { if (lineageRev) load(); }, [lineageRev, load]);
   useEffect(() => { setHover(null); }, [kind, view, source, status, query]);
-  useEffect(() => {
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
-  }, [load]);
 
   const allNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -208,7 +195,6 @@ export default function Lineage({ lineageRev }) {
   const idsKey = useMemo(() => nodes.map((n) => n.id).sort().join("|") + "#" + edges.length, [nodes, edges]);
 
   useEffect(() => {
-    const d3 = window.d3;
     const svgEl = svgRef.current;
     const wrap = wrapRef.current;
     if (!d3 || !svgEl || !wrap) return;
@@ -317,14 +303,13 @@ export default function Lineage({ lineageRev }) {
       });
     }
     return () => { sim.stop(); };
-  }, [idsKey, theme, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d3, idsKey, theme, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const d3 = window.d3;
     if (!d3 || !svgRef.current) return;
     d3.select(svgRef.current).selectAll("g.lineage-node .node-shape")
       .attr("stroke-width", (d) => (d.id === selected?.id ? 4 : 1.5));
-  }, [selected, idsKey]);
+  }, [selected, idsKey, d3]);
 
   const related = useMemo(() => {
     if (!selected || !data) return [];
@@ -351,7 +336,7 @@ export default function Lineage({ lineageRev }) {
     else { setKind("all"); setStatus("all"); setQuery(g.sig); }
   };
   const tableRows = nodes.slice(0, 200);
-  const d3Missing = typeof window !== "undefined" && !window.d3;
+  const d3Missing = Boolean(d3Error);
 
   return (
     <Box>
@@ -376,7 +361,7 @@ export default function Lineage({ lineageRev }) {
               Show all {allNodes.length}
             </Button>
           )}
-          <Tooltip title="Refresh now"><IconButton onClick={load} aria-label="Refresh lineage"><RefreshIcon /></IconButton></Tooltip>
+          <Tooltip title="Refresh now"><IconButton onClick={load} aria-label="Refresh lineage" sx={{ minWidth: 44, minHeight: 44 }}><RefreshIcon /></IconButton></Tooltip>
         </Stack>
       </Stack>
 
@@ -435,15 +420,15 @@ export default function Lineage({ lineageRev }) {
         {triage.open.length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>No unresolved signatures.</Typography>
         ) : (
-          <Stack spacing={0.5} sx={{ mt: 1 }}>
+          <Stack spacing={0.5} sx={{ mt: 1, minWidth: 0, maxWidth: "100%" }}>
             {triage.open.slice(0, 8).map((g) => (
               <Button key={g.key} size="small" variant="text"
-                sx={{ justifyContent: "flex-start", textAlign: "left", minHeight: 44 }}
+                sx={{ justifyContent: "flex-start", textAlign: "left", minHeight: 48, width: "100%", maxWidth: "100%", minWidth: 0, alignItems: "flex-start", py: 0.75, px: 1 }}
                 onClick={() => selectGroup(g)}>
-                <Chip size="small" color="error" label={`${g.events}×`} sx={{ mr: 1 }} />
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" noWrap>{short(g.sig || "(unnamed)", 56)}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap>
+                <Chip size="small" color="error" label={`${g.events}×`} sx={{ mr: 1, flexShrink: 0 }} />
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography variant="body2" sx={{ overflowWrap: "anywhere", lineHeight: 1.3 }}>{short(g.sig || "(unnamed)", 56)}</Typography>
+                  <Typography variant="caption" color="text.secondary" component="div" sx={{ overflowWrap: "anywhere", lineHeight: 1.3 }}>
                     {g.source} · {g.last ? dateStr(g.last) : "no timestamp"} · {REASON_LABEL[g.reason] || g.reason}
                   </Typography>
                 </Box>
@@ -462,14 +447,14 @@ export default function Lineage({ lineageRev }) {
           Code: scripts/lineage.mjs (triageNodes, RECENT_MS), scripts/learn-paths.py, .opencode/plugins/blacklist-guard.js.
         </Typography>
         <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: "wrap", mt: 1 }}>
-          <Link variant="caption" href="https://sqlite.org/lang_select.html" target="_blank" rel="noopener">SQLite SELECT / rowid</Link>
-          <Link variant="caption" href="https://sqlite.org/wal.html" target="_blank" rel="noopener">SQLite WAL</Link>
-          <Link variant="caption" href="https://opencode.ai/docs" target="_blank" rel="noopener">OpenCode docs</Link>
-          <Link variant="caption" href="https://d3js.org/d3-force" target="_blank" rel="noopener">D3 force</Link>
-          <Link variant="caption" href="https://mui.com/material-ui/react-stack/" target="_blank" rel="noopener">MUI Stack</Link>
-          <Link variant="caption" href="https://www.w3.org/WAI/ARIA/apg/" target="_blank" rel="noopener">WAI-ARIA APG</Link>
-          <Link variant="caption" href="https://m3.material.io/components/navigation-bar/guidelines" target="_blank" rel="noopener">Material navigation bar</Link>
-          <Link variant="caption" href="https://www.nngroup.com/articles/dashboard-design/" target="_blank" rel="noopener">NN/g dashboards</Link>
+          <Link variant="caption" href="https://sqlite.org/lang_select.html" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>SQLite SELECT / rowid</Link>
+          <Link variant="caption" href="https://sqlite.org/wal.html" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>SQLite WAL</Link>
+          <Link variant="caption" href="https://opencode.ai/docs" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>OpenCode docs</Link>
+          <Link variant="caption" href="https://d3js.org/d3-force" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>D3 force</Link>
+          <Link variant="caption" href="https://mui.com/material-ui/react-stack/" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>MUI Stack</Link>
+          <Link variant="caption" href="https://www.w3.org/WAI/ARIA/apg/" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>WAI-ARIA APG</Link>
+          <Link variant="caption" href="https://m3.material.io/components/navigation-bar/guidelines" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>Material navigation bar</Link>
+          <Link variant="caption" href="https://www.nngroup.com/articles/dashboard-design/" target="_blank" rel="noopener" sx={SOURCE_LINK_SX}>NN/g dashboards</Link>
         </Stack>
         <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
           Books: Designing Data-Intensive Applications (ISBN 978-1449373320); The Visual Display of Quantitative Information (ISBN 978-0961392147).
