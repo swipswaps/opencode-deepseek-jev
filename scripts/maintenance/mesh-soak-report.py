@@ -420,11 +420,12 @@ def install_user_timer():
     service = (
         "[Unit]\nDescription=Mesh soak/evidence rollup\n\n"
         "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 %s --once\n"
-        "Nice=10\nTimeoutStartSec=60\n\n[Install]\nWantedBy=default.target\n" % script
+        "Nice=10\nIOSchedulingClass=idle\nTimeoutStartSec=60\n\n[Install]\nWantedBy=default.target\n" % script
     )
     timer = (
         "[Unit]\nDescription=Append mesh soak sample every minute\n\n"
         "[Timer]\nOnBootSec=120s\nOnUnitActiveSec=60s\nAccuracySec=10s\n"
+        "RandomizedDelaySec=13s\n"
         "Unit=mesh-soak-report.service\n\n[Install]\nWantedBy=timers.target\n"
     )
     (unit_dir / "mesh-soak-report.service").write_text(service, encoding="utf-8")

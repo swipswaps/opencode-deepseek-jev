@@ -17,6 +17,7 @@ After=default.target
 [Service]
 Type=oneshot
 Nice=10
+IOSchedulingClass=idle
 ExecStart=/usr/bin/env python3 $REPO/scripts/maintenance/desktop-forensics.py --snapshot
 UNIT
 }
@@ -30,6 +31,7 @@ Description=Run desktop-forensics snapshot every 60s
 OnBootSec=30s
 OnUnitActiveSec=60s
 AccuracySec=5s
+RandomizedDelaySec=17s
 Persistent=true
 Unit=desktop-forensics.service
 
@@ -75,6 +77,7 @@ PY
         --self-test)
             render_service | grep -q 'desktop-forensics.py --snapshot' || { printf 'FAIL service render\n'; return 1; }
             render_timer | grep -q 'OnUnitActiveSec=60s' || { printf 'FAIL timer render\n'; return 1; }
+            render_timer | grep -q 'RandomizedDelaySec=17s' || { printf 'FAIL timer jitter\n'; return 1; }
             printf 'PASS desktop-forensics timer render\nresult: PASS\n'
             return 0
             ;;

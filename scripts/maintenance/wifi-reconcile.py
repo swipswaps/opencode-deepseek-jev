@@ -376,6 +376,7 @@ def install_timer():
         "[Service]\n"
         "Type=oneshot\n"
         "Nice=10\n"
+        "IOSchedulingClass=idle\n"
         "ExecStart=%s %s --apply\n" % (sys.executable, script)
     )
     timer = (
@@ -385,6 +386,7 @@ def install_timer():
         "OnBootSec=20s\n"
         "OnUnitActiveSec=30s\n"
         "AccuracySec=1s\n"
+        "RandomizedDelaySec=7s\n"
         "Persistent=false\n\n"
         "[Install]\n"
         "WantedBy=timers.target\n"

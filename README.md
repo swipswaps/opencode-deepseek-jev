@@ -167,11 +167,15 @@ README title names the stack; this line supplies the expansion that
     failures 0. Peer summaries/node guidance are from 07:36 and are now marked
     `(stale)`; this is not a live heartbeat. Lighthouse b43 remains the known RF
     risk; Eero has no sustained contention alert and stays read-only/monitor-only.
-  - **n8n:** installed v1.95.3 but **stopped**; DB is a historical snapshot
-    (14 workflows/9 active, 79 executions, 64 success/15 error = 81.0%, ~1.6 MB,
-    modified 2025-06-08). The n8n tab now warns about ws24 host contention and
-    shows per-workflow success/error context; structured `/metrics` is not
-    enabled yet (documented upgrade path below).
+  - **n8n:** now running via the loopback-only `n8n-metrics.service`
+    (`N8N_METRICS=true`, `127.0.0.1:5678`); `/healthz`, `/healthz/readiness`,
+    and `/metrics` return 200 and the dashboard shows `editor listening
+    (loopback)`. The database still has the historical 14 workflows/9 active,
+    79 executions (64 success/15 error = 81.0%), ~1.6 MB; the n8n tab warns
+    about ws24 host contention and shows per-workflow success/error context.
+    Internal Prometheus (loopback `:19090`) + Grafana (loopback `:3001`) and
+    14 vendored official `n8n-observability` dashboards are running; n8n 1.95.3
+    exposes 34 base metrics (newer dashboard panels are version-gated).
 - **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
   `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
   Backchannel is validated on-demand only; WPA2/WPA3 AP hardware is still needed
@@ -208,9 +212,15 @@ README title names the stack; this line supplies the expansion that
   failed requests, and no horizontal overflow; n8n mobile table scrolls at 680px
   with a swipe hint. Reusable check: `scripts/test-backchannel-n8n.py`.
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
-  timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
-  `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
-  `recovery-panel` timer. `wifi-monitor`/`device-manager-recover` old units and
+  timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`,
+  `observability-extras`; `db-maintenance`, `desktop-forensics`,
+  `opencode-tui-watchdog`, `lifecycle-watch`, `recovery-panel` timers; plus
+  loopback `n8n-metrics.service` and `n8n-observability` Docker stack.
+  `timer-stagger.py --apply` added jitter/idle-I/O to 22 installed user
+  timer/service files; repo installers were updated to preserve the same
+  settings. Root `node-net-watchdog`/`peer-health`/`system-autoheal` timer
+  renderers were updated for jitter but live root units still need operator
+  sudo to apply. `wifi-monitor`/`device-manager-recover` old units and
   dispatcher hook disabled on nodes (backup retained).
 - **Secrets:** app/Wi-Fi keys and Eero cookie live only outside the repo
   (`~/.config/wifi-backchannel.{key,psk}`, `~/.config/mesh-direct-link.psk`,
@@ -220,6 +230,99 @@ README title names the stack; this line supplies the expansion that
   `lighthouse-hardware-remediation-plan.json`); Eero `144caec` not usable;
   Eero diagnostics remain manual/no writes; PostgreSQL live DSN/role still
   unprovisioned; open backchannel link is temporary on-demand only.
+
+### Triage, implementation, and findings — 2026-12-18 (this round)
+
+#### 1. ws24 resource-contention triage (`pressure-watch`, read-only)
+
+Two baseline runs ~63s apart (`logs/pressure-20261218T164305Z.log` and
+`164408Z`) plus earlier burst captures (`163026Z`, `163738Z`) were compared with
+`/proc/pressure/*`, `/proc/loadavg`, memory/swap, D-state waiters, top CPU/mem
+holders, `/proc/<pid>/io`, and systemd timer schedules. No process was killed by
+the monitor.
+
+- **Observed:** periodic PSI IO `some avg10` bursts up to **87%**, CPU `some`
+  16–36%, memory pressure episodes (memory `some` up to 45.7%, available down to
+  **0.92 GB**), swap ~3.5–4.2 GB used, and D-state storms containing `python3`,
+  `sqlite3`, `journalctl`, `nmcli`, `btrfs-transaction`, and `btrfs` extent
+  reads. A 75s post-jitter sample still showed a sustained IO burst (IO `some`
+  avg10 up to 87%) with `sqlite3 lifecycle.db` waiting ~39s and
+  `desktop-forensics --snapshot` waiting ~34s.
+- **Storage finding:** `data/observability` is on `/home` btrfs `/dev/sdb3`
+  (`btrfs rw,compress=zstd:1`), while `data/opencode` already resolves to
+  `/mnt/nvme/opencode-data`. On the slow `/home` device sit
+  `desktop-forensics.db` (~133 MB, 2,487 snapshots) and `lifecycle.db` (~50 MB,
+  151,941 unit rows + 237,045 timer rows + 77,377 container rows) with **no
+  indexes**, so lifecycle queries do full scans and compete with other writers.
+- **Timer finding:** many user/root timers shared identical `OnBootSec`/
+  `OnUnitActiveSec` cadences and fired together (e.g. timer-list last runs at
+  `11:33:34`/`11:34:05` across desktop-forensics, mesh-soak-report,
+  lifecycle-watch, topology-collect, node-net-fleet, observability-extras,
+  host-autoheal, recovery-panel, opencode-tui-watchdog). This created
+  thundering-herd D-state bursts on top of the slow-disk baseline.
+- **Other load:** long-lived `opencode` (`~34%` CPU, `~2.4 GB` RSS), dashboard
+  `node` process large reads/writes, and the 1s `net-live` sampler contribute
+  to the sustained floor. New internal `n8n`/Grafana/Prometheus services add a
+  small but real memory/CPU cost; monitor them in the same resource view.
+- **Implemented mitigation:** `scripts/maintenance/timer-stagger.py --apply`
+  updated 22 installed user timer/service units: added `RandomizedDelaySec`
+  (4–30s by cadence) and `IOSchedulingClass=idle`/`Nice=10` for heavy
+  samplers (`desktop-forensics`, `topology-collect`, `mesh-soak-report`,
+  `node-net-fleet`, `observability-extras`, `wifi-reconcile`, `eero-net-audit`,
+  `wan-mtu-audit`). Timer next-run epochs are now spread rather than aligned.
+  The same values were patched into the repo installers for persistence.
+- **Not done / next structural fixes:** did not auto-kill processes or relocate
+  live SQLite stores while the dashboard container depends on repo-path data.
+  Recommended next maintenance window: add `lifecycle` indexes and reduce
+  noncritical snapshot cadence, then move observability SQLite stores to
+  `/mnt/nvme` with an explicit container mount and dashboard restart plan.
+  Root/system timer jitter still requires operator sudo where `sudo -n` is
+  unavailable.
+
+#### 2. n8n metrics + internal Prometheus/Grafana (implemented)
+
+- `scripts/maintenance/n8n-observability.py --up` installs/enables the
+  `n8n-metrics.service` user unit with `N8N_METRICS=true`,
+  `N8N_LISTEN_ADDRESS=127.0.0.1`, `N8N_HOST=127.0.0.1`, `N8N_PORT=5678`; starts
+  n8n loopback-only; starts `docker/docker-compose.n8n-observability.yml` with
+  Prometheus (`127.0.0.1:19090`) and Grafana (`127.0.0.1:3001`, anonymous
+  Viewer); waits for health/readiness/metrics, Prometheus target `n8n=UP`,
+  Grafana DB ok, and loopback-only listener checks.
+- Verified live: `/healthz`, `/healthz/readiness`, and `/metrics` return 200;
+  Prometheus query `up{job="n8n"} == 1`; Grafana datasource proxy returns the
+  same UP series; 14 official dashboards are provisioned from
+  `n8n-io/n8n-observability` commit `9c70d438a83f040a8cd3a48213d4e0f9f950bc23`
+  (MIT) under `docker/n8n-observability/grafana/dashboards/`. All three
+  listeners are bound to `127.0.0.1` (verified with `ss`).
+- **Version caveat:** n8n 1.95.3 exposes 34 `n8n_*` metric names (Node process/
+  event-loop/heap, active workflow count, etc.); newer dashboard panels for
+  DB pool, webhook/form histograms, workflow info, durable scheduler, system
+  tasks, queue/Redis/K8s need newer n8n or exporters and will be empty until a
+  deliberate upgrade. `/metrics` must remain internal and off untrusted
+  networks; use an SSH tunnel for remote Grafana/Prometheus access.
+
+#### 3. Backchannel link/transport hardening (implemented, self-tested)
+
+- **Layer-2 isolation:** NetworkManager supports `802-11-wireless.ap-isolation`
+  since 1.28 (host versions 1.54.3/1.58.1). `wifi-backchannel.py` AP profiles
+  now emit `ap-isolation=1`; `nmcli --offline` rendered the exact keyfile
+  property, and `start_host` verifies/logs the live property after AP start.
+  The AP interface is not bridged; no bridge-port/VLAN is present. If it is
+  ever bridged, apply bridge-port isolation/VLANs as well.
+- **Forward-secret transport:** optional `--tls-ca`, `--tls-cert`, `--tls-key`
+  (and client `--tls-server-name`) wraps the existing authenticated envelope
+  in **TLS 1.3 mutual-certificate** transport: both sides require a client
+  certificate and CA verification, keys must be mode 0600, and server/client
+  handshakes are tested in `wifi-backchannel.py --self-test`. A full local
+  server+client encrypted request/guidance exchange over TLS 1.3 also passed
+  (`standby`, `TLSv1.3`). The AES-CBC+HMAC envelope remains as defense in depth.
+  Certificates need a server SAN matching the server address (e.g.
+  `IP:10.42.78.1`) and client EKU `clientAuth`.
+- **Live radio verification not rerun:** interactive sudo on ws24/Darkhouse is
+  unavailable to this agent; the existing recorded PASS remains evidence for
+  the on-demand link, and the new AP-isolation/TLS code is self-tested and
+  keyfile-verified. Run a recorded bounded e2e with operator credentials to
+  validate the live AP property; do not leave an open AP running.
 
 ### How to use
 
@@ -239,10 +342,13 @@ recorded snapshot, not permission to leave a spare-radio link or n8n public.
 #### 0. Quick path (read-only, ~5 minutes)
 
 ```bash
-# 1) Refresh the read-only snapshots and prove the collector is scheduled
+# 1) Refresh read-only snapshots, timer schedule, and n8n metrics stack status
 python3 scripts/maintenance/observability-extras.py --self-test
 python3 scripts/maintenance/observability-extras.py --once
 systemctl --user is-active observability-extras.timer
+python3 scripts/maintenance/timer-stagger.py --plan
+python3 scripts/maintenance/n8n-observability.py --self-test
+python3 scripts/maintenance/n8n-observability.py --status
 
 # 2) Prove the two browser views (desktop + mobile; no secrets printed)
 set -a; . ./.env.local; set +a
@@ -255,11 +361,14 @@ set -a; . ./.env.local; set +a
 ```
 
 Expected: collector `result: PASS` / `wrote .../n8n.json and .../backchannel.json`,
-timer `active`, Playwright `result: PASS`, and the Network panel shows `latest PASS`
-with `snapshot <age>` plus resource flags (`resources ok` when clean). The n8n
-tab shows `editor stopped` (n8n is installed but not running), `Historical
-snapshot` when the DB is old, and a host-resource contention alert when ws24 is
-under pressure. Use the detailed sections below when something is not green.
+timer `active`, timer-stagger plan `0` after apply, n8n stack loopback checks
+`true` with health/readiness/metrics 200, Playwright `result: PASS`, and the
+Network panel shows `latest PASS` with `snapshot <age>` plus resource flags
+(`resources ok` when clean). The n8n tab shows `editor listening (loopback)`
+when `n8n-metrics.service` is up, a loopback SSH-tunnel note (no dead public
+editor link), and a host-resource contention alert when ws24 is under pressure;
+if n8n is stopped it shows `editor stopped` / `Historical snapshot`. Use the
+detailed sections below when something is not green.
 
 #### 1. Start/verify the dashboard and 30s snapshots
 
@@ -279,8 +388,8 @@ through `/api/n8n` and `/api/backchannel`. If either page looks empty, run
 `--once` above and reload; if the timer is inactive, reinstall it.
 The collector writes the n8n snapshot before querying remote hosts, fetches
 Lighthouse and Darkhouse concurrently (one batched SSH read for Darkhouse) with
-bounded timeouts, and includes `collection_ms` plus per-node collection status
-in `backchannel.json`. It also reads local `/proc` and 24h `syswatch.db` peaks,
+bounded timeouts, and includes `collection_ms`, `listen_scope` (loopback/all)
+plus per-node collection status in `backchannel.json`/`n8n.json`. It also reads local `/proc` and 24h `syswatch.db` peaks,
 and adds current `/proc` load/IO/memory/swap/D-state from Darkhouse and
 Lighthouse over those same SSH calls; results go to `resources` /
 `resource_issues` in `backchannel.json` and `host_resources` in `n8n.json`.
@@ -303,6 +412,8 @@ python3 scripts/maintenance/eero-contention-analyze.py --once
 python3 scripts/maintenance/wan-mtu-audit.py --once
 bash scripts/recovery-status.sh --write                    # recovery.json for /recovery
 bash scripts/pressure-watch.sh                              # observe-only PSI/load/D-state snapshot; run twice ~60s apart
+python3 scripts/maintenance/timer-stagger.py --plan          # check timer jitter/idle-IO config
+python3 scripts/maintenance/n8n-observability.py --status    # loopback n8n/Prometheus/Grafana
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -435,6 +546,15 @@ This collector samples `io_full avg10`, load1/CPU, `MemAvailable/MemTotal`,
 swap used/total, and D-state count; the flags above are a starting point, not a
 replacement for a baseline. The monitor only reads and flags — investigate
 before acting, and never auto-kill processes or reset radios from this loop.
+**Triage note (2026-12-18):** `data/observability` sits on `/home` btrfs
+`/dev/sdb3`, not the `/mnt/nvme` data disk (`data/opencode` is a symlink to
+`/mnt/nvme/opencode-data`). Heavy `lifecycle.db` scans (151k+ unit rows, no
+index) and 133 MB `desktop-forensics.db` writes on that slow device explain the
+sustained IO bursts alongside long-lived `opencode`/dashboard load. Timer jitter
+mitigates synchronized spikes; moving those SQLite stores to `/mnt/nvme` with an
+explicit container mount and adding lifecycle indexes are the next structural
+fixes. Check `logs/pressure-*.log` and `ls -l data/observability/*.db` before
+arming a heavy session.
 
 Security and operating limits (why the link is bounded and isolated):
 
@@ -486,7 +606,24 @@ python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use
 
 # Test only (does not arm a hold)
 python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel -- python3 scripts/maintenance/backchannel-e2e.py
+
+# Backchannel code/keyfile/TLS self-test (no radio or root needed)
+python3 scripts/maintenance/wifi-backchannel.py --self-test
 ```
+
+**AP isolation and TLS 1.3 mTLS:** the AP keyfile now includes
+NetworkManager's `ap-isolation=1` (supported since 1.28; verified on host
+versions 1.54.3/1.58.1 and rendered by `nmcli --offline`). `start_host` also
+queries and logs the live `802-11-wireless.ap-isolation` value after AP start.
+The AP is standalone (not bridged); if it is ever bridged, also apply
+bridge-port isolation/VLANs. For forward secrecy without WPA3 hardware, pass
+`--tls-ca CA --tls-cert CERT --tls-key KEY` to `--start-host`/`--serve` and
+`--tls-ca CA --tls-cert CLIENT_CERT --tls-key CLIENT_KEY --tls-server-name
+10.42.78.1` to `--client` (keys 0600; server SAN must match the server address;
+client EKU `clientAuth`). The existing AES-CBC+HMAC envelope stays inside TLS 1.3
+mutual-certificate transport. Live radio e2e was not rerun after this change
+because interactive sudo was unavailable; run the recorded bounded command with
+operator credentials and verify the logged isolation/TLS evidence.
 
 Expect `BACKCHANNEL_E2E_PASS` and `RESULT=PASS` in the log; inspect
 `data/observability/asciinema/index.jsonl` for command/rc/paths. Do not leave an
@@ -511,63 +648,70 @@ python3 scripts/maintenance/validate-direct-link.py
 DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
 ```
 
-#### 5. Operate and monitor n8n read-only
+#### 5. Operate and monitor n8n read-only (plus internal metrics)
 
 The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`)
-read-only. It shows version, whether `tcp/5678` is listening, DB size and
+read-only. It shows version, stopped/listening state, loopback scope, DB size and
 DB-modified time, snapshot age, workflow count/state with per-workflow
-runs/errors/last run, execution totals/status bar (including `other` statuses),
-success rate, and recent execution metadata. It **does not read or expose
-credentials, workflow node parameters, emails, or the n8n encryption key/config**;
-node counts come from SQLite JSON length rather than loading workflow node JSON
-into the collector. Currently n8n is installed (v1.95.3) but stopped, so the
-panel shows a historical snapshot (79 executions: 64 success / 15 error, 81.0%
-success; 14 workflows, 9 active). The local DB is ~1.6 MB.
+runs/errors/success percentage/error highlighting, execution totals/status bar
+(including `other` statuses), success rate, recent execution metadata, host
+resource contention, and a loopback SSH-tunnel note instead of a dead editor
+link. It **does not read or expose credentials, workflow node parameters,
+emails, or the n8n encryption key/config**; node counts come from SQLite JSON
+length rather than loading workflow node JSON into the collector. Current DB
+has 14 workflows (9 active), 79 historical executions (64 success / 15 error,
+81.0%), ~1.6 MB.
+
+`scripts/maintenance/n8n-observability.py --up` enables and starts the
+`n8n-metrics.service` user unit (`N8N_METRICS=true`, `N8N_LISTEN_ADDRESS=127.0.0.1`,
+`N8N_HOST=127.0.0.1`, `N8N_PORT=5678`) and the loopback-only Docker stack
+`docker/docker-compose.n8n-observability.yml` (Prometheus `127.0.0.1:19090`,
+Grafana `127.0.0.1:3001`, 14 official `n8n-io/n8n-observability` dashboards from
+commit `9c70d438a83f040a8cd3a48213d4e0f9f950bc23`, MIT license). Verified:
+health/readiness/metrics 200, Prometheus `up{job="n8n"} == 1`, Grafana database
+ok and datasource proxy working, all listeners loopback-only.
 
 ```bash
-# Refresh the read-only snapshot after any n8n/manual change
-python3 scripts/maintenance/observability-extras.py --once
+# Start/verify/stop the loopback metrics + dashboard stack
+python3 scripts/maintenance/n8n-observability.py --up
+python3 scripts/maintenance/n8n-observability.py --status
+python3 scripts/maintenance/n8n-observability.py --down
 
-# Safe read-only checks on n8n files
+# Safe read-only checks
 stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite
-# These local health endpoints exist only while n8n is running:
-# curl -fsS http://127.0.0.1:5678/healthz
-# curl -fsS http://127.0.0.1:5678/healthz/readiness
+curl -fsS http://127.0.0.1:5678/healthz
+curl -fsS http://127.0.0.1:5678/healthz/readiness
+curl -fsS http://127.0.0.1:19090/api/v1/targets
+curl -fsS http://127.0.0.1:3001/api/health
+
+# Remote Grafana/Prometheus access: tunnel only, never publish these ports
+# ssh -L 3001:127.0.0.1:3001 -L 19090:127.0.0.1:19090 owner@10.100.0.24
 ```
 
-- The n8n tab warns when ws24 has host resource contention (`host_resources`
-  in `/api/n8n`), because high IO/load/memory pressure can delay n8n and its
-  SQLite snapshot even when the service is healthy. Per-workflow cards show
-  success percentage and highlight workflows with errors; execution statuses
-  include `other`.
-- **Health vs readiness:** official n8n docs say `/healthz` returns HTTP 200
-  when the instance is reachable but does not test the DB; `/healthz/readiness`
-  returns 200 only when the DB is connected and migrated. Do not expose either
-  endpoint publicly; the collector does not probe them while n8n is stopped
-  (<https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/monitor-n8n>).
-- **Editor runtime:** if you intentionally need the editor, start it locally in
-  the foreground with `~/.local/bin/n8n start` (default `http://127.0.0.1:5678/`;
-  stop with Ctrl-C). Do not expose `tcp/5678` to untrusted networks; the dashboard
-  does not proxy the editor. Keep n8n auth/settings in place and refresh the
-  collector afterwards.
-- **Secrets:** keep `~/.n8n/config` and `~/.n8n/database.sqlite` mode `0600` and
-  never print the config: it can contain encryption keys/tunnel settings. n8n
-  warned when its settings file was `0644`; host files are now `0600` (verify
-  with `stat` above). Never add n8n API keys/credentials to the collector or
-  dashboard.
-- **Prometheus metrics (official, disabled by default):** set
-  `N8N_METRICS=true` only on an internally reachable instance and scrape
-  `http://127.0.0.1:5678/metrics` from an internal Prometheus/Grafana stack; never
-  expose `/metrics` publicly. Queue mode metrics need
-  `N8N_METRICS_INCLUDE_QUEUE_METRICS=true` plus
-  `N8N_METRICS_QUEUE_METRICS_INTERVAL`. Newer metrics (webhook/form, workflow
-  stats, system tasks, DB pool) are version-gated; v1.95.3 does not have all of
-  them, so upgrade deliberately before relying on those names. Sources:
+- **Security boundary:** n8n, Prometheus, and Grafana bind loopback only; the
+  editor and `/metrics` are not exposed by Caddy/dashboard. Keep them off
+  untrusted networks. Grafana uses anonymous Viewer role; use an SSH tunnel for
+  remote access.
+- **Health vs readiness:** official n8n docs say `/healthz` returns 200 when
+  reachable but does not test the DB; `/healthz/readiness` returns 200 only
+  when the DB is connected and migrated. The collector probes both and
+  `/metrics` only while n8n is listening.
+- **Secrets:** keep `~/.n8n/config` and `~/.n8n/database.sqlite` mode `0600`
+  and never print config (contains encryption key/tunnel settings). Never add
+  n8n API keys/credentials to the collector, dashboards, or compose env.
+- **Prometheus metrics / official dashboards:** the local stack is enabled and
+  running; `N8N_METRICS=true` is set on the loopback service. Do not expose
+  `/metrics` publicly; scrape internally only. n8n 1.95.3 exposes 34 base
+  `n8n_*` metric names (process/Node/event-loop/heap, active workflow count,
+  etc.); newer dashboard panels (DB pool, webhook/form, workflow info, durable
+  scheduler, system tasks, queue/Redis/K8s) require newer n8n or exporters and
+  show empty until a deliberate upgrade. Sources:
+  <https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/monitor-n8n>,
   <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>,
   <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/use-environment-variables/endpoints>,
-  and official dashboards <https://github.com/n8n-io/n8n-observability>. n8n’s
-  backend observability docs warn not to label metrics with workflow/instance
-  IDs (each new value creates a time series):
+  and <https://github.com/n8n-io/n8n-observability>. n8n’s backend observability
+  docs warn not to label metrics with workflow/instance IDs (each new value
+  creates a time series):
   <https://github.com/n8n-io/n8n/blob/master/docs/backend/observability.md>.
 - **Execution data and SQLite growth:** pruning is on by default
   (`EXECUTIONS_DATA_PRUNE=true`, `EXECUTIONS_DATA_MAX_AGE=336h`,
@@ -591,8 +735,8 @@ stat -c '%a %n' ~/.n8n/config ~/.n8n/database.sqlite
   (<https://community.n8n.io/t/observability-across-a-large-multi-tenant-n8n-platform/302867>),
   plus community Prometheus/PostgreSQL dashboards
   <https://github.com/nluecke/grafana-n8n-dashboards>. The current panel is a
-  read-only SQLite snapshot; Prometheus metrics and queue mode are not enabled
-  yet.
+  read-only SQLite snapshot plus live loopback metrics; structured alerts must
+  use the internal Prometheus/Grafana stack (or future automation).
 
 #### 6. Persistent LLM operator console
 
@@ -657,10 +801,13 @@ Operator notes and boundaries:
 | Backchannel `latest FAIL` or `cleanup_failures > 0` | `data/observability/asciinema/*.txt`, `wifi-backchannel.py --status` | Read the last run; do **not** retry in a loop. Run recorded `--cleanup`/verify primaries and watchdog |
 | Panel warns Darkhouse/Lighthouse collection failed | `collection` in `backchannel.json`; `ssh -o BatchMode=yes owner@10.100.0.25 true` / `.1` | Wait for next 30s sample; check mesh/SSH and `node-net-fleet.py --once`; do not assume RF/guidance is fresh |
 | `resource flags N` / critical resource alert | `backchannel.json` → `resources`/`resource_issues`; `bash scripts/pressure-watch.sh` twice ~60s apart | Inspect top CPU/mem, D-state, `io-stall` events and `ps` wait; reduce load/backups/DB work; do not auto-kill from the monitor |
-| n8n tab shows host resource contention | `host_resources` in `n8n.json`; `/api/backchannel` resource section | Same contention as ws24; n8n stopped is expected historically. Investigate host pressure before starting heavier jobs |
+| n8n tab shows host resource contention | `host_resources` in `n8n.json`; `/api/backchannel` resource section | Same contention as ws24; investigate host pressure (`pressure-watch.sh`) before starting heavier jobs |
+| n8n tab says `editor stopped` / `unavailable` | `systemctl --user is-active n8n-metrics.service`; `python3 scripts/maintenance/n8n-observability.py --status` | Run `n8n-observability.py --up`; check journalctl for the user service; DB older than 7 days while stopped is labeled historical |
+| Prometheus/Grafana unreachable or n8n target down | `n8n-observability.py --status`; `docker ps` | Confirm `n8n-metrics.service` active and `127.0.0.1:5678/metrics` 200; check compose logs; ports must stay loopback-only |
+| Timers still cluster / IO bursts | `python3 scripts/maintenance/timer-stagger.py --plan`; `logs/pressure-*.log`; `ls -l data/observability/*.db` | Apply jitter/idle; investigate `/home` btrfs and heavy SQLite writers; do not auto-kill; consider moving observability DBs to `/mnt/nvme` with a mount plan |
+| Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
-| n8n tab says `unavailable` or `Historical snapshot` | `stat -c '%a %n' ~/.n8n/database.sqlite`; `observability-extras.py --once` | n8n stopped is expected; start only locally when needed. DB older than 7 days is labeled historical |
 | Peer bus looks green but old | check `last_received`/`(stale)` age in panel or `backchannel.json` | Backchannel is off; peer summaries are last recorded run evidence, not live heartbeats |
 | Playwright test fails to read password | `.env.local` `OPENCODE_SERVER_PASSWORD` | `set -a; . ./.env.local; set +a` in the same shell; never echo the value |
 
@@ -692,6 +839,14 @@ Operator notes and boundaries:
   <https://github.com/prometheus/node_exporter/blob/master/collector/pressure_linux.go>,
   <https://github.com/prometheus/node_exporter/blob/master/docs/node-mixin/rules/rules.libsonnet>,
   <https://github.com/samber/awesome-prometheus-alerts/blob/master/dist/rules/host-and-hardware/node-exporter.yml>
+- NetworkManager AP isolation and keyfile property mapping:
+  <https://www.networkmanager.dev/docs/api/latest/settings-802-11-wireless.html>,
+  <https://www.networkmanager.dev/docs/api/latest/nm-settings-keyfile.html>
+- Internal n8n metrics stack and vendored dashboards:
+  `docker/n8n-observability/README.md`,
+  <https://github.com/n8n-io/n8n-observability> (commit
+  `9c70d438a83f040a8cd3a48213d4e0f9f950bc23`), and
+  <https://github.com/n8n-io/n8n/tree/master/packages/cli/src/metrics>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 

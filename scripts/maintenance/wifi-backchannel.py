@@ -5,7 +5,10 @@
 Uses secure WPA2-CCMP AP/station on spare/repurposed radios with a static
 10.42.78.0/24 management subnet (no NAT/default route, never shares Internet),
 plus AES-256-CBC+HMAC-SHA256 application envelopes so nodes can exchange watchdog status
-and receive recovery guidance while their primary path is failing.
+and receive recovery guidance while their primary path is failing. AP profiles set
+NetworkManager 802-11-wireless.ap-isolation=1 (no client-to-client L2 forwarding); an
+optional TLS 1.3 mutual-certificate transport (--tls-ca/--tls-cert/--tls-key) adds
+forward secrecy and certificate authentication without waiting for WPA3 hardware.
 
 Recommended topology:
   host   Darkhouse wlp0s18u1u1 (rt73usb) isolated no-NAT AP 10.42.78.1/24; wl wlp5s0 stays primary uplink
@@ -39,8 +42,10 @@ import secrets
 import signal
 import socket
 import socketserver
+import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -197,6 +202,40 @@ def decrypt_json(key_hex, env):
     return json.loads(pt.decode("utf-8"))
 
 
+def load_tls_config(ca, cert, key):
+    vals = [ca, cert, key]
+    if not any(vals):
+        return None
+    if not all(vals):
+        raise RuntimeError("TLS requires --tls-ca, --tls-cert and --tls-key together")
+    for value in vals:
+        if not Path(value).is_file():
+            raise RuntimeError("TLS file missing: %s" % value)
+    mode = Path(key).stat().st_mode & 0o777
+    if mode & 0o077:
+        raise RuntimeError("TLS private key %s must be mode 0600 (got %04o)" % (key, mode))
+    return {"ca": ca, "cert": cert, "key": key}
+
+
+def tls_server_context(tls):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(tls["cert"], tls["key"])
+    ctx.load_verify_locations(cafile=tls["ca"])
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
+def tls_client_context(tls):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(tls["cert"], tls["key"])
+    ctx.load_verify_locations(cafile=tls["ca"])
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
 ALLOWED_REQUESTS = ("node_net_watchdog_once", "mesh_soak_report", "recovery_status", "backchannel_plan")
 
 
@@ -339,12 +378,14 @@ def make_handler(key_hex, store_dir, allowed_peers=None):
     return Handler
 
 
-def serve(bind, port, key_file, store_dir, allowed_peers=None):
+def serve(bind, port, key_file, store_dir, allowed_peers=None, tls=None):
     key_hex = read_secret(key_file, 64)
     os.makedirs(store_dir, exist_ok=True)
     server = ThreadingServer((bind, int(port)), make_handler(key_hex, store_dir, allowed_peers))
-    say("encrypted backchannel server listening on %s:%s store=%s allowed_peers=%s" % (
-        bind, port, store_dir, ",".join(allowed_peers or ["any"])))
+    if tls:
+        server.socket = tls_server_context(tls).wrap_socket(server.socket, server_side=True)
+    say("encrypted backchannel server listening on %s:%s store=%s allowed_peers=%s tls=%s" % (
+        bind, port, store_dir, ",".join(allowed_peers or ["any"]), "1.3-mtls" if tls else "off"))
     log_line("server listen %s:%s" % (bind, port))
 
     def _stop(signum, frame):
@@ -437,7 +478,7 @@ def wpa2_keyfile(conn_id, iface, ssid, psk, mode, address, channel, security="rs
                "psk=%s\n\n" % psk)
     if mode == "ap":
         return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=%s\n\n"
-                "[wifi]\nmode=ap\nssid=%s\nband=bg\nchannel=%d\n\n%s"
+                "[wifi]\nmode=ap\nssid=%s\nband=bg\nchannel=%d\nap-isolation=1\n\n%s"
                 "[ipv4]\nmethod=manual\naddress1=%s\nnever-default=true\n\n[ipv6]\nmethod=ignore\n" % (
                     conn_id, str(uuid.uuid4()), iface, zone, ssid, int(channel), sec, address))
     return ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=false\nzone=%s\n\n"
@@ -547,6 +588,9 @@ def start_host(args):
     if prev_profile.startswith("wifi-backchannel-"):
         prev_profile = ""
     primary_if, primary_gw = default_route()
+    tls = load_tls_config(getattr(args, "tls_ca", ""), getattr(args, "tls_cert", ""), getattr(args, "tls_key", ""))
+    if Path("/sys/class/net/%s/master" % args.iface).exists():
+        say("WARNING: %s is a bridge port; verify bridge-port isolation/VLANs" % args.iface)
     state_dir = Path(args.store_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     pause_watchdog()
@@ -567,6 +611,15 @@ def start_host(args):
                 say("WARNING: WPA2 AP failed on %s; using isolated no-NAT open link with AES-256-CBC+HMAC-SHA256 application encryption" % args.iface)
                 log_line("WARNING link security open isolated no-NAT app AES256CBC+HMAC-SHA256 iface=%s" % args.iface)
             selected_security = "wpa2-ccmp" if security == "rsn" else "open-isolated-aes-cbc-hmac"
+            rc_iso, out_iso, err_iso = run(["nmcli", "-g", "802-11-wireless.ap-isolation",
+                                            "connection", "show", conn_id], timeout=8)
+            iso_val = (out_iso or "").strip()
+            if rc_iso == 0 and iso_val in ("1", "yes", "true"):
+                say("AP isolation verified: 802-11-wireless.ap-isolation=1")
+                log_line("AP isolation verified iface=%s profile=%s" % (args.iface, conn_id))
+            elif rc_iso == 0:
+                say("WARNING: AP isolation value is %r (expected 1); client-to-client L2 may not be blocked" % iso_val)
+                log_line("WARNING AP isolation=%r iface=%s profile=%s" % (iso_val, args.iface, conn_id))
             break
         say("AP security=%s failed rc=%s: %s" % (security, rc, detail))
         run(["nmcli", "connection", "down", conn_id], timeout=15)
@@ -592,6 +645,8 @@ def start_host(args):
     serve_cmd = [sys.executable, str(Path(__file__).resolve()), "--serve",
                  "--bind", args.address.split("/", 1)[0], "--port", str(args.port),
                  "--app-key-file", args.app_key_file, "--store-dir", str(state_dir)]
+    if tls:
+        serve_cmd += ["--tls-ca", tls["ca"], "--tls-cert", tls["cert"], "--tls-key", tls["key"]]
     for peer_ip in peers:
         serve_cmd += ["--allow-peer", peer_ip]
     proc = subprocess.Popen(serve_cmd, stdin=subprocess.DEVNULL, stdout=log_fh,
@@ -741,17 +796,21 @@ def sync_client(args):
             say("request action rejected locally: not allowlisted")
             return 2
         msg["request_action"] = args.request_action
+    tls = load_tls_config(getattr(args, "tls_ca", ""), getattr(args, "tls_cert", ""), getattr(args, "tls_key", ""))
+    tls_ctx = tls_client_context(tls) if tls else None
     env = encrypt_json(key_hex, msg)
+    sock = None
     try:
-        with socket.create_connection((args.server, int(args.port)), timeout=6) as sock:
-            sock.sendall((json.dumps(env) + "\n").encode("utf-8"))
-            sock.settimeout(8)
-            data = b""
-            while b"\n" not in data:
-                chunk = sock.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
+        raw = socket.create_connection((args.server, int(args.port)), timeout=6)
+        sock = tls_ctx.wrap_socket(raw, server_hostname=args.tls_server_name or args.server) if tls_ctx else raw
+        sock.sendall((json.dumps(env) + "\n").encode("utf-8"))
+        sock.settimeout(8)
+        data = b""
+        while b"\n" not in data:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
         if not data:
             raise RuntimeError("empty response")
         resp_env = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
@@ -760,6 +819,12 @@ def sync_client(args):
     except Exception as exc:
         say("client sync failed: %s: %s" % (type(exc).__name__, str(exc)[:160]))
         return 1
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
     out_path = next((p for p in GUIDANCE_CANDIDATES if p.parent.is_dir() and os.access(str(p.parent), os.W_OK)),
                     Path.home() / ".local/state/syswatch/wifi-backchannel-guidance.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -826,11 +891,13 @@ def plan(args):
             {"node": "Lighthouse", "iface": "wlp0s20u1", "driver": "zd1211rw", "address": "10.42.78.101/24"},
         ],
         "local": {"hostname": socket.gethostname(), "wifi": devs, "primary_if": primary_if, "gateway": gw},
-        "transport": "WPA2-RSN-CCMP AP/station + AES-256-CBC+HMAC-SHA256 app envelopes, static no-NAT 10.42.78.0/24",
+        "transport": "WPA2-RSN-CCMP AP/station (fallback open isolated) + AES-256-CBC+HMAC-SHA256 app envelopes; optional TLS 1.3 mTLS + NetworkManager ap-isolation=1",
+        "ap_isolation": "802-11-wireless.ap-isolation=1 (NetworkManager >=1.28; AP interface is not bridged)",
         "notes": [
             "Host AP uses unused rt73usb; Darkhouse primary wlp5s0 wl remains connected uplink (no role swap).",
-            "No Internet sharing: AP uses ipv4.method=manual/never-default, clients never-default.",
+            "No Internet sharing: AP uses ipv4.method=manual/never-default, clients never-default; AP sets ap-isolation=1.",
             "WPA2 AP failed on both wl and rt73usb; link falls back to isolated open AP with AES-256-CBC+HMAC-SHA256 app encryption only until secure AP hardware exists.",
+            "Optional --tls-ca/--tls-cert/--tls-key enables TLS 1.3 mutual-certificate transport (forward secrecy) over the isolated link while hardware WPA3/OWE is unavailable.",
         ],
     }
     print(json.dumps(out, indent=2, sort_keys=True))
@@ -884,6 +951,7 @@ def self_test():
     cli_kf = wpa2_keyfile("id", "wlpX", "opencode-backchannel", "dummy-pass", "infra", "10.42.78.124/24", 6)
     check("host keyfile WPA2 manual no-NAT", "mode=ap" in host_kf and "method=manual" in host_kf and
           "never-default=true" in host_kf and "proto=rsn" in host_kf and "pairwise=ccmp" in host_kf)
+    check("host keyfile enables AP isolation", "ap-isolation=1" in host_kf and "ap-isolation" not in cli_kf)
     check("client keyfile static never-default", "mode=infrastructure" in cli_kf and "method=manual" in cli_kf and
           "never-default=true" in cli_kf and "address1=10.42.78.124/24" in cli_kf)
     check("guidance recover_primary", guidance_for({"node": "ws24", "overall": "attached_no_path"}, {})["action"] == "recover_primary")
@@ -893,8 +961,76 @@ def self_test():
     check("peer stale alert", g_stale["action"] == "peer_missing_alert" and "lh" in g_stale["stale_peers"])
     g_req = guidance_for({"node": "ws24", "overall": "healthy"}, {}, queued_request={"node": "ws24", "action": "mesh_soak_report", "status": "queued_for_operator_review"})
     check("queued request surfaced", g_req.get("queued_request", {}).get("status") == "queued_for_operator_review")
+    check("TLS 1.3 mTLS handshake", _tls_self_test())
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
+
+
+def _tls_self_test():
+    try:
+        with tempfile.TemporaryDirectory(prefix="wifi-backchannel-tls.") as td:
+            root = Path(td)
+            ca_key, ca_crt = root / "ca.key", root / "ca.crt"
+            s_key, s_csr, s_crt = root / "server.key", root / "server.csr", root / "server.crt"
+            c_key, c_csr, c_crt = root / "client.key", root / "client.csr", root / "client.crt"
+            s_ext, c_ext = root / "server.ext", root / "client.ext"
+            cmds = [
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(ca_key),
+                 "-out", str(ca_crt), "-days", "1", "-subj", "/CN=wifi-backchannel-test-ca"],
+                ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", str(s_key),
+                 "-out", str(s_csr), "-subj", "/CN=127.0.0.1"],
+                ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", str(c_key),
+                 "-out", str(c_csr), "-subj", "/CN=wifi-backchannel-test-client"],
+            ]
+            for argv in cmds:
+                rc, out, err = run(argv, timeout=60)
+                if rc != 0:
+                    return False
+            s_ext.write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n", encoding="utf-8")
+            c_ext.write_text("extendedKeyUsage=clientAuth\n", encoding="utf-8")
+            for csr, crt, ext in ((s_csr, s_crt, s_ext), (c_csr, c_crt, c_ext)):
+                rc, out, err = run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca_crt),
+                                    "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(crt),
+                                    "-days", "1", "-extfile", str(ext)], timeout=60)
+                if rc != 0:
+                    return False
+            for key in (ca_key, s_key, c_key):
+                os.chmod(key, 0o600)
+            tls = load_tls_config(str(ca_crt), str(s_crt), str(s_key))
+            server_ctx = tls_server_context(tls)
+            client_tls = load_tls_config(str(ca_crt), str(c_crt), str(c_key))
+            client_ctx = tls_client_context(client_tls)
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            port = srv.getsockname()[1]
+            result = {}
+
+            def serve_once():
+                try:
+                    conn, _ = srv.accept()
+                    with server_ctx.wrap_socket(conn, server_side=True) as ssock:
+                        result["server_version"] = ssock.version()
+                        data = ssock.recv(64)
+                        ssock.sendall(b"ok:" + data)
+                except Exception as exc:
+                    result["error"] = str(exc)[:100]
+
+            th = threading.Thread(target=serve_once, daemon=True)
+            th.start()
+            reply = b""
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+                with client_ctx.wrap_socket(raw, server_hostname="127.0.0.1") as ssock:
+                    result["client_version"] = ssock.version()
+                    ssock.sendall(b"ping")
+                    reply = ssock.recv(64)
+            srv.close()
+            th.join(timeout=5)
+            return (result.get("server_version") == "TLSv1.3" and result.get("client_version") == "TLSv1.3"
+                    and reply == b"ok:ping" and not result.get("error"))
+    except Exception:
+        return False
 
 
 def _tamper_rejected(key, env):
@@ -935,6 +1071,10 @@ def main(argv=None):
     parser.add_argument("--store-dir", default=str(STATE_DIR))
     parser.add_argument("--simulate-primary-down", action="store_true")
     parser.add_argument("--request-action", choices=ALLOWED_REQUESTS, default="")
+    parser.add_argument("--tls-ca", default="")
+    parser.add_argument("--tls-cert", default="")
+    parser.add_argument("--tls-key", default="")
+    parser.add_argument("--tls-server-name", default="")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
@@ -969,7 +1109,8 @@ def main(argv=None):
         return stop_host(args)
     if args.serve:
         try:
-            return serve(args.bind, args.port, args.app_key_file, args.store_dir, args.allow_peer)
+            return serve(args.bind, args.port, args.app_key_file, args.store_dir, args.allow_peer,
+                         tls=load_tls_config(args.tls_ca, args.tls_cert, args.tls_key))
         except Exception as exc:
             say("serve error: %s" % str(exc)[:160])
             return 1

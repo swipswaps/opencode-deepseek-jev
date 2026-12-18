@@ -43,16 +43,20 @@ The public Pages build lives in the separate `opencode-observability` repo.
   alert, queued allowlisted requests (never auto-executed), and provenance. A
   header jump button scrolls to the panel; `mode managed` / `AP idle` means the
   AP is off while resource flags show host contention independently of link
-  state.
-- **n8n** — `/api/n8n`: read-only snapshot of the local n8n SQLite database.
-  Shows version, stopped/listening state, DB size/modified time, 30 s snapshot
-  age, workflows active/inactive with per-workflow runs/errors/success
-  percentage/error highlighting, execution health bar
-  (success/error/waiting/running/other) with success rate, recent execution
-  metadata (no payloads), historical-snapshot notice, host-resource contention
-  alert (`host_resources`), and mobile horizontal table hint. No credentials,
-  node parameters, emails, or secrets are exposed. Starting n8n is an operator
-  action, not a dashboard button.
+  state AP profiles now set NetworkManager `ap-isolation=1`; optional TLS 1.3
+  mTLS is available on the backchannel CLI (see root README).
+- **n8n** — `/api/n8n`: read-only snapshot of the local n8n SQLite database
+  plus loopback metrics status. Shows version, stopped/listening state and
+  loopback scope, DB size/modified time, 30 s snapshot age, workflows
+  active/inactive with per-workflow runs/errors/success percentage/error
+  highlighting, execution health bar (success/error/waiting/running/other) with
+  success rate, recent execution metadata (no payloads), host-resource
+  contention alert (`host_resources`), a loopback SSH-tunnel note instead of a
+  dead public editor link, and mobile horizontal table hint. No credentials,
+  node parameters, emails, or secrets are exposed. The read-only dashboard does
+  not start/stop n8n; use `scripts/maintenance/n8n-observability.py` for the
+  loopback `n8n-metrics.service` and Prometheus/Grafana stack (see
+  `docker/n8n-observability/README.md`).
 - **Activity timeline** — the same `/api/activity` rows: newest first, filters
   (All/Tools/Text/Reasoning/Errors), a Steps switch (off by default), `/`
   focuses search, last-30/all, expand/collapse, copy, duration, and a
@@ -93,11 +97,15 @@ set -a; . ./.env.local; set +a
 
 Expected: `result: PASS` from the self-test and Playwright; Network shows a fresh
 `snapshot ...` age, `latest PASS` evidence (normally on-demand/idle), and
-resource flags (`resources ok` when clean); n8n shows `editor stopped`,
-`Historical snapshot` when the DB is older than 7 days, and a host-resource
+resource flags (`resources ok` when clean); n8n shows `editor listening
+(loopback)` with an SSH-tunnel note while `n8n-metrics.service` is up (or
+`editor stopped` / `Historical snapshot` when stopped), plus a host-resource
 contention alert when ws24 is under pressure. A stale-snapshot warning means
-`observability-extras.timer` is inactive; run
+`observability-extras.timer` is inactive: run
 `python3 scripts/maintenance/observability-extras.py --install-user-timer`.
+The loopback metrics stack is started/checked with
+`python3 scripts/maintenance/n8n-observability.py --up|--status`; timer jitter
+is checked/applied with `python3 scripts/maintenance/timer-stagger.py --plan|--apply`.
 The canonical full operating procedure, safety limits, and research references
 live in the root [`README.md`](../README.md#how-to-use). Do not expose n8n or the
 backchannel AP to untrusted networks; both are read-only in this app.

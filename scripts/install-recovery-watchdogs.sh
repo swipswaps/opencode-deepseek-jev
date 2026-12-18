@@ -16,6 +16,7 @@ main() {
 [Timer]
 OnBootSec=20s
 OnUnitInactiveSec=30s
+RandomizedDelaySec=7s
 UNIT
             cat > "$UNIT_DIR/recovery-panel.service" <<UNIT
 [Unit]
@@ -24,6 +25,7 @@ After=default.target
 [Service]
 Type=oneshot
 Nice=10
+IOSchedulingClass=idle
 ExecStart=/usr/bin/bash $REPO/scripts/recovery-status.sh --write
 UNIT
             cat > "$UNIT_DIR/recovery-panel.timer" <<'UNIT'
@@ -33,6 +35,7 @@ Description=Refresh recovery panel every 15s
 OnBootSec=10s
 OnUnitActiveSec=15s
 AccuracySec=5s
+RandomizedDelaySec=4s
 Persistent=true
 Unit=recovery-panel.service
 [Install]

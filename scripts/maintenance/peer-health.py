@@ -272,6 +272,7 @@ def render_units(python_path, script_path):
         "OnBootSec=60s\n"
         "OnUnitActiveSec=30s\n"
         "AccuracySec=5s\n"
+        "RandomizedDelaySec=7s\n"
         "Persistent=true\n"
         "Unit=peer-health.service\n\n"
         "[Install]\n"

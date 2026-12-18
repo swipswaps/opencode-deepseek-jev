@@ -27,6 +27,7 @@ Description=Check opencode TUI every 60s
 OnBootSec=15s
 OnUnitActiveSec=15s
 AccuracySec=5s
+RandomizedDelaySec=4s
 Persistent=true
 Unit=opencode-tui-watchdog.service
 
@@ -69,7 +70,8 @@ PY
             ;;
         --self-test)
             render_service | grep -q 'opencode-tui-watchdog.py --once' || { printf 'FAIL service render\n'; return 1; }
-            render_timer | grep -q 'OnUnitActiveSec=60s' || { printf 'FAIL timer render\n'; return 1; }
+            render_timer | grep -q 'OnUnitActiveSec=15s' || { printf 'FAIL timer render\n'; return 1; }
+            render_timer | grep -q 'RandomizedDelaySec=4s' || { printf 'FAIL timer jitter\n'; return 1; }
             printf 'PASS opencode-tui-watchdog timer render\nresult: PASS\n'
             return 0
             ;;

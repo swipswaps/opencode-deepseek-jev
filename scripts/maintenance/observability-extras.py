@@ -428,11 +428,40 @@ def parse_iw_station_dump(text):
     return stations
 
 
+def listener_scope(port=5678):
+    hexport = "%04X" % int(port)
+    scopes = set()
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 4 or parts[3] != "0A":
+                continue
+            addr, _, p = parts[1].partition(":")
+            if p.upper() != hexport:
+                continue
+            if addr.upper() in ("0100007F", "00000000000000000000000001000000"):
+                scopes.add("loopback")
+            elif addr.upper() in ("00000000", "00000000000000000000000000000000"):
+                scopes.add("all")
+            else:
+                scopes.add("other")
+    if scopes == {"loopback"}:
+        return "loopback"
+    if scopes == {"all"}:
+        return "all"
+    return "other" if scopes else "none"
+
+
 def n8n_snapshot(db_path=N8N_DB):
     import sqlite3
     out = {"ts": now_iso(), "source": "observability-extras.py",
            "available": False, "installed": False, "version": None,
            "running": False, "port": 5678, "editor_url": None,
+           "listen_scope": "none",
            "health": None, "readiness": None, "db_size_bytes": None,
            "workflows": {"total": 0, "active": 0, "inactive": 0, "items": []},
            "executions": {"total": 0, "success": 0, "error": 0, "waiting": 0,
@@ -452,7 +481,9 @@ def n8n_snapshot(db_path=N8N_DB):
     except OSError:
         out["running"] = False
     if out["running"]:
-        out["editor_url"] = "http://10.100.0.24:5678/"
+        out["listen_scope"] = listener_scope(out["port"])
+        if out["listen_scope"] in ("all", "other"):
+            out["editor_url"] = "http://10.100.0.24:5678/"
         out["health"] = probe_http("/healthz", out["port"])
         out["readiness"] = probe_http("/healthz/readiness", out["port"])
     p = Path(db_path)
@@ -915,11 +946,12 @@ def install_user_timer():
     service = (
         "[Unit]\nDescription=Collect read-only n8n and backchannel data for /app\n\n"
         "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 %s --once\n"
-        "Nice=10\nTimeoutStartSec=60\n\n[Install]\nWantedBy=default.target\n" % script
+        "Nice=10\nIOSchedulingClass=idle\nTimeoutStartSec=60\n\n[Install]\nWantedBy=default.target\n" % script
     )
     timer = (
         "[Unit]\nDescription=Refresh n8n and backchannel snapshots every 30s\n\n"
         "[Timer]\nOnBootSec=20s\nOnUnitActiveSec=30s\nAccuracySec=5s\n"
+        "RandomizedDelaySec=7s\n"
         "Unit=observability-extras.service\n\n[Install]\nWantedBy=timers.target\n"
     )
     (unit_dir / "observability-extras.service").write_text(service, encoding="utf-8")

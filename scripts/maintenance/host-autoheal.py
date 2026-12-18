@@ -340,6 +340,7 @@ def install_service():
         "OnBootSec=30s\n"
         "OnUnitActiveSec=30s\n"
         "AccuracySec=5s\n"
+        "RandomizedDelaySec=8s\n"
         "Persistent=true\n\n"
         "[Install]\n"
         "WantedBy=timers.target\n"

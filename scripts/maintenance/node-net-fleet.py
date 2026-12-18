@@ -419,11 +419,12 @@ def install_user_timer():
     service = (
         "[Unit]\nDescription=Collect per-node network truth for recovery panel\n\n"
         "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 %s --once\n"
-        "Nice=10\nTimeoutStartSec=30\n\n[Install]\nWantedBy=default.target\n" % FLEET_SCRIPT
+        "Nice=10\nIOSchedulingClass=idle\nTimeoutStartSec=30\n\n[Install]\nWantedBy=default.target\n" % FLEET_SCRIPT
     )
     timer = (
         "[Unit]\nDescription=Refresh per-node network truth every 30s\n\n"
         "[Timer]\nOnBootSec=20s\nOnUnitActiveSec=30s\nAccuracySec=5s\n"
+        "RandomizedDelaySec=9s\n"
         "Unit=node-net-fleet.service\n\n[Install]\nWantedBy=timers.target\n"
     )
     (unit_dir / "node-net-fleet.service").write_text(service, encoding="utf-8")

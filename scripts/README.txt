@@ -25,6 +25,7 @@ Quick index by job:
   network/obs     maintenance/wifi-backchannel.py, maintenance/backchannel-e2e.py,
                   maintenance/observability-extras.py, maintenance/llm-operator.py,
                   maintenance/node-net-fleet.py, maintenance/mesh-soak-report.py,
+                  maintenance/n8n-observability.py, maintenance/timer-stagger.py,
                   test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
@@ -69,9 +70,19 @@ read-only unless explicitly marked armed/recorded.
     /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py --self-test
     /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
 
-  n8n remains stopped unless an operator starts it locally:
-    ~/.local/bin/n8n start   # foreground only; do not expose tcp/5678 publicly
+  Internal n8n metrics stack (loopback only: n8n 5678, Prometheus 19090, Grafana 3001):
+    python3 scripts/maintenance/n8n-observability.py --self-test
+    python3 scripts/maintenance/n8n-observability.py --up
+    python3 scripts/maintenance/n8n-observability.py --status
+    python3 scripts/maintenance/n8n-observability.py --down
+    # n8n-metrics.service sets N8N_METRICS=true/N8N_LISTEN_ADDRESS=127.0.0.1;
+    # official dashboards under docker/n8n-observability/; never expose TCP/5678/19090/3001
     # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
+
+  Timer contention mitigation:
+    python3 scripts/maintenance/timer-stagger.py --plan
+    python3 scripts/maintenance/timer-stagger.py --apply
+    bash scripts/pressure-watch.sh   # observe-only; run twice ~60s apart
 
 Host access
 -----------
@@ -2241,3 +2252,5 @@ Catalog backfill — 2026-12-18
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
+  maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
+  maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).

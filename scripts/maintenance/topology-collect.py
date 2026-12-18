@@ -323,12 +323,12 @@ def install_service():
     unit_dir.mkdir(parents=True, exist_ok=True)
     service = (
         "[Unit]\nDescription=Collect multi-node mesh topology snapshot\n\n"
-        "[Service]\nType=oneshot\n"
+        "[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\n"
         "ExecStart=%s %s --once\n" % (sys.executable, script)
     )
     timer = (
         "[Unit]\nDescription=Refresh mesh topology every 15s\n\n"
-        "[Timer]\nOnBootSec=10s\nOnUnitActiveSec=15s\nAccuracySec=5s\nPersistent=true\n\n"
+        "[Timer]\nOnBootSec=10s\nOnUnitActiveSec=15s\nAccuracySec=5s\nRandomizedDelaySec=5s\nPersistent=true\n\n"
         "[Install]\nWantedBy=timers.target\n"
     )
     (unit_dir / "topology-collect.service").write_text(service, encoding="utf-8")

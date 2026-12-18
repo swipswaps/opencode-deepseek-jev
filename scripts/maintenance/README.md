@@ -75,6 +75,14 @@ python3 scripts/maintenance/observability-extras.py --install-user-timer  # if i
 # Read-only contention snapshot; run twice ~60s apart for context (observe-only)
 bash scripts/pressure-watch.sh
 
+# Timer jitter/idle-IO mitigation for burst-heavy samplers
+python3 scripts/maintenance/timer-stagger.py --plan
+python3 scripts/maintenance/timer-stagger.py --apply
+
+# Internal loopback n8n metrics + Prometheus/Grafana (official dashboards)
+python3 scripts/maintenance/n8n-observability.py --status
+python3 scripts/maintenance/n8n-observability.py --up
+
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
 
@@ -102,6 +110,19 @@ set -a; . ./.env.local; set +a
   memory available <15%, swap used ≥50%, D-state ≥5, with critical tiers in
   `RESOURCE_THRESHOLDS`. Current audit flags are ws24-only; investigate with
   `pressure-watch.sh` twice ~60s apart and do not auto-kill from the monitor.
+  Triage also found `data/observability` SQLite stores on `/home` btrfs
+  (`/dev/sdb3`) and synchronized timer bursts; `timer-stagger.py` adds jitter
+  and idle-I/O to heavy user samplers. Moving observability DBs to `/mnt/nvme`
+  with a container mount plan remains a maintenance-window follow-up.
+- n8n metrics are enabled via `n8n-observability.py`: loopback-only
+  `n8n-metrics.service` (`N8N_METRICS=true`, 127.0.0.1:5678), Prometheus
+  (127.0.0.1:19090), Grafana (127.0.0.1:3001), and 14 vendored official
+  `n8n-observability` dashboards (see `docker/n8n-observability/README.md`).
+  n8n 1.95.3 exposes base metrics only; newer dashboard panels stay empty until
+  a deliberate upgrade.
+- Backchannel AP profiles set NetworkManager `ap-isolation=1`; optional
+  `--tls-ca/--tls-cert/--tls-key` enables TLS 1.3 mutual-certificate transport
+  with 0600 key checks (self-tested). Live radio e2e requires operator sudo.
 
 ## Design notes
 

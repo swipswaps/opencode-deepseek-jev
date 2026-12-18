@@ -321,6 +321,7 @@ def render_units(python_path, script_path):
         "OnBootSec=45s\n"
         "OnUnitActiveSec=30s\n"
         "AccuracySec=5s\n"
+        "RandomizedDelaySec=7s\n"
         "Persistent=true\n"
         "Unit=system-autoheal.service\n\n"
         "[Install]\n"

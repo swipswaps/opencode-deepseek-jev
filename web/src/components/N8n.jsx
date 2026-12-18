@@ -106,6 +106,7 @@ export default function N8n() {
   const snapshotAge = ageLabel(doc?.ts);
   const snapshotMs = Date.parse(doc?.ts || "");
   const snapshotStale = Number.isFinite(snapshotMs) && Date.now() - snapshotMs > 120000;
+  const listenScope = doc?.listen_scope || "unknown";
   const hostRes = doc?.host_resources || null;
   const hostFlags = Array.isArray(hostRes?.flags) ? hostRes.flags : [];
   const hostSeverity = hostFlags.some((f) => f.severity === "critical") ? "error" : "warning";
@@ -129,7 +130,7 @@ export default function N8n() {
           <Chip size="small" variant="outlined" label={`v${doc?.version || "?"}`} />
           <Chip size="small" color={doc?.running ? "success" : "default"}
             variant={doc?.running ? "filled" : "outlined"}
-            label={doc?.running ? "editor listening" : "editor stopped"} />
+            label={doc?.running ? (listenScope === "loopback" ? "editor listening (loopback)" : "editor listening") : "editor stopped"} />
           <Chip size="small" variant="outlined" label={`${workflows.active || 0}/${workflows.total || 0} active`} />
           <Chip size="small" variant="outlined" label={`${executions.total || 0} executions`} />
         </Stack>
@@ -180,7 +181,7 @@ export default function N8n() {
                 </Box>
                 <Box sx={{ minWidth: 220 }}>
                   <Stack spacing={0.75}>
-                    <Typography variant="body2"><strong>n8n {doc.version || "?"}</strong> · {doc.running ? `tcp/${doc.port} listening` : `not listening on tcp/${doc.port}`}</Typography>
+                    <Typography variant="body2"><strong>n8n {doc.version || "?"}</strong> · {doc.running ? `tcp/${doc.port} listening${listenScope === "loopback" ? " on loopback only" : ""}` : `not listening on tcp/${doc.port}`}</Typography>
                     {doc.running && (
                       <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
                         <Chip size="small" variant="outlined" color={doc.health?.ok ? "success" : "error"}
@@ -193,6 +194,10 @@ export default function N8n() {
                       <Button size="small" variant="outlined" component="a" href={doc.editor_url} target="_blank" rel="noopener">
                         Open n8n editor
                       </Button>
+                    ) : doc.running && listenScope === "loopback" ? (
+                      <Typography variant="caption" color="text.secondary" component="div">
+                        Loopback only (127.0.0.1:{doc.port}); tunnel with <code>ssh -L {doc.port}:127.0.0.1:{doc.port} owner@10.100.0.24</code>. Prometheus scrapes it internally.
+                      </Typography>
                     ) : (
                       <Typography variant="caption" color="text.secondary" component="div">
                         Start locally with <code>~/.local/bin/n8n start</code>; no n8n process is exposed by the dashboard.
