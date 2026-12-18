@@ -529,6 +529,7 @@ const API_ROUTES = [
   "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
   "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network", "/api/network/live",
+  "/api/backchannel", "/api/n8n",
 ];
 const API_TABLE = {
   "/api/sessions": "session", "/api/session": "session", "/api/cost": "session", "/api/overview": "session",
@@ -5128,6 +5129,10 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(doc), "application/json");
   } else if (url === "/api/recovery") {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/recovery.json") || { available: false }), "application/json");
+  } else if (url === "/api/backchannel") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/backchannel.json") || { available: false }), "application/json");
+  } else if (url === "/api/n8n") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/n8n.json") || { available: false }), "application/json");
   } else if (url === "/api/choices") {
     const cfg = readJsonRel("../scripts/choices.json") || { choices: [] };
     const st = readJsonRel("../data/observability/choices.json") || { choices: {} };

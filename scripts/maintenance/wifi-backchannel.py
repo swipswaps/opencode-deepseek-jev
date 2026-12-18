@@ -397,11 +397,26 @@ def resume_watchdog():
     run(["systemctl", "start", "--no-block", "node-net-watchdog.service"], timeout=20)
 
 
+def cleanup_firewalld():
+    rc, out, err = run(["firewall-cmd", "--permanent", "--zone=backchannel", "--list-ports"], timeout=8)
+    if rc == 0 and out.strip():
+        for token in out.split():
+            run(["firewall-cmd", "--permanent", "--zone=backchannel", "--remove-port=" + token], timeout=10)
+        rc2, o2, e2 = run(["firewall-cmd", "--reload"], timeout=10)
+        if rc2 == 0:
+            say("firewalld backchannel ports cleared")
+
+
 def ensure_firewalld_zone(port):
     rc, out, err = run(["firewall-cmd", "--state"], timeout=8)
     if rc == 0 and out.strip() == "running":
+        want = "%d/tcp" % int(port)
         run(["firewall-cmd", "--permanent", "--new-zone=backchannel"], timeout=15)
-        run(["firewall-cmd", "--permanent", "--zone=backchannel", "--add-port=%d/tcp" % int(port)], timeout=15)
+        rc_l, out_l, err_l = run(["firewall-cmd", "--permanent", "--zone=backchannel", "--list-ports"], timeout=10)
+        for token in (out_l if rc_l == 0 else "").split():
+            if token != want:
+                run(["firewall-cmd", "--permanent", "--zone=backchannel", "--remove-port=" + token], timeout=10)
+        run(["firewall-cmd", "--permanent", "--zone=backchannel", "--add-port=" + want], timeout=15)
         rc2, out2, err2 = run(["firewall-cmd", "--reload"], timeout=15)
         if rc2 == 0:
             say("firewalld zone backchannel allows only tcp/%d" % int(port))

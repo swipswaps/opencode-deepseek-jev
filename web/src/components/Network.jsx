@@ -506,6 +506,102 @@ function RustDeskPanel({ data }) {
   );
 }
 
+function BackchannelPanel({ data }) {
+  if (!data) return null;
+  const tr = data.transport || {};
+  const lr = data.latest_run || {};
+  const lp = data.last_pass || {};
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  const requests = Array.isArray(data.requests) ? data.requests : [];
+  const peers = Array.isArray(data.peers) ? data.peers : [];
+  const ok = Number(lr.hold_sync_ok || 0);
+  const fail = Number(lr.hold_sync_fail || 0);
+  const total = Math.max(1, ok + fail);
+  return (
+    <Card sx={{ mb: 2 }} variant="outlined">
+      <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+        <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", md: "center" }} spacing={1}>
+          <Box>
+            <Typography component="h2" variant="h6">Encrypted spare-radio backchannel</Typography>
+            <Typography variant="caption" color="text.secondary" component="div">
+              Static no-NAT <code>{tr.subnet || "10.42.78.0/24"}</code> · host <code>{tr.host || "10.42.78.1"}</code>:<code>{tr.port || 8787}</code> · allowlist {((tr.allowed_peers || []).join(", ") || "—")} · {tr.link_security || "encrypted"} · app AES-CBC+HMAC
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+            <Chip size="small" variant="outlined" label={`ch ${tr.channel || 6}`} />
+            <Chip size="small" color={lr.pass ? "success" : "error"} label={lr.pass ? "latest PASS" : "latest FAIL"} />
+            <Chip size="small" variant="outlined" label={`${ok}/${ok + fail} sync ok`} />
+            <Chip size="small" variant="outlined" label={lr.hold_seconds ? `hold ${lr.hold_seconds}s` : "not armed"} />
+          </Stack>
+        </Stack>
+        {lr.start_ts && !lr.pass && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            Latest run failed ({lr.end_ts || "?"}, cleanup failures {lr.cleanup_failures ?? "?"}). Last passing run: {lp.ts || "—"} (rc {lp.rc ?? "?"}).
+          </Alert>
+        )}
+        <Box sx={{ mt: 1.5 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Typography variant="caption" color="text.secondary">hold sync outcomes (latest run)</Typography>
+            <Typography variant="caption" color="text.secondary">{ok} ok / {fail} fail</Typography>
+          </Stack>
+          <Box sx={{ display: "flex", height: 12, borderRadius: 1, overflow: "hidden", bgcolor: "action.hover", mt: 0.5 }}>
+            <Box sx={{ width: `${(ok / total) * 100}%`, bgcolor: "success.main" }} />
+            <Box sx={{ width: `${(fail / total) * 100}%`, bgcolor: "error.main" }} />
+          </Box>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+            run {lr.start_ts || "—"} → {lr.end_ts || "—"} · duration {lr.duration_s ?? "—"}s · host_started={String(lr.host_started)} · ws24={String(lr.ws24_joined)} · Lighthouse={String(lr.lighthouse_joined)}
+          </Typography>
+        </Box>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1.25, mt: 1.5 }}>
+          {nodes.map((n) => {
+            const g = n.guidance || {};
+            const stale = Array.isArray(g.stale_peers) ? g.stale_peers : [];
+            const pcount = Array.isArray(g.peers) ? g.peers.length : 0;
+            return (
+              <Box key={n.name} sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: 1.5, minWidth: 0 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{n.name} <span className="muted" style={{ fontWeight: 400 }}>({n.role || "peer"})</span></Typography>
+                  <Chip size="small" variant="outlined" label={n.backchannel_ip || "—"} sx={{ height: 20, fontSize: 10 }} />
+                </Stack>
+                <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+                  {n.iface} · {n.driver} · uplink {n.uplink || "—"}
+                </Typography>
+                <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", mt: 0.75 }}>
+                  <Chip size="small" color={g.action === "recover_primary" ? "error" : g.action === "monitor_rf_risk" || g.action === "peer_missing_alert" ? "warning" : g.action ? "success" : "default"}
+                    label={g.action || (n.role === "host" ? "host role" : "no guidance")} sx={{ height: 20, fontSize: 10 }} />
+                  {g.overall && <Chip size="small" variant="outlined" label={`overall ${g.overall}`} sx={{ height: 20, fontSize: 10 }} />}
+                  {g.severity && <Chip size="small" variant="outlined" label={g.severity} sx={{ height: 20, fontSize: 10 }} />}
+                  {pcount > 0 && <Chip size="small" variant="outlined" label={`${pcount} peers`} sx={{ height: 20, fontSize: 10 }} />}
+                </Stack>
+                {stale.length > 0 && <Typography variant="caption" color="warning.main" component="div" sx={{ mt: 0.5 }}>stale peers: {stale.join(", ")}</Typography>}
+                {g.overall && <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>last sync {g.received || "—"}</Typography>}
+              </Box>
+            );
+          })}
+        </Box>
+        {peers.length > 0 && (
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
+            peer bus: {peers.map((p) => `${p.node}=${p.overall || "?"}${p.stale ? " (stale)" : ""}`).join(" · ")}
+          </Typography>
+        )}
+        {requests.length > 0 && (
+          <Box sx={{ mt: 1.25 }}>
+            <Typography variant="caption" color="text.secondary" component="div">queued allowlisted requests (operator review; never auto-executed)</Typography>
+            {requests.slice(-5).map((r, i) => (
+              <Typography key={i} variant="caption" component="div" sx={{ fontFamily: "monospace" }}>
+                {r.ts || "?"} · {r.node || "?"} · {r.action || "?"} · {r.status || "?"}
+              </Typography>
+            ))}
+          </Box>
+        )}
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25 }}>
+          Provenance: <code>data/observability/backchannel.json</code> · host log and run evidence · read-only; n8n workflows and executions are in the new <a href="/app/#n8n">n8n tab</a>.
+        </Typography>
+      </CardContent>
+    </Card>
+  );
+}
+
 function CollapsibleSection({ id, title, caption, badges, defaultExpanded = false, keepMounted = false, children }) {
   const [expanded, setExpanded] = useState(() => {
     try {
@@ -821,6 +917,7 @@ export default function Network() {
   const [nonce, setNonce] = useState(0);
   const [selected, setSelected] = useState(null);
   const [eventFilter, setEventFilter] = useState("all");
+  const [backchannel, setBackchannel] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -868,6 +965,19 @@ export default function Network() {
       clearTimer();
     };
   }, [nonce]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const d = await fetchJSON("/api/backchannel", 8000);
+        if (alive) setBackchannel(d);
+      } catch { /* panel stays on last snapshot */ }
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
 
   const reload = useCallback(() => {
     setState((s) => ({ ...s, loading: true }));
@@ -950,6 +1060,7 @@ export default function Network() {
       <NetworkTopology data={data} />
       <MeshNodesPanel data={data} />
       <RustDeskPanel data={data} />
+      <BackchannelPanel data={backchannel} />
       <AutoHealPanel />
       <CollapsibleSection id="live" title="Live telemetry & trend charts"
         caption="1-second client ring, thresholds, per-interface cards and stall logic."

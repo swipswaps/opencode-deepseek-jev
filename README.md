@@ -110,10 +110,11 @@ README title names the stack; this line supplies the expansion that
     arguments accepted. A foreground `--serve` was also interacted with live
     (ping/status/help/history) and shut down rc=0.
   - Single hidden sudo password prompt + `sudo -S` + stale server/profile cleanup
-    + preflight/postflight `--cleanup`; recorded runs passed (`rc=0`), including
-    the armed 600s hold at `20261217T230943Z-wifi-backchannel-use.cast/.txt`
-    (`BACKCHANNEL_E2E_PASS`, cleanup restored all primaries, watchdog active,
-    no backchannel profiles/processes).
+    + preflight/postflight `--cleanup` (including `cleanup_firewalld()` clearing
+    backchannel ports); latest recorded armed 600s hold
+    `20261218T122419Z-wifi-backchannel-use.cast/.txt` passed (`rc=0`, 775s total,
+    19/19 hold syncs, cleanup failures 0; `BACKCHANNEL_E2E_PASS`, all primaries
+    restored, no backchannel profiles/processes).
 - Added continuous soak/alerting and terminal evidence:
   - `mesh-soak-report.py` rolls up node events/retries/incidents/recovery latency,
     MTU, and Eero snapshots; alerts require sustained b43 retry ≥0.60 across 3
@@ -146,6 +147,19 @@ README title names the stack; this line supplies the expansion that
   automatic command execution with signed approvals, dynamic host election,
   full IP mesh/WireGuard overlay, continuous open AP (rejected until secure
   WPA2/WPA3 hardware exists).
+- **Visualizations + n8n integration:** `observability-extras.py` refreshes
+  read-only `data/observability/backchannel.json` and `n8n.json` every 30s.
+  `/app/#network` now includes the **Encrypted spare-radio backchannel** panel
+  (transport/allowlist, latest run pass/fail, hold sync ok/fail bar, per-node
+  guidance, peer bus, queued requests, provenance). A new **`/app/#n8n` tab**
+  shows the actual local n8n install (`/home/owner/.n8n/database.sqlite`,
+  v1.95.3, currently stopped) with 14 workflows (9 active), 79 executions
+  (64 success / 15 error), recent runs, and read-only `/api/n8n`; no n8n
+  credentials/node parameters are exposed. Backend routes `/api/backchannel`
+  and `/api/n8n` were added and the web bundle rebuilt; Playwright verified both
+  pages at desktop 1440x1000 and mobile 390x844 with zero page errors, zero failed
+  requests, and no horizontal page overflow; n8n mobile execution table scrolls
+  horizontally at 680px instead of collapsing columns.
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
   timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
   `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
@@ -162,81 +176,263 @@ README title names the stack; this line supplies the expansion that
 
 ### How to use
 
-Run from the repo root on ws24 (host terminal; sudo prompts use the hidden
-operator prompt where supported):
+Run these from the repo root on ws24 unless a step is marked as a node/client.
+Open the dashboard at `https://10.100.0.24:5099/app/` (Basic auth `opencode`;
+the password is in `.env.local` — never print or commit it). The two read-only
+views for this work are:
+
+- `https://10.100.0.24:5099/app/#network` — fleet truth, recovery state, and the
+  **Encrypted spare-radio backchannel** panel.
+- `https://10.100.0.24:5099/app/#n8n` — the actual local n8n database snapshot
+  (workflows, execution health, recent runs, stopped/historical state).
+
+Keep normal operation **read-only first**. A green badge is evidence from a
+recorded snapshot, not permission to leave a spare-radio link or n8n public.
+
+#### 1. Start/verify the dashboard and 30s snapshots
 
 ```bash
-# Fleet truth + alerts + recovery panel state
-python3 scripts/maintenance/node-net-fleet.py --once
-python3 scripts/maintenance/mesh-soak-report.py --once      # writes JSON/MD, samples
-python3 scripts/maintenance/eero-net-audit.py --once        # read-only Eero + remediation.txt
+./scripts/web.sh
+python3 scripts/maintenance/observability-extras.py --self-test
+python3 scripts/maintenance/observability-extras.py --once
+systemctl --user is-active observability-extras.timer
+# First install/reinstall the user timer if inactive:
+# python3 scripts/maintenance/observability-extras.py --install-user-timer
+```
+
+`observability-extras.py` is read-only: it writes `data/observability/n8n.json`
+and `data/observability/backchannel.json` atomically every 30 seconds and has
+no write access to n8n or the backchannel radios. The dashboard fetches them
+through `/api/n8n` and `/api/backchannel`. If either page looks empty, run
+`--once` above and reload; if the timer is inactive, reinstall it.
+
+#### 2. Daily read-only fleet and backchannel checks (always safe)
+
+```bash
+python3 scripts/maintenance/node-net-fleet.py --once       # node truth + alerts
+python3 scripts/maintenance/mesh-soak-report.py --once     # trends + sustained alerts
+python3 scripts/maintenance/eero-net-audit.py --once       # read-only Eero series
 python3 scripts/maintenance/eero-contention-analyze.py --once
 python3 scripts/maintenance/wan-mtu-audit.py --once
-bash scripts/recovery-status.sh --write                     # updates recovery.json for /recovery
+bash scripts/recovery-status.sh --write                    # recovery.json for /recovery
 
-# Update/install per-node network watchdog (root on each node)
-sudo python3 scripts/maintenance/node-net-watchdog.py --install-service
-# Darkhouse/Lighthouse: copy script then sudo python3 /tmp/node-net-watchdog.py --install-service
-
-# Recorded privileged operator tests (asciinema .cast + .txt + index)
-# bounded live encrypted backchannel: test, then hold open for N seconds (Ctrl-C cleans up)
-python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- \
-  python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
-# rotate keys before the next armed session (staged 0600)
-python3 scripts/maintenance/backchannel-e2e.py --rotate-keys --arm --hold-seconds 600
-
-python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel -- \
-  python3 scripts/maintenance/backchannel-e2e.py
-python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e -- \
-  python3 scripts/maintenance/activate-fallback-e2e.py
-python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate -- \
-  python3 scripts/maintenance/deactivate-fallback-all.py
-
-# Direct-link validation (secure-only env refuses open/WPA1)
-python3 scripts/maintenance/validate-direct-link.py
-DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
-
-# Persistent operator console the LLM can query while it runs
-python3 scripts/maintenance/llm-operator.py --start
-python3 scripts/maintenance/llm-operator.py --send ping
-python3 scripts/maintenance/llm-operator.py --send status
-python3 scripts/maintenance/llm-operator.py --send history 5
-python3 scripts/maintenance/llm-operator.py --stop
-# Foreground alternative: serve in terminal A, query --send from LLM/terminal B
-#   python3 scripts/maintenance/llm-operator.py --serve --state-dir /tmp/opencode/live-operator-run
-
-# Client allowlisted recovery signal (queued for operator review; never auto-run)
-python3 scripts/maintenance/wifi-backchannel.py --client --node ws24 \
-  --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key \
-  --request-action mesh_soak_report
-
-# Config/health inspection (read-only)
-python3 scripts/maintenance/wifi-backchannel.py --plan
-python3 scripts/maintenance/wifi-backchannel.py --status
+python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
+python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
 python3 scripts/maintenance/node-net-watchdog.py --self-test
 python3 scripts/maintenance/mesh-fallback.py --self-test
 python3 scripts/maintenance/eero-contention-analyze.py --self-test
 ```
 
-Operator notes:
-- `backchannel-e2e.py` asks one hidden sudo password (ws24 + Darkhouse) and
-  always cleans up/restores primaries + watchdog; do not leave its open
-  isolated AP running outside the bounded test.
-- The backchannel host is on-demand/bounded only: while armed, reachable services
-  are the encrypted agent endpoint on `tcp/8787` for allowlisted peers
-  (`10.42.78.124` ws24 and `10.42.78.101` Lighthouse); no NAT/default route;
-  application payloads are AES-256-CBC+HMAC-SHA256. Link-layer WPA2/WPA3 still
-  requires a capable AP adapter.
-- Use `run-recorded-operator.py` for future privileged steps; `.cast` carries
-  timestamped event timing/durations, `.txt` is plain text for quick reads,
-  and `data/observability/asciinema/index.jsonl` records command/rc/paths.
-- Eero is read-only: no channel/MTU setters exist; manual maintenance review
-  only if 24h series reaches ≥3 samples ≥40% or avg ≥40%. Never write
-  undocumented Eero settings that can reboot the mesh.
-- Do not use `144caec`; it is not an account-controlled Eero mesh SSID.
-- Lighthouse remediation options (ranked) are in
-  `data/observability/lighthouse-hardware-remediation-plan.json`; keep b43
-  profile/config for rollback and do not retry vendor wl.
+Read the results in this order:
+
+1. **Fleet/node truth** — `node-net-fleet.py --once` reports per-radio driver,
+   interface, IP/default route, gateway ping, b43 retry/beacon telemetry, MTU,
+   and alerts. A NetworkManager profile marked connected without a live path is
+   `attached_no_path`, not healthy.
+2. **Sustained alerts** — `mesh-soak-report.py --once` requires sustained
+   evidence (not one sample): Lighthouse b43 retry ≥0.60 across 3 consecutive
+   samples, or Eero ≥3 non-overlapping 24h samples ≥40% / average ≥40%. Eero is
+   **monitor-only**; its API has no channel/MTU writer.
+3. **Backchannel recorded run** — check `latest_run` and `last_pass`:
+   `start_ts`/`end_ts`, `duration_s`, `hold_seconds`, `hold_sync_ok/fail`,
+   `cleanup_failures`, `host_started`/`ws24_joined`/`lighthouse_joined`, and the
+   latest asciinema `.cast`/`.txt`. The current latest clean run is
+   `20261218T122419Z` (`rc=0`, 775s total, 600s hold, 19/19 syncs, cleanup 0).
+4. **Freshness** — `backchannel.json` and `n8n.json` have a `ts` field. A stale
+   file or an inactive collector timer means the panel is historical; refresh
+   with `--once` before trusting it. `latest PASS` is the last **recorded armed
+   run**, not a permanently running AP.
+
+#### 3. Read and monitor the backchannel correctly
+
+While a bounded test is armed, `https://10.100.0.24:5099/app/#network` shows:
+
+- **Transport chips** — static no-NAT subnet `10.42.78.0/24`, host
+  `10.42.78.1:8787`, peer allowlist `10.42.78.101` / `10.42.78.124`, channel 6,
+  and `open-isolated-aes-cbc-hmac` link/application security.
+- **Latest run** — PASS/FAIL, hold-sync ok/fail bar, run timestamps/duration, and
+  join flags. A FAIL shows the cleanup-failure count and the last passing run;
+  treat cleanup failures as an incident, not a cosmetic warning.
+- **Node cards** — Darkhouse is the AP host (`host role`); ws24 and Lighthouse
+  show their encrypted guidance action (`standby`, `monitor_rf_risk`,
+  `recover_primary`), overall health, peer count, stale peers, and last sync.
+- **Peer bus / requests** — peer summaries and stale-peer alerts from guidance;
+  queued allowlisted recovery requests are for **operator review and are never
+  auto-executed**.
+- **Provenance** — read-only files under `data/observability/`; the n8n link
+  goes to the separate read-only n8n tab.
+
+For live RF evidence during an armed hold, run these read-only checks from the
+controller (they do not change radio state):
+
+```bash
+ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 station dump'
+ssh owner@10.100.0.25 'tail -n 40 /var/log/wifi-backchannel.log'
+```
+
+In `iw station dump`, watch `signal`/`signal avg`, `tx bitrate`, `tx retries`,
+`tx failed`, `inactive time`, and `connected time` over several samples; do not
+treat a single reading or a chain bracket as a trend. The Linux wireless project
+documents `iw dev <iface> station dump` for station statistics
+(<https://wireless.docs.kernel.org/en/latest/en/users/documentation/iw.html>);
+the OpenWrt forum discussion explains `signal` vs `signal avg` and per-chain
+values (<https://forum.openwrt.org/t/iw-dev-station-dump-interpretation/31890>).
+These checks supplement, not replace, the node watchdog’s retry/beacon and
+gateway probes.
+
+Security and operating limits (why the link is bounded and isolated):
+
+- The current 2.4 GHz AP hardware rejects WPA2/WPA3, so the explicit fallback is
+  an **open, isolated, no-NAT AP** with authenticated, encrypted application
+  payloads (AES-256-CBC + HMAC-SHA256). MAC allowlists, SSID hiding, and
+  `open` itself are not authentication; the peer allowlist only reduces noise.
+- Keep it **on-demand, time-bounded, and single-purpose**: bind only
+  `10.42.78.1:8787`, only allow `.124`/`.101`, clear firewalld ports on cleanup,
+  no NAT/default route, rotate keys (`--rotate-keys`), never log secret values,
+  and always verify cleanup/primaries/watchdog after a run.
+- The current static-key envelope does not give forward secrecy and is not a
+  production transport. The upgrade path is a link layer with **WPA3-SAE or
+  Wi-Fi Enhanced Open / OWE (RFC 8110) + Protected Management Frames**, or
+  WPA3-Enterprise (`EAP-TLS`) with proper AP hardware; OWE still does not
+  authenticate against a rogue/evil-twin AP, so keep application authentication
+  (or move to WireGuard/Noise or TLS 1.3 with mutual certificates). Wi-Fi
+  Alliance’s Enhanced Open overview describes the open-network risks and OWE’s
+  limits (<https://www.wi-fi.org/system/files/Wi-Fi_CERTIFIED_Enhanced_Open_Technology_Overview.pdf>);
+  its WPA3/Enhanced Open deployment guide covers PMF and STA-isolation practice
+  (<https://www.wi-fi.org/system/files/WPA3%20and%20Wi-Fi%20Enhanced%20Open%20Deployment%20Guide%20v1.1.pdf>).
+
+#### 4. Run, rotate, and clean up the armed backchannel
+
+The e2e script asks for one hidden sudo password (ws24 + Darkhouse), starts the
+isolated AP, joins both clients, runs encrypted sync/guidance, optionally holds
+for N seconds, and always restores primaries/profiles/firewalld/watchdog on
+timeout or Ctrl-C. Use the recorded wrapper so evidence is reproducible:
+
+```bash
+# Bounded live test with 600s hold (recommended; max is 3600s)
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use --   python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
+
+# Rotate local app/Wi-Fi keys before the next armed session (files remain 0600)
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use --   python3 scripts/maintenance/backchannel-e2e.py --rotate-keys --arm --hold-seconds 600
+
+# Test only (does not arm a hold)
+python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel --   python3 scripts/maintenance/backchannel-e2e.py
+```
+
+Expect `BACKCHANNEL_E2E_PASS` and `RESULT=PASS` in the log; inspect
+`data/observability/asciinema/index.jsonl` for command/rc/paths. Do not leave an
+open AP or profiles running outside a bounded test. If a run fails, first read
+the recorded `.txt`/`.cast` and `wifi-backchannel.py --status`; do not retry in a
+loop. `--request-action` is only for an armed client and queues one of the
+allowlisted actions for manual operator review:
+
+```bash
+python3 scripts/maintenance/wifi-backchannel.py --client --node ws24   --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key   --request-action mesh_soak_report
+```
+
+Do **not** run `activate-fallback-e2e.py` casually; fallback is disabled by
+default. If you must rehearse it, record it and immediately deactivate:
+
+```bash
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-e2e --   python3 scripts/maintenance/activate-fallback-e2e.py
+python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate --   python3 scripts/maintenance/deactivate-fallback-all.py
+
+# Direct-link validation (the secure-only path refuses open/WPA1)
+python3 scripts/maintenance/validate-direct-link.py
+DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
+```
+
+#### 5. Operate and monitor n8n read-only
+
+The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`)
+read-only. It shows version, whether `tcp/5678` is listening, DB-modified time,
+workflow count/state, execution totals/status bar, and recent execution
+metadata. It **does not read or expose credentials, workflow node parameters,
+emails, or the n8n encryption key/config**. Currently n8n is installed
+(v1.95.3) but stopped, so the panel shows a historical snapshot (79 executions:
+64 success / 15 error; 14 workflows, 9 active).
+
+- To keep the snapshot fresh: `python3 scripts/maintenance/observability-extras.py --once`.
+- If you intentionally need the editor/runtime, start it locally in the
+  foreground with `~/.local/bin/n8n start` (default `http://127.0.0.1:5678/`;
+  stop with Ctrl-C). Do not expose `tcp/5678` to untrusted networks; the
+  dashboard itself does not proxy the editor. Refresh the collector afterwards.
+- Keep `~/.n8n/config` mode `0600` and never print it: it can contain encryption
+  keys/tunnel settings. n8n itself warns when its settings file permissions are
+  too wide.
+- For production observability, follow n8n’s official guidance: enable the
+  internal Prometheus `/metrics` endpoint with `N8N_METRICS=true` and scrape it
+  from an internal Prometheus/Grafana stack, rather than exposing it publicly
+  (<https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>).
+  Enable execution pruning and tune age/count limits; prune before growth causes
+  SQLite/database pain, and keep full payload retention short with sensitive
+  fields separated from long-term audit records
+  (<https://docs.n8n.io/deploy/host-n8n/configure-n8n/scaling/manage-execution-data>).
+  n8n publishes reusable dashboards/tools at
+  <https://github.com/n8n-io/n8n-observability>.
+- Monitor outcomes, not only green/error status: a workflow can finish
+  `success` after processing zero items, and an Error Trigger cannot fire for a
+  workflow that never started. Add outcome assertions and a dead-man’s-switch
+  heartbeat/alerts; keep queue lag, error fingerprints, and storage forecasts
+  visible. See the n8n community threads on pruning/audit separation
+  (<https://community.n8n.io/t/best-practice-for-keeping-30-days-of-execution-logs-in-a-high-volume-self-hosted-n8n-instance/306082>)
+  and outcome-aware observability
+  (<https://community.n8n.io/t/observability-across-a-large-multi-tenant-n8n-platform/302867>),
+  and the community SQLite/PostgreSQL dashboard patterns in
+  <https://github.com/nluecke/grafana-n8n-dashboards>. The current panel is a
+  read-only SQLite snapshot; Prometheus metrics/queue mode are not enabled yet.
+
+#### 6. Persistent LLM operator console
+
+```bash
+python3 scripts/maintenance/llm-operator.py --start
+python3 scripts/maintenance/llm-operator.py --send ping
+python3 scripts/maintenance/llm-operator.py --send status
+python3 scripts/maintenance/llm-operator.py --send backchannel-plan
+python3 scripts/maintenance/llm-operator.py --send history 5
+python3 scripts/maintenance/llm-operator.py --stop
+
+# Foreground alternative: serve in terminal A, query --send from terminal B
+# python3 scripts/maintenance/llm-operator.py --serve --state-dir /tmp/opencode/live-operator-run
+```
+
+The daemon accepts bounded, allowlisted operations only (no arbitrary shell or
+arguments) and logs to `data/observability/llm-operator.db`.
+
+#### 7. Watchdog / node maintenance and verification
+
+```bash
+# Update/install the per-node network watchdog (root on each node)
+sudo python3 scripts/maintenance/node-net-watchdog.py --install-service
+# Darkhouse/Lighthouse: copy script then sudo python3 /tmp/node-net-watchdog.py --install-service
+
+# Read-only config/health checks
+python3 scripts/maintenance/wifi-backchannel.py --plan
+python3 scripts/maintenance/wifi-backchannel.py --status
+bash scripts/readme-audit.sh
+
+# Playwright check from a node (load the dashboard password from .env.local; never echo it)
+set -a; . ./.env.local; set +a
+/home/owner/.venvs/browser/bin/python scripts/test-network-rustdesk.py   --url https://127.0.0.1:5099/app/#network --min-reachable 3
+```
+
+Operator notes and boundaries:
+
+- `run-recorded-operator.py` wraps privileged commands in asciinema 3.0.0;
+  `.cast` carries timestamped event timing/durations, `.txt` is plain text, and
+  `data/observability/asciinema/index.jsonl` records command/rc/paths.
+- Eero is read-only: no channel/MTU setters exist. Manual maintenance review is
+  only indicated when the 24h series reaches ≥3 non-overlapping samples ≥40% or
+  average ≥40%; never write undocumented Eero settings that can reboot the mesh.
+- Do not use `144caec`; it is an account Eero virtual/backhaul BSSID, not a
+  usable mesh SSID. Do not retry Lighthouse vendor `wl` (scan fails with kernel
+  −22); keep the b43 profile/config for rollback and use
+  `data/observability/lighthouse-hardware-remediation-plan.json` for the
+  hardware/wired remediation path.
+- Secrets stay outside the repo in mode-0600 files:
+  `~/.config/wifi-backchannel.{key,psk}`, `~/.config/mesh-direct-link.psk`,
+  `~/.local/share/eero-cookies`; never print, log, or commit them. `data/observability/`
+  is gitignored.
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 
@@ -866,15 +1062,20 @@ cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
 #    required: DEEPSEEK_API_KEY, OPENCODE_SERVER_PASSWORD
 #    optional: JEV_API_KEY (cloud Jev is disabled), SUBQ_API_KEY
 ./scripts/web.sh              # start/recover web + caddy
+python3 scripts/maintenance/observability-extras.py --once  # refresh Network/n8n snapshots
 ./scripts/preflight.sh        # fail-closed health + budget check
 ./scripts/harness.sh --fast   # gates, telemetry, cost, TODO
 ```
 
 Then open the agent at `https://10.100.0.24:4096` (Basic auth from
 `.env.local`) and the dashboard at `https://10.100.0.24:5099`. The MUI app is
-`/app/`; use `https://10.100.0.24/app/` (443) if you want no port. Trust the CA
-once with `./scripts/trust-ca-client.sh --server https://10.100.0.24:5099` or
-download `/ca.crt`. `10.100.0.1` is the client PC, not the server.
+`/app/`; use `https://10.100.0.24/app/` (443) if you want no port. The current
+read-only views are `https://10.100.0.24:5099/app/#network` (fleet +
+backchannel) and `https://10.100.0.24:5099/app/#n8n` (local n8n snapshot).
+Trust the CA once with `./scripts/trust-ca-client.sh --server https://10.100.0.24:5099`
+or download `/ca.crt`. `10.100.0.1` is the client PC, not the server. For
+backchannel and n8n operating steps, limits, and source links see
+[`How to use`](#how-to-use).
 
 ## Remote client: clipboard, network, self-heal (2026-11-08)
 
@@ -1847,6 +2048,17 @@ never a blank shell:
 (ALLOW/ASK/BLOCK) and per-model tool-error ledgers:
 
 ![](docs/ux/guide-models.png)
+
+### 5. Network — fleet truth, backchannel, and n8n
+
+Open `/app/#network` for the live fleet/recovery panels and the **Encrypted
+spare-radio backchannel** panel. `latest PASS` means the last recorded bounded
+run passed; check its timestamp, hold-sync bar, peer bus, and queued requests
+(read-only). Open `/app/#n8n` for the separate read-only local n8n snapshot
+(workflows, execution health, recent runs, stopped/historical notice). Neither
+view exposes n8n credentials or workflow parameters, and neither starts an open
+AP or n8n process. For safe commands, monitoring rules, and security limits, use
+[`How to use`](#how-to-use) above.
 
 ## Session health (stalls / blank turns)
 The interactive web view can freeze ("Shell" stuck, blank message pane) while

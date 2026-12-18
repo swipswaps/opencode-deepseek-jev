@@ -1,0 +1,225 @@
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Divider,
+  Stack,
+  Typography,
+} from "@mui/material";
+import { fetchJSON } from "../lib.js";
+
+function fmtTime(value) {
+  if (!value) return "—";
+  try {
+    return new Date(String(value).replace(" ", "T")).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return String(value);
+  }
+}
+
+function StatusBar({ success, error, waiting, running }) {
+  const total = Math.max(1, (success || 0) + (error || 0) + (waiting || 0) + (running || 0));
+  const parts = [
+    ["success", success || 0, "#3fb950"],
+    ["error", error || 0, "#f85149"],
+    ["waiting", waiting || 0, "#d29922"],
+    ["running", running || 0, "#58a6ff"],
+  ];
+  return (
+    <Box>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 0.75 }}>
+        {parts.map(([label, value, color]) => (
+          <Chip key={label} size="small" variant="outlined"
+            label={`${label} ${value}`} sx={{ borderColor: color, color }} />
+        ))}
+      </Stack>
+      <Box sx={{ display: "flex", height: 10, borderRadius: 1, overflow: "hidden", bgcolor: "action.hover" }}>
+        {parts.map(([label, value, color]) => value > 0 ? (
+          <Box key={label} title={`${label}: ${value}`}
+            sx={{ width: `${(value / total) * 100}%`, bgcolor: color }} />
+        ) : null)}
+      </Box>
+    </Box>
+  );
+}
+
+export default function N8n() {
+  const [doc, setDoc] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const next = await fetchJSON("/api/n8n", 9000);
+        if (alive) {
+          setDoc(next);
+          setError("");
+        }
+      } catch (e) {
+        if (alive) setError(e.message || "request failed");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    };
+    load();
+    const timer = setInterval(load, 20000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const workflows = doc?.workflows || {};
+  const items = workflows.items || [];
+  const executions = doc?.executions || {};
+  const recent = executions.recent || [];
+  const dbAgeMs = doc?.db_modified ? Date.now() - Date.parse(doc.db_modified) : null;
+  const historical = Boolean(doc?.available && !doc?.running && dbAgeMs != null && dbAgeMs > 7 * 86400000);
+
+  return (
+    <Box>
+      <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between"
+        alignItems={{ xs: "flex-start", sm: "center" }} spacing={1} sx={{ mb: 2 }}>
+        <Box>
+          <Typography component="h1" variant="h4">n8n automation</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Real workflows and executions read-only from <code>~/.n8n/database.sqlite</code>.
+            No credentials, workflow parameters, or secrets are exposed.
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          <Chip size="small" variant="outlined" label={`v${doc?.version || "?"}`} />
+          <Chip size="small" color={doc?.running ? "success" : "default"}
+            variant={doc?.running ? "filled" : "outlined"}
+            label={doc?.running ? "editor listening" : "editor stopped"} />
+          <Chip size="small" variant="outlined" label={`${workflows.active || 0}/${workflows.total || 0} active`} />
+          <Chip size="small" variant="outlined" label={`${executions.total || 0} executions`} />
+        </Stack>
+      </Stack>
+
+      {error && <Alert severity="warning" sx={{ mb: 2 }}>n8n API error: {error}</Alert>}
+      {!doc && loading && <Typography variant="body2" color="text.secondary">Loading n8n snapshot…</Typography>}
+      {doc && !doc.available && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          n8n data unavailable: {doc.error || "snapshot missing"}. Run
+          <code> python3 scripts/maintenance/observability-extras.py --once</code> on the host.
+        </Alert>
+      )}
+
+      {doc?.available && historical && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Historical snapshot: n8n is installed but not running, and its SQLite DB was last modified {doc.db_modified}. No new executions are being recorded until <code>~/.local/bin/n8n start</code> is started.
+        </Alert>
+      )}
+      {doc?.available && (
+        <>
+          <Card variant="outlined" sx={{ mb: 2 }}>
+            <CardContent sx={{ p: 2 }}>
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2} justifyContent="space-between">
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="h2" variant="h6">Execution health</Typography>
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    Source: n8n SQLite · modified {doc.db_modified || "—"} · credentials {doc.credentials_count ?? "—"} · users {doc.users_count ?? "—"}
+                  </Typography>
+                  <Box sx={{ mt: 1.25 }}>
+                    <StatusBar success={executions.success} error={executions.error}
+                      waiting={executions.waiting} running={executions.running} />
+                  </Box>
+                </Box>
+                <Box sx={{ minWidth: 220 }}>
+                  <Stack spacing={0.75}>
+                    <Typography variant="body2"><strong>n8n {doc.version || "?"}</strong> · {doc.running ? `tcp/${doc.port} listening` : `not listening on tcp/${doc.port}`}</Typography>
+                    {doc.running && doc.editor_url ? (
+                      <Button size="small" variant="outlined" component="a" href={doc.editor_url} target="_blank" rel="noopener">
+                        Open n8n editor
+                      </Button>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary" component="div">
+                        Start locally with <code>~/.local/bin/n8n start</code>; no n8n process is exposed by the dashboard.
+                      </Typography>
+                    )}
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      Queue endpoint: <code>/api/n8n</code> (read-only)
+                    </Typography>
+                  </Stack>
+                </Box>
+              </Stack>
+            </CardContent>
+          </Card>
+
+          <Typography component="h2" variant="h6" sx={{ mb: 1 }}>Workflows</Typography>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))", lg: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mb: 2 }}>
+            {items.map((wf) => (
+              <Card key={wf.id} variant="outlined">
+                <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Typography variant="body2" sx={{ fontWeight: 700, wordBreak: "break-word" }}>{wf.name}</Typography>
+                    <Chip size="small" color={wf.active ? "success" : "default"}
+                      variant={wf.active ? "filled" : "outlined"}
+                      label={wf.active ? "active" : "inactive"} />
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+                    id {wf.id} · {wf.nodes} node{wf.nodes === 1 ? "" : "s"} · {wf.triggers} trigger{wf.triggers === 1 ? "" : "s"}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    updated {fmtTime(wf.updated)}
+                  </Typography>
+                </CardContent>
+              </Card>
+            ))}
+          </Box>
+
+          <Divider sx={{ my: 2 }} />
+          <Typography component="h2" variant="h6" sx={{ mb: 1 }}>Recent executions</Typography>
+          <Card variant="outlined">
+            <CardContent sx={{ p: 0 }}>
+              <Box sx={{ overflowX: "auto" }}>
+                <Box component="table" sx={{ width: "100%", minWidth: 680, borderCollapse: "collapse", fontSize: 12 }}>
+                  <Box component="thead">
+                    <Box component="tr" sx={{ color: "text.secondary", textAlign: "left" }}>
+                      {["id", "workflow", "status", "mode", "started", "duration"].map((h) => (
+                        <Box component="th" key={h} sx={{ px: 1.25, py: 1 }}>{h}</Box>
+                      ))}
+                    </Box>
+                  </Box>
+                  <Box component="tbody">
+                    {recent.map((ex) => (
+                      <Box component="tr" key={`${ex.id}-${ex.started}`}
+                        sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, fontFamily: "monospace", whiteSpace: "nowrap" }}>{ex.id}</Box>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, whiteSpace: "nowrap" }}>{ex.workflow}</Box>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, whiteSpace: "nowrap" }}>
+                          <Chip size="small" label={ex.status}
+                            color={ex.status === "success" ? "success" : ex.status === "error" ? "error" : "warning"}
+                            variant="outlined" sx={{ height: 20, fontSize: 10 }} />
+                        </Box>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, whiteSpace: "nowrap" }}>{ex.mode}</Box>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, whiteSpace: "nowrap" }}>{fmtTime(ex.started)}</Box>
+                        <Box component="td" sx={{ px: 1.25, py: 0.75, whiteSpace: "nowrap" }}>{ex.duration_s != null ? `${ex.duration_s}s` : "—"}</Box>
+                      </Box>
+                    ))}
+                    {recent.length === 0 && (
+                      <Box component="tr"><Box component="td" colSpan={6} sx={{ px: 1.25, py: 1.5, color: "text.secondary" }}>No executions recorded.</Box></Box>
+                    )}
+                  </Box>
+                </Box>
+              </Box>
+            </CardContent>
+          </Card>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
+            Provenance: <code>data/observability/n8n.json</code> · generated by <code>observability-extras.py</code> every 30 s · read-only snapshot.
+          </Typography>
+        </>
+      )}
+    </Box>
+  );
+}

@@ -44,6 +44,7 @@ const Usability = lazy(() => import("./components/Usability.jsx"));
 const Settings = lazy(() => import("./components/Settings.jsx"));
 const Lineage = lazy(() => import("./components/Lineage.jsx"));
 const Network = lazy(() => import("./components/Network.jsx"));
+const N8n = lazy(() => import("./components/N8n.jsx"));
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
 import { useLive } from "./useLive.js";
@@ -51,6 +52,7 @@ import { useLive } from "./useLive.js";
 const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
   { id: "network", label: "Network", icon: <WifiIcon /> },
+  { id: "n8n", label: "n8n", icon: <AccountTreeIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
   { id: "sessions", label: "Sessions", icon: <StorageIcon /> },
   { id: "lineage", label: "Lineage", icon: <AccountTreeIcon /> },
@@ -234,6 +236,7 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
             )}
             {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
             {view === "network" && <Network />}
+            {view === "n8n" && <N8n />}
             {view === "sessions" && <Sessions isMobile={isMobile} />}
             {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
             {view === "todos" && <Todos todos={live.todos} />}
