@@ -94,7 +94,7 @@ python3 scripts/maintenance/n8n-editor-proxy.py --install-service
 python3 scripts/maintenance/n8n-plugins.py --status
 python3 scripts/maintenance/n8n-plugins.py --install observability
 
-# Crash/memory safeguards (resource gate + staged earlyoom policy)
+# Crash/memory safeguards (resource gate + applied earlyoom policy)
 python3 scripts/maintenance/resource-gate.py --check
 python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
 python3 scripts/maintenance/memory-guard.py --plan
@@ -169,8 +169,9 @@ set -a; . ./.env.local; set +a
   mem_avail 1.18GB, D-state 10 under opencode/Firefox/tailscaled/Playwright
   load; earlyoom -m 4 -M 409600 never fired. resource-gate + cgroup limits,
   observability-cycle pressure backoff, service/container memory limits, and
-  previous-boot System evidence implemented; memory-guard earlyoom apply staged
-  for operator sudo.
+  previous-boot System evidence implemented; memory-guard earlyoom policy
+  applied by operator at 18:00 EDT (backup `/etc/default/earlyoom.bak-20261218T230030Z`,
+  active PID 269448, NRestarts=0).
 
 ## Design notes
 

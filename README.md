@@ -461,7 +461,7 @@ the monitor.
 - Cgroup limits: `n8n-metrics.service` 640M high/1G max; `n8n-editor-proxy.service` 128M/256M; Grafana 512M; Prometheus 384M (verified applied).
 - Disabled failing KDE-only `kde-memory-manager.service` restart loop (desktop is XFCE; failing/restarting every ~30s).
 - System tab now shows **Boot integrity & previous boot**, top memory processes, last resource-gate decision, and cycle pressure-backoff; read-only.
-- **Staged root action (`sudo` needs operator password):** `sudo python3 scripts/maintenance/memory-guard.py --apply` backs up `/etc/default/earlyoom`, sets `-m 8 -M 1048576`, prefers Firefox/Chrome/Chromium/headless_shell/Web Content, avoids opencode/XFCE/nm-applet/system services. `memory-guard.py --plan` shows before/after; verify `systemctl show earlyoom -p ExecStart -p ActiveState`.
+- **Applied root action (operator ran `sudo python3 scripts/maintenance/memory-guard.py --apply` at 18:00 EDT):** backed up `/etc/default/earlyoom` to `/etc/default/earlyoom.bak-20261218T230030Z`, set `-m 8 -M 1048576`, prefers Firefox/Chrome/Chromium/headless_shell/Web Content, and protects opencode/XFCE/nm-applet/system services. Verified `earlyoom` active (PID `269448`, `NRestarts=0`) with the new ExecStart/args; `memory-guard.py --plan` now shows the applied policy.
 
 ### How to use
 
@@ -519,8 +519,8 @@ shows observability `0.2.3`; Playwright `result: PASS`; Network shows the
 resource/storage chips; n8n shows `editor listening (loopback)`; System shows
 apps/services/containers/resources/events and Boot integrity & previous boot;
 n8n Editor embeds `/n8n/` with an Open-new-tab button. Heavy jobs run via
-`resource-gate.py` cgroup limits; `memory-guard.py --plan` shows the staged
-earlyoom policy. Use detailed sections when something is not green.
+`resource-gate.py` cgroup limits; the applied earlyoom policy (`-m 8 -M
+1048576`) is active. Use detailed sections when something is not green.
 
 #### 1. Start/verify the dashboard and 30s snapshots
 
@@ -572,7 +572,7 @@ python3 scripts/maintenance/n8n-editor-proxy.py --self-test  # authenticated /n8
 python3 scripts/maintenance/n8n-plugins.py --status          # installed community nodes
 python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n  # n8n DB symlink
 python3 scripts/maintenance/resource-gate.py --check          # heavy-job preflight (RAM/zram/load/IO)
-python3 scripts/maintenance/memory-guard.py --plan            # staged earlyoom policy
+python3 scripts/maintenance/memory-guard.py --plan            # applied earlyoom policy / drift check
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -831,7 +831,7 @@ The allowlisted community node `@nonagenticai/n8n-nodes-observability@0.2.3` is
 installed in `~/.n8n/nodes`; use **Observability Node APIs** in the editor and
 configure credentials there (never commit secrets). Manage with
 `n8n-plugins.py --status` / `--install observability`; metadata backups remain in
-`~/.n8n/nodes/package.json.bak-*`.
+`~/.n8n/nodes/package.json.bak-*`. Verified in the operator's Chrome screenshot at `/n8n/`: the normal **n8n Sign in** page (Email/Password) renders through the proxy; sign in with the existing `global:owner` account. The page's update banner advertises n8n 1.121.0; upgrade is intentionally deferred pending plugin/dashboard compatibility review, not auto-applied.
 
 `scripts/maintenance/n8n-observability.py --up` enables and starts the
 `n8n-metrics.service` user unit (`N8N_METRICS=true`, `N8N_LISTEN_ADDRESS=127.0.0.1`,
@@ -925,7 +925,7 @@ This view is read-only (no action buttons/auto-kill). If nm-applet is absent,
 check `host-autoheal.py --status`, `/mnt/nvme/syswatch/autoheal.json`, and
 `.xsession-errors`; clear the circuit after a backup and start the applet with
 the active XFCE environment. For heavy work use `resource-gate.py --run -- <command>`;
-stage root earlyoom tuning with `memory-guard.py --apply` and run with operator sudo.
+earlyoom tuning was applied by the operator at 18:00 EDT (`memory-guard.py --plan` shows the live policy; rerun `sudo memory-guard.py --apply` only if it drifts).
 
 #### 6. Persistent LLM operator console
 
@@ -1000,9 +1000,9 @@ Operator notes and boundaries:
 | Community node missing | `python3 scripts/maintenance/n8n-plugins.py --status`; `journalctl --user -u n8n-metrics.service -n 80 --no-pager` | Confirm package in `~/.n8n/nodes/package.json`; restart service; reinstall via allowlisted helper if load error |
 | NetworkManager icon absent / autoheal circuit | `ps -eo pid,args | grep '[n]m-applet'`; `host-autoheal.py --status`; `.xsession-errors` | Back up autoheal state, clear `nm-applet` action, start `/usr/bin/nm-applet` with active XFCE `DISPLAY`/`XAUTHORITY`/`DBUS`/`XDG_RUNTIME_DIR`; check System tab |
 | System tab unavailable | `observability-extras.py --once`; `systemctl --user is-active observability-extras.timer`; `/api/system` | Refresh collector and check timer; system view is read-only |
-| Boot card warns unclean shutdown | `journalctl -b 0 --grep 'uncleanly shut down'`; `journalctl -b -1 --since ...`; `syswatch.db` last sample before `current_boot_start` | Use last sample (load/IO/swap/D-state) and `resource-gate.py`; `memory-guard.py --apply` requires operator sudo |
+| Boot card warns unclean shutdown | `journalctl -b 0 --grep 'uncleanly shut down'`; `journalctl -b -1 --since ...`; `syswatch.db` last sample before `current_boot_start` | Use last sample (load/IO/swap/D-state) and `resource-gate.py`; earlyoom policy is already active (`-m 8 -M 1048576`) |
 | Heavy job blocked by resource-gate | `data/observability/resource-gate.json` | Wait for zram/memory/IO/load recovery; cgroup limits apply automatically; do not bypass casually with `--force` |
-| Memory pressure / swap near full | `free -m`; `zramctl`; `resource-gate.py --check`; System top-memory list | Stop/pause heavy browsers/agents; optional samplers auto-backoff; tune earlyoom with `sudo memory-guard.py --apply` |
+| Memory pressure / swap near full | `free -m`; `zramctl`; `resource-gate.py --check`; System top-memory list | Stop/pause heavy browsers/agents; optional samplers auto-backoff; verify earlyoom active with `systemctl show earlyoom -p ExecStart -p ActiveState` |
 | Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
