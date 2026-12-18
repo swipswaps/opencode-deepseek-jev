@@ -89,15 +89,31 @@ README title names the stack; this line supplies the expansion that
     `recover_primary`, `monitor_rf_risk`, `standby`.
   - Hardened for bounded live use now: server binds only `10.42.78.1:8787`,
     allows only peers `10.42.78.101`/`10.42.78.124`, creates a firewalld
-    `backchannel` zone allowing only `tcp/8787` when firewalld is active,
-    requires explicit `--arm` + `--hold-seconds N` (max 3600s) to keep the
-    channel up, supports `--rotate-keys` (archives old keys, writes new 0600),
-    and always cleans up on timeout/Ctrl-C.
+    `backchannel` zone allowing only `tcp/8787` when firewalld is active and
+    clears old ports on cleanup, authenticates timestamped envelopes and rejects
+    replays, requires explicit `--arm` + `--hold-seconds N` (max 3600s) to keep
+    the channel up, supports `--rotate-keys` (archives old keys, writes new
+    0600), and always cleans up on timeout/Ctrl-C.
+  - Peer bus/request signals: every guidance response now includes compact
+    peer summaries and stale-peer alerts (`peer_missing_alert` after 120s);
+    clients can submit encrypted allowlisted recovery requests
+    (`--request-action node_net_watchdog_once|mesh_soak_report|recovery_status|backchannel_plan`)
+    queued to `requests.jsonl` for operator review — never executed
+    automatically. Hold-sync failures retry once with error detail logged;
+    Darkhouse preflight uses separate `sudo` `nmcli` calls.
+  - Added `scripts/maintenance/llm-operator.py`, a persistent allowlisted
+    Unix-socket console the LLM can drive across tool calls (`--serve` /
+    `--start` / `--send status|soak|recovery|eero|eero-analysis|mtu|
+    backchannel-plan|selftest-node|selftest-backchannel|selftest-soak|
+    tail-e2e|history N|ping|help|shutdown` / `--stop`), with bounded output
+    logged to `data/observability/llm-operator.db`; no arbitrary shell or
+    arguments accepted. A foreground `--serve` was also interacted with live
+    (ping/status/help/history) and shut down rc=0.
   - Single hidden sudo password prompt + `sudo -S` + stale server/profile cleanup
-    + preflight/postflight `--cleanup`; final recorded run passed (`rc=0`):
-    `data/observability/asciinema/20261217T212802Z-wifi-backchannel.cast/.txt`,
-    `BACKCHANNEL_E2E_PASS` at `16:30:03`, and cleanup restored all primaries,
-    watchdog active, no backchannel profiles/processes.
+    + preflight/postflight `--cleanup`; recorded runs passed (`rc=0`), including
+    the armed 600s hold at `20261217T230943Z-wifi-backchannel-use.cast/.txt`
+    (`BACKCHANNEL_E2E_PASS`, cleanup restored all primaries, watchdog active,
+    no backchannel profiles/processes).
 - Added continuous soak/alerting and terminal evidence:
   - `mesh-soak-report.py` rolls up node events/retries/incidents/recovery latency,
     MTU, and Eero snapshots; alerts require sustained b43 retry ≥0.60 across 3
@@ -111,11 +127,11 @@ README title names the stack; this line supplies the expansion that
 ### Where we are
 
 - **Nodes:** ws24 healthy (`rtl8188ee` primary); Lighthouse degraded only from
-  `b43` RF risk (`wlp2s0b1`, retry ~0.64, recovery latency avg ~4s/max 18s,
+  `b43` RF risk (`wlp2s0b1`, retry ~0.67, recovery latency avg ~2.6s/max 18s,
   active `node_retry_high` alert); Darkhouse healthy (`wl` primary + `rt73usb`
   secondary). All WAN/gateway MTUs 1500; RustDesk 1.5.5 port 21120; Nebula
-  control links up. Latest soak snapshot: 317 samples / 17,669s (~294 min),
-  36 incidents, 29 successful recoveries / 13 failed (failures are historical
+  control links up. Latest soak snapshot: 558 samples / 32,168s (~536 min),
+  50 incidents, 50 successful recoveries / 15 failed (failures are historical
   test/duplicate-profile quiesce attempts; current paths healthy).
 - **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
   `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
@@ -123,6 +139,13 @@ README title names the stack; this line supplies the expansion that
   for link-layer encryption (currently app-layer AES-CBC+HMAC over isolated
   no-NAT open link). `fallback-security-plan.json` and
   `fallback-hardware-eval.json` record options and rejections.
+- **Background peer network capabilities now:** encrypted node status/guidance,
+  peer summaries and stale-peer alerts, allowlisted recovery request queue,
+  bounded armed sessions with key rotation/cleanup, local evidence relay, and
+  LLM-checkable operator daemon. **Deferred:** per-node keys/replay DB,
+  automatic command execution with signed approvals, dynamic host election,
+  full IP mesh/WireGuard overlay, continuous open AP (rejected until secure
+  WPA2/WPA3 hardware exists).
 - **Timers:** `node-net-watchdog.timer` active on all three nodes; ws24 user
   timers `node-net-fleet`, `eero-net-audit`, `wan-mtu-audit`, `mesh-soak-report`;
   `db-maintenance`, `desktop-forensics`, `opencode-tui-watchdog` user timers;
@@ -172,6 +195,20 @@ python3 scripts/maintenance/run-recorded-operator.py --name fallback-deactivate 
 # Direct-link validation (secure-only env refuses open/WPA1)
 python3 scripts/maintenance/validate-direct-link.py
 DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
+
+# Persistent operator console the LLM can query while it runs
+python3 scripts/maintenance/llm-operator.py --start
+python3 scripts/maintenance/llm-operator.py --send ping
+python3 scripts/maintenance/llm-operator.py --send status
+python3 scripts/maintenance/llm-operator.py --send history 5
+python3 scripts/maintenance/llm-operator.py --stop
+# Foreground alternative: serve in terminal A, query --send from LLM/terminal B
+#   python3 scripts/maintenance/llm-operator.py --serve --state-dir /tmp/opencode/live-operator-run
+
+# Client allowlisted recovery signal (queued for operator review; never auto-run)
+python3 scripts/maintenance/wifi-backchannel.py --client --node ws24 \
+  --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key \
+  --request-action mesh_soak_report
 
 # Config/health inspection (read-only)
 python3 scripts/maintenance/wifi-backchannel.py --plan

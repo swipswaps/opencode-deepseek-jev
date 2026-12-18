@@ -169,12 +169,13 @@ def derive_keys(key_hex):
 def encrypt_json(key_hex, obj):
     enc_key, mac_key = derive_keys(key_hex)
     iv = os.urandom(16)
+    ts = int(time.time() * 1000)
     pt = json.dumps(obj, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ct = run_bytes(["openssl", "enc", "-aes-256-cbc", "-K", enc_key.hex(), "-iv", iv.hex(),
                     "-nosalt"], pt)
-    tag = hmac.new(mac_key, b"v2" + iv + ct, hashlib.sha256).digest()
+    tag = hmac.new(mac_key, b"v3" + iv + ct + str(ts).encode("ascii"), hashlib.sha256).digest()
     return {"n": base64.b64encode(iv).decode(), "c": base64.b64encode(ct).decode(),
-            "m": base64.b64encode(tag).decode()}
+            "m": base64.b64encode(tag).decode(), "t": ts}
 
 
 def decrypt_json(key_hex, env):
@@ -182,7 +183,13 @@ def decrypt_json(key_hex, env):
     iv = base64.b64decode(env["n"])
     ct = base64.b64decode(env["c"])
     tag = base64.b64decode(env["m"])
-    expected = hmac.new(mac_key, b"v2" + iv + ct, hashlib.sha256).digest()
+    try:
+        ts = int(env["t"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("missing/invalid message timestamp")
+    if abs(int(time.time() * 1000) - ts) > 300000:
+        raise ValueError("message timestamp outside 300s skew")
+    expected = hmac.new(mac_key, b"v3" + iv + ct + str(ts).encode("ascii"), hashlib.sha256).digest()
     if not hmac.compare_digest(tag, expected):
         raise ValueError("message authentication failed")
     pt = run_bytes(["openssl", "enc", "-d", "-aes-256-cbc", "-K", enc_key.hex(),
@@ -190,36 +197,63 @@ def decrypt_json(key_hex, env):
     return json.loads(pt.decode("utf-8"))
 
 
-def guidance_for(report, peers):
+ALLOWED_REQUESTS = ("node_net_watchdog_once", "mesh_soak_report", "recovery_status", "backchannel_plan")
+
+
+def _epoch(ts):
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def peer_brief(peers, stale_seconds=120):
+    now = time.time()
+    out = []
+    stale = []
+    for name, r in sorted((peers or {}).items()):
+        ts = r.get("received")
+        ep = _epoch(ts)
+        is_stale = bool(ep is not None and now - ep > stale_seconds)
+        out.append({"node": name, "overall": r.get("overall"),
+                    "last_received": ts, "stale": is_stale})
+        if is_stale:
+            stale.append(name)
+    return out, stale
+
+
+def guidance_for(report, peers, queued_request=None):
     node = report.get("node", "?")
     overall = report.get("overall", "unknown")
-    why = report.get("why") or []
+    peer_list, stale_peers = peer_brief(peers)
+    base = {"node": node, "peer_count": len(peers), "peers": peer_list[:12],
+            "stale_peers": stale_peers, "received": now_iso()}
+    if queued_request:
+        base["queued_request"] = queued_request
     if overall in ("attached_no_path", "offline"):
-        return {
-            "node": node, "action": "recover_primary", "severity": "high",
-            "steps": [
-                "Keep backchannel/temporary secondary connection powered while primary is failing.",
-                "Let node-net-watchdog perform down/up reconnect on the primary profile and verify gateway ping.",
-                "Do not unpark a flapping standby; if primary retry fails, operator may arm bounded fallback or direct-link.",
-                "Compare with host peer health over this backchannel before changing Eero/channel/MTU.",
-            ],
-            "peer_count": len(peers), "received": now_iso(),
-        }
+        base.update({"action": "recover_primary", "severity": "high", "steps": [
+            "Keep backchannel/temporary secondary connection powered while primary is failing.",
+            "Let node-net-watchdog perform down/up reconnect on the primary profile and verify gateway ping.",
+            "Do not unpark a flapping standby; if primary retry fails, operator may arm bounded fallback or direct-link.",
+            "Compare with host peer health over this backchannel before changing Eero/channel/MTU.",
+        ]})
+        return base
     if report.get("retry_ratio") is not None and float(report.get("retry_ratio")) >= 0.60:
-        return {
-            "node": node, "action": "monitor_rf_risk", "severity": "medium",
-            "steps": [
-                "Keep primary reconnect guard armed; high b43 retry ratio is client/radio risk, not Eero ACS contention (correlation ~0).",
-                "Keep backchannel ready; do not leave open fallback AP or undocumented Eero writes.",
-                "Check soak/recovery latency; escalate to hardware/wired remediation if repeated gateway failures.",
-            ],
-            "peer_count": len(peers), "received": now_iso(),
-        }
-    return {
-        "node": node, "action": "standby", "severity": "info",
-        "steps": ["Primary path healthy; keep backchannel as encrypted standby and monitor."],
-        "peer_count": len(peers), "received": now_iso(),
-    }
+        base.update({"action": "monitor_rf_risk", "severity": "medium", "steps": [
+            "Keep primary reconnect guard armed; high b43 retry ratio is client/radio risk, not Eero ACS contention (correlation ~0).",
+            "Keep backchannel ready; do not leave open fallback AP or undocumented Eero writes.",
+            "Check soak/recovery latency; escalate to hardware/wired remediation if repeated gateway failures.",
+        ]})
+        return base
+    if stale_peers:
+        base.update({"action": "peer_missing_alert", "severity": "medium", "steps": [
+            "One or more peers have not synced within 120s; check their primary path and backchannel join.",
+            "Keep armed window short; use node-net-watchdog/recovery logs and operator runbooks.",
+        ]})
+        return base
+    base.update({"action": "standby", "severity": "info", "steps": [
+        "Primary path healthy; keep backchannel as encrypted standby and monitor."]})
+    return base
 
 
 class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -230,25 +264,39 @@ class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 def make_handler(key_hex, store_dir, allowed_peers=None):
     lock = threading.Lock()
     allowed = set(p for p in (allowed_peers or []) if p)
+    seen = {}
     store = Path(store_dir)
     store.mkdir(parents=True, exist_ok=True)
     peers_file = store / "peers.json"
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
-            if allowed and self.client_address[0] not in allowed:
-                log_line("server rejected non-allowlisted peer %s" % self.client_address[0])
+            source = self.client_address[0]
+            if allowed and source not in allowed:
+                log_line("server rejected non-allowlisted peer %s" % source)
                 return
             try:
                 raw = self.rfile.readline(65536)
                 if not raw:
                     return
                 env = json.loads(raw.decode("utf-8"))
+                now = time.time()
+                replay_key = (source, str(env.get("t") or ""), str(env.get("n") or ""))
+                with lock:
+                    for k in [k for k, exp in seen.items() if exp < now]:
+                        seen.pop(k, None)
+                    if replay_key in seen:
+                        log_line("server rejected replay from %s nonce=%s" % (source, replay_key[2][:16]))
+                        return
+                    seen[replay_key] = now + 600
                 msg = decrypt_json(key_hex, env)
+                if not isinstance(msg, dict):
+                    raise ValueError("message payload must be object")
                 report = msg.get("report") or {}
                 node = str(msg.get("node") or report.get("node") or "unknown")
                 report["node"] = node
                 report["received"] = now_iso()
+                request_action = msg.get("request_action")
                 with lock:
                     try:
                         peers = json.loads(peers_file.read_text(encoding="utf-8"))
@@ -256,12 +304,29 @@ def make_handler(key_hex, store_dir, allowed_peers=None):
                             peers = {}
                     except (OSError, ValueError):
                         peers = {}
+                    queued = None
+                    if request_action:
+                        if request_action in ALLOWED_REQUESTS:
+                            queued = {"ts": now_iso(), "node": node, "action": request_action,
+                                      "status": "queued_for_operator_review"}
+                            try:
+                                rpath = store / "requests.jsonl"
+                                with rpath.open("a", encoding="utf-8") as fh:
+                                    fh.write(json.dumps(queued, sort_keys=True) + "\n")
+                                os.chmod(rpath, 0o600)
+                            except OSError:
+                                pass
+                            report["queued_request"] = queued
+                        else:
+                            queued = {"ts": now_iso(), "node": node,
+                                      "action": str(request_action)[:80], "status": "rejected_not_allowlisted"}
+                            report["rejected_request"] = queued
                     peers[node] = report
                     tmp = peers_file.with_name(peers_file.name + ".tmp")
                     tmp.write_text(json.dumps(peers, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                     os.chmod(tmp, 0o600)
                     os.replace(tmp, peers_file)
-                    guidance = guidance_for(report, peers)
+                    guidance = guidance_for(report, peers, queued_request=queued)
                     gpath = store / (node + "-guidance.json")
                     gpath.write_text(json.dumps(guidance, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                     os.chmod(gpath, 0o600)
@@ -551,6 +616,7 @@ def stop_host(args=None):
     prev = state.get("prev_profile") or ""
     iface = state.get("iface") or ""
     restore_prev_profile(iface, prev)
+    cleanup_firewalld()
     resume_watchdog()
     try:
         if HOST_STATE.exists():
@@ -654,7 +720,13 @@ def sync_client(args):
     key_hex = read_secret(args.key_file, 64)
     node = args.node or socket.gethostname()
     report = read_local_report(node, simulate_down=args.simulate_primary_down)
-    env = encrypt_json(key_hex, {"node": node, "report": report})
+    msg = {"node": node, "report": report}
+    if args.request_action:
+        if args.request_action not in ALLOWED_REQUESTS:
+            say("request action rejected locally: not allowlisted")
+            return 2
+        msg["request_action"] = args.request_action
+    env = encrypt_json(key_hex, msg)
     try:
         with socket.create_connection((args.server, int(args.port)), timeout=6) as sock:
             sock.sendall((json.dumps(env) + "\n").encode("utf-8"))
@@ -678,10 +750,19 @@ def sync_client(args):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(guidance, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(out_path, 0o600)
-    say("guidance node=%s overall=%s action=%s severity=%s saved=%s" % (
-        node, report.get("overall"), guidance.get("action"), guidance.get("severity"), out_path))
+    say("guidance node=%s overall=%s action=%s severity=%s peers=%s stale_peers=%s saved=%s" % (
+        node, report.get("overall"), guidance.get("action"), guidance.get("severity"),
+        len(guidance.get("peers") or []), ",".join(guidance.get("stale_peers") or []) or "none", out_path))
     for step in (guidance.get("steps") or [])[:3]:
         say("  guide: " + str(step)[:200])
+    for p in (guidance.get("peers") or [])[:4]:
+        say("  peer=%s overall=%s stale=%s" % (p.get("node"), p.get("overall"), p.get("stale")))
+    q = guidance.get("queued_request")
+    if q:
+        say("queued_request node=%s action=%s status=%s" % (q.get("node"), q.get("action"), q.get("status")))
+    rej = guidance.get("rejected_request")
+    if rej:
+        say("rejected_request node=%s action=%s status=%s" % (rej.get("node"), rej.get("action"), rej.get("status")))
     return 0
 
 
@@ -711,6 +792,7 @@ def cleanup_stale(args):
                 p.unlink()
         except OSError:
             pass
+    cleanup_firewalld()
     resume_watchdog()
     say("cleanup complete iface=%s prev_profile=%s" % (args.iface or "-", args.prev_profile or "-"))
     return 0
@@ -792,6 +874,10 @@ def self_test():
     check("guidance recover_primary", guidance_for({"node": "ws24", "overall": "attached_no_path"}, {})["action"] == "recover_primary")
     check("guidance rf risk", guidance_for({"node": "lh", "overall": "degraded", "retry_ratio": 0.66}, {})["action"] == "monitor_rf_risk")
     check("guidance standby", guidance_for({"node": "dh", "overall": "healthy"}, {})["action"] == "standby")
+    g_stale = guidance_for({"node": "ws24", "overall": "healthy"}, {"lh": {"received": "2000-01-01T00:00:00-05:00", "overall": "degraded"}})
+    check("peer stale alert", g_stale["action"] == "peer_missing_alert" and "lh" in g_stale["stale_peers"])
+    g_req = guidance_for({"node": "ws24", "overall": "healthy"}, {}, queued_request={"node": "ws24", "action": "mesh_soak_report", "status": "queued_for_operator_review"})
+    check("queued request surfaced", g_req.get("queued_request", {}).get("status") == "queued_for_operator_review")
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -833,6 +919,7 @@ def main(argv=None):
     parser.add_argument("--key-file", default=str(DEFAULT_KEY_FILE))
     parser.add_argument("--store-dir", default=str(STATE_DIR))
     parser.add_argument("--simulate-primary-down", action="store_true")
+    parser.add_argument("--request-action", choices=ALLOWED_REQUESTS, default="")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)

@@ -150,10 +150,13 @@ def main():
         rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s20u1",
                            timeout=90, capture=True)
         log("preflight cleanup Lighthouse rc=%s %s" % (rc, brief(out, err)))
-        # Ensure wlp5s0 primary is up on Darkhouse
-        rc, out, err = ssh_sudo(DH, "nmcli connection modify belkin2-10df-18 connection.autoconnect yes; nmcli connection up belkin2-10df-18 ifname wlp5s0",
-                                password, timeout=60, capture=True)
-        log("preflight wlp5s0 primary rc=%s %s" % (rc, brief(out, err)))
+        # Ensure wlp5s0 primary is up on Darkhouse (separate sudo calls)
+        rc, out, err = ssh_sudo(DH, "nmcli connection modify belkin2-10df-18 connection.autoconnect yes",
+                                password, timeout=30, capture=True)
+        log("preflight wlp5s0 autoconnect rc=%s %s" % (rc, brief(out, err)))
+        rc, out, err = ssh_sudo(DH, "nmcli connection up belkin2-10df-18 ifname wlp5s0",
+                                password, timeout=45, capture=True)
+        log("preflight wlp5s0 up rc=%s %s" % (rc, brief(out, err)))
         # Start host AP
         rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --start-host --iface wlp0s18u1u1 --ssid opencode-backchannel --address 10.42.78.1/24 --channel 6 --wifi-psk-file ~/.config/wifi-backchannel.psk --app-key-file ~/.config/wifi-backchannel.key --allow-open-link --prev-profile belkin2-10df-3",
                                 password, timeout=180, capture=True)
@@ -193,8 +196,17 @@ def main():
         log("Lighthouse encrypted sync rc=%s %s" % (rc, brief(out, err)))
         if rc != 0:
             return 1
-        rc, out, err = run(["python3", str(SCRIPT), "--client", "--node", "ws24", "--server", "10.42.78.1",
-                            "--port", "8787", "--key-file", str(APP_LOCAL), "--simulate-primary-down"],
+        rc, out, err = run(["python3", str(SCRIPT), "--client", "--node", "ws24",
+                            "--server", "10.42.78.1", "--port", "8787",
+                            "--key-file", str(APP_LOCAL), "--request-action", "mesh_soak_report"],
+                           timeout=30, capture=True)
+        log("ws24 allowlisted request queue rc=%s %s" % (rc, brief(out, err)))
+        if rc != 0 or "queued_for_operator_review" not in (out or ""):
+            log("allowlisted request queue test failed")
+            return 1
+        rc, out, err = run(["python3", str(SCRIPT), "--client", "--node", "ws24",
+                            "--server", "10.42.78.1", "--port", "8787",
+                            "--key-file", str(APP_LOCAL), "--simulate-primary-down"],
                            timeout=30, capture=True)
         log("ws24 simulated-down guidance rc=%s %s" % (rc, brief(out, err)))
         if rc != 0 or "action=recover_primary" not in (out or ""):
@@ -210,11 +222,31 @@ def main():
                     time.sleep(min(5.0, max(0.0, deadline - time.time())))
                     if time.time() - last_sync >= 30.0:
                         last_sync = time.time()
-                        rc1, o1, e1 = run(["python3", str(SCRIPT), "--client", "--node", "ws24",
-                                           "--server", "10.42.78.1", "--port", "8787",
-                                           "--key-file", str(APP_LOCAL)], timeout=25, capture=True)
-                        rc2, o2, e2 = ssh(LH, "python3 ~/.local/bin/wifi-backchannel.py --client --node Lighthouse --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key", timeout=25, capture=True)
+                        ws_cmd = ["python3", str(SCRIPT), "--client", "--node", "ws24",
+                                  "--server", "10.42.78.1", "--port", "8787",
+                                  "--key-file", str(APP_LOCAL)]
+                        lh_cmd = "python3 ~/.local/bin/wifi-backchannel.py --client --node Lighthouse --server 10.42.78.1 --port 8787 --key-file ~/.config/wifi-backchannel.key"
+                        rc1 = rc2 = 1
+                        o_tree = e_tree = o_lh = e_lh = ""
+                        for attempt in (1, 2):
+                            rc1, o_tree, e_tree = run(ws_cmd, timeout=25, capture=True)
+                            if rc1 == 0:
+                                break
+                            if attempt == 1:
+                                log("hold sync ws24 attempt 1 failed: %s; retrying once" % brief(o_tree, e_tree))
+                                time.sleep(2)
+                        for attempt in (1, 2):
+                            rc2, o_lh, e_lh = ssh(LH, lh_cmd, timeout=25, capture=True)
+                            if rc2 == 0:
+                                break
+                            if attempt == 1:
+                                log("hold sync Lighthouse attempt 1 failed: %s; retrying once" % brief(o_lh, e_lh))
+                                time.sleep(2)
                         log("hold sync ws24_rc=%s lh_rc=%s" % (rc1, rc2))
+                        if rc1 != 0:
+                            log("hold sync ws24 detail: %s" % brief(o_tree, e_tree)[:220])
+                        if rc2 != 0:
+                            log("hold sync Lighthouse detail: %s" % brief(o_lh, e_lh)[:220])
             except KeyboardInterrupt:
                 log("armed hold interrupted; cleaning up")
             log("armed hold complete; cleaning up")
