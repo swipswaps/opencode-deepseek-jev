@@ -49,20 +49,25 @@ The public Pages build lives in the separate `opencode-observability` repo.
   profiles now set NetworkManager `ap-isolation=1`; optional TLS 1.3 mTLS is
   available on the backchannel CLI (see root README).
 - **n8n** — `/api/n8n`: read-only snapshot of the local n8n SQLite database
-  plus loopback metrics status. Shows version, stopped/listening state and
-  loopback scope, DB size/modified time, 30 s snapshot age, workflows
-  active/inactive with per-workflow runs/errors/success percentage/error
-  highlighting, execution health bar (success/error/waiting/running/other) with
-  success rate, recent execution metadata (no payloads), host-resource
-  contention alert (`host_resources`), a loopback SSH-tunnel note instead of a
-  dead public editor link, and mobile horizontal table hint. No credentials,
-  node parameters, emails, or secrets are exposed. The read-only dashboard does
-  not start/stop n8n; use `scripts/maintenance/n8n-observability.py` for the
-  loopback `n8n-metrics.service` and Prometheus/Grafana stack (see
-  `docker/n8n-observability/README.md`). The loopback stack also loads
-  read-only Prometheus alert rules (`N8nMetricsTargetDown`,
-  `N8nMetricsAbsent`, `N8nEventLoopLagHigh`); no Alertmanager receiver or UI
-  action buttons are configured.
+  plus loopback metrics status. Shows version, listening/loopback state, DB
+  size/modified time, snapshot age, workflows active/inactive with per-workflow
+  runs/errors/success percentage/error highlighting, execution health bar,
+  recent metadata, host-resource contention, and a loopback note. It does not
+  expose credentials, node parameters, emails, or secrets.
+- **n8n Editor** — `/app/#n8n-editor`: same-origin authenticated iframe for
+  `/n8n/` plus an Open-in-new-tab button; uses the existing n8n owner login
+  after dashboard Basic auth. The host `n8n-editor-proxy.service` bridges
+  Caddy to loopback n8n, while `/n8n/*` assets and `/rest/*` API paths pass
+  through Caddy TLS; direct `tcp/5678` and `/metrics` remain loopback-only.
+- **System** — `/api/system` read-only view of applications/processes
+  (nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
+  services and timers, Docker containers, ws24 resources/storage placement, and
+  deduplicated recent journal warnings/errors plus lifecycle/autoheal/resource/
+  storage state issues (secrets redacted). Links go to Network, n8n Editor, and
+  local Grafana; no action buttons/auto-kill. Use
+  `scripts/maintenance/n8n-observability.py` for the loopback metrics stack
+  and `n8n-plugins.py --status` for the installed observability node; no
+  Alertmanager receiver is configured.
 - **Activity timeline** — the same `/api/activity` rows: newest first, filters
   (All/Tools/Text/Reasoning/Errors), a Steps switch (off by default), `/`
   focuses search, last-30/all, expand/collapse, copy, duration, and a
@@ -90,10 +95,13 @@ views:
 Quick read-only verification from the repo root on ws24:
 
 ```bash
-# Refresh the server-side snapshots and confirm the collector timer
+# Refresh server-side snapshots and confirm timers/services
 python3 scripts/maintenance/observability-extras.py --self-test
 python3 scripts/maintenance/observability-extras.py --once
-systemctl --user is-active observability-extras.timer
+systemctl --user is-active observability-extras.timer observability-cycle.timer
+python3 scripts/maintenance/n8n-observability.py --status
+python3 scripts/maintenance/n8n-editor-proxy.py --self-test
+python3 scripts/maintenance/n8n-plugins.py --status
 
 # Browser/UX verification (desktop 1440x1000 + mobile 390x844, 0 errors/failed requests/overflow)
 set -a; . ./.env.local; set +a
@@ -110,13 +118,13 @@ contention alert when ws24 is under pressure. A stale-snapshot warning means
 `observability-extras.timer` is inactive: run
 `python3 scripts/maintenance/observability-extras.py --install-user-timer`.
 The loopback metrics stack is started/checked with
-`python3 scripts/maintenance/n8n-observability.py --up|--status`; timer
-coordinator state is shown by `python3 scripts/maintenance/observability-cycle.py --status`
-(legacy heavy timers are disabled while `observability-cycle.timer` runs them
-sequentially with phase offsets, inactive cadence, jitter, and idle I/O); timer
-jitter for remaining units is checked/applied with
-`python3 scripts/maintenance/timer-stagger.py --plan|--apply`; hot DB placement
-is checked with `migrate-observability-storage.py --plan`.
+`python3 scripts/maintenance/n8n-observability.py --up|--status`; the editor
+proxy is verified with `n8n-editor-proxy.py --self-test`; installed community
+nodes with `n8n-plugins.py --status`; timer coordinator state by
+`observability-cycle.py --status` (legacy heavy timers disabled while the
+sequential cycle runs them with phase offsets/inactive cadence/jitter/idle I/O);
+remaining timer jitter by `timer-stagger.py --plan|--apply`; hot DB placement by
+`migrate-observability-storage.py --plan|--plan-n8n`.
 The canonical full operating procedure, safety limits, and research references
 live in the root [`README.md`](../README.md#how-to-use). Do not expose n8n or the
 backchannel AP to untrusted networks; both are read-only in this app.
@@ -130,9 +138,11 @@ backchannel AP to untrusted networks; both are read-only in this app.
 - The app has its own `/app-manifest.webmanifest` (`start_url=/app/`,
   `scope=/app/`) and uses the shared `/sw.js` service worker (scope `/`), so
   Chrome can install it; verify with `Page.getInstallabilityErrors`.
-- Hash routes (`#overview`, `#network`, `#n8n`, `#activity`, `#sessions`,
-  `#todos`) preserve the view through Android back/refresh; the desktop drawer
-  also links to the classic `/` view.
+- Hash routes (`#overview`, `#network`, `#system`, `#n8n`, `#n8n-editor`,
+  `#activity`, `#sessions`, `#lineage`, `#todos`, `#usability`, `#settings`)
+  preserve the view through Android back/refresh; the desktop drawer also links
+  to the classic `/` view, while System/n8n Editor remain reachable in the
+  mobile More menu.
 - n8n recent-executions table has a 680 px minimum width inside an
   `overflow-x: auto` container so mobile keeps readable columns instead of
   wrapping status/workflow cells; the page itself must not overflow.
@@ -147,9 +157,10 @@ backchannel AP to untrusted networks; both are read-only in this app.
   navigation-abort, and helper checks; `python3 scripts/test-backchannel-n8n.py`
   verifies `/app/#network` and `/app/#n8n` at 1440×1000 and 390×844 with zero
   page errors, zero non-abort failed requests, no horizontal page overflow,
-  jump-button behavior, resource contention section, storage-placement section,
-  host-resource notice, mobile scroll hint, DB size, and rendered
-  backchannel/n8n data. Add `--screenshots DIR` for full-page PNG evidence.
+  jump-button behavior, resource contention/storage sections, host-resource
+  notice, mobile scroll hint, DB size, System applications/services/containers/
+  resources/events, and n8n Editor iframe/open-new-tab checks. Add
+  `--screenshots DIR` for full-page PNG evidence.
 - Playwright (host browser) also exercised Overview, Activity, Sessions (123
   rows), Todos (5), desktop 1280×900 and mobile 390×844.
 - Screenshots (refreshed 2026-11-05):

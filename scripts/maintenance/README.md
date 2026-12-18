@@ -87,6 +87,12 @@ python3 scripts/maintenance/n8n-observability.py --up
 python3 scripts/maintenance/observability-cycle.py --status
 python3 scripts/maintenance/observability-cycle.py --install-service
 python3 scripts/maintenance/migrate-observability-storage.py --plan
+python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n
+
+# In-app n8n editor bridge + reviewed community add-on
+python3 scripts/maintenance/n8n-editor-proxy.py --install-service
+python3 scripts/maintenance/n8n-plugins.py --status
+python3 scripts/maintenance/n8n-plugins.py --install observability
 
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
@@ -138,10 +144,20 @@ set -a; . ./.env.local; set +a
   `/mnt/nvme/observability-data` (with `*.pre-nvme-*` backups and WAL/SHM on
   `/dev/sda3`); `lifecycle-watch.sh` has query indexes + `synchronous=NORMAL`,
   and `desktop-forensics.py` bounds journal size/autocheckpoint.
-- n8n community add-ons (`nonagenticai/n8n-nodes-observability`,
-  `n8n-nodes-local-hardware-monitor`) were evaluated but not installed; built-in
-  n8n metrics + official dashboards + Prometheus alert rules (`alerts.yml`) are
-  the supported read-only path. No Alertmanager receiver is configured yet.
+- n8n community add-on: `@nonagenticai/n8n-nodes-observability@0.2.3` is
+  installed with scripts disabled and verified healthy; `n8n-plugins.py` is the
+  allowlisted installer/status helper. Built-in metrics + official dashboards +
+  Prometheus alert rules remain the alerting path; no Alertmanager receiver is
+  configured yet. n8n DB is symlinked to `/mnt/nvme/n8n-data/database.sqlite`.
+- In-app n8n editor: `n8n-editor-proxy.service` binds `172.28.0.1:5679`
+  (Caddy-only allowlist), verifies dashboard Basic auth, strips the header, and
+  relays HTTP/WebSocket to loopback n8n; Caddy routes `/n8n/*` + `/rest/*` and
+  `/app/#n8n-editor` embeds `/n8n/` with Open-new-tab.
+- System view: `observability-extras.py` writes read-only `system.json` (apps/
+  services/timers/containers/resources/storage and deduped redacted events);
+  `/api/system` + `/app/#system` expose it with no action buttons.
+- NetworkManager tray: `nm-applet` restored with active XFCE session env after
+  clearing the `host-autoheal` circuit; System tab reports running/ok.
 
 ## Design notes
 

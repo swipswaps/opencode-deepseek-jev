@@ -167,15 +167,15 @@ README title names the stack; this line supplies the expansion that
     failures 0. Peer summaries/node guidance are from 07:36 and are now marked
     `(stale)`; this is not a live heartbeat. Lighthouse b43 remains the known RF
     risk; Eero has no sustained contention alert and stays read-only/monitor-only.
-  - **n8n:** now running via the loopback-only `n8n-metrics.service`
-    (`N8N_METRICS=true`, `127.0.0.1:5678`); `/healthz`, `/healthz/readiness`,
-    and `/metrics` return 200 and the dashboard shows `editor listening
-    (loopback)`. The database still has the historical 14 workflows/9 active,
-    79 executions (64 success/15 error = 81.0%), ~1.6 MB; the n8n tab warns
-    about ws24 host contention and shows per-workflow success/error context.
-    Internal Prometheus (loopback `:19090`) + Grafana (loopback `:3001`) and
-    14 vendored official `n8n-observability` dashboards are running; n8n 1.95.3
-    exposes 34 base metrics (newer dashboard panels are version-gated).
+  - **n8n:** running via loopback-only `n8n-metrics.service`
+    (`N8N_METRICS=true`, `N8N_PATH=/n8n/`, `127.0.0.1:5678`); health/readiness/
+    metrics 200 and UI shows `editor listening (loopback)`. DB is symlinked to
+    `/mnt/nvme/n8n-data/database.sqlite` (backup `~/.n8n/database.sqlite.pre-nvme-20261218T145645Z`);
+    workflows 14/9 active; default n8n retention pruned 2025 execution rows
+    (current count 0; earlier snapshot had 79). Internal Prometheus/Grafana
+    (14 official dashboards + alert rules) run loopback-only; the approved
+    `@nonagenticai/n8n-nodes-observability@0.2.3` add-on is installed and
+    `/app/#n8n-editor` opens the editor through the authenticated bridge.
 - **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
   `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
   Backchannel is validated on-demand only; WPA2/WPA3 AP hardware is still needed
@@ -396,6 +396,54 @@ the monitor.
   for remaining observability DBs, are the next storage options. Do not
   auto-kill processes from the monitor.
 
+#### 5. User-selected follow-through — n8n editor, plugin, desktop icon, System view
+
+- **n8n inside the app:** `scripts/maintenance/n8n-editor-proxy.py` and
+  `n8n-editor-proxy.service` add a host-side bridge on Docker gateway
+  `172.28.0.1:5679`; only Caddy (`172.28.0.2`) may connect. The bridge requires
+  the dashboard HTTP Basic auth, strips that Basic header, and relays HTTP +
+  WebSocket to loopback n8n. `n8n-metrics.service` sets `N8N_PATH=/n8n/`; Caddy
+  maps `/n8n/*` (path stripped) and `/rest/*` to the bridge; `/app/#n8n-editor`
+  embeds `/n8n/` in an iframe with **Open in new tab**. n8n's existing
+  `global:owner` login remains; direct `127.0.0.1:5678` and `/metrics` stay
+  loopback-only. Playwright verified desktop/mobile iframe/proxy with zero bad
+  responses/errors/overflow.
+- **n8n add-on installed:** allowlisted `@nonagenticai/n8n-nodes-observability@0.2.3`
+  (Apache-2.0, 27 files, no install scripts) installed with `--ignore-scripts`;
+  metadata backup `~/.n8n/nodes/package.json.bak-20261218T145304Z`. It adds the
+  **Observability Node APIs** node for Prometheus/Loki/Grafana queries and
+  metric/log push/Pushgateway/metering; configure credentials in the editor
+  (none in repo/collector). `n8n-plugins.py --status|--install observability`
+  manages the allowlist; n8n restarted healthy.
+- **n8n DB on `/dev/sda3`:** `migrate-observability-storage.py --plan-n8n/--apply-n8n`
+  moved `~/.n8n/database.sqlite` to `/mnt/nvme/n8n-data/database.sqlite` via
+  SQLite backup + integrity check, symlink, and service restart; backup
+  `~/.n8n/database.sqlite.pre-nvme-20261218T145645Z`. WAL/SHM are on NVMe.
+  Starting n8n applied default retention and pruned the old 2025 execution rows
+  (workflows remain 14/9 active; current DB execution count 0).
+- **NetworkManager taskbar icon repaired:** `network-manager-applet-1.36.0` was
+  installed with valid autostart, but `nm-applet` was absent and `host-autoheal`
+  had an open circuit after repeated failed starts; `.xsession-errors` showed a
+  prior `nm-applet` GLib critical and systray plugin restart. Backed up
+  `/mnt/nvme/syswatch/autoheal.json` to `.bak-20261218T195220Z`, cleared the
+  `nm-applet` circuit/history entry, and started `/usr/bin/nm-applet` with the
+  active XFCE session environment (`DISPLAY=:0`,
+  `XAUTHORITY=/run/lightdm/owner/xauthority`,
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`,
+  `XDG_RUNTIME_DIR=/run/user/1000`). Process is stable, `host-autoheal` reports
+  `nm-applet running ok`, and the System tab shows it healthy; no panel restart
+  was needed. Recurrence check: `host-autoheal.py --status` and `.xsession-errors`.
+- **Read-only `/app/#system` view:** collector writes `system.json` every 30s and
+  `/api/system` serves it. Shows apps/processes (nm-applet, XFCE, OpenCode),
+  system/user services/timers, Docker containers, ws24 resources/storage, and
+  deduplicated recent journal warnings/errors + lifecycle/autoheal/resource/
+  storage state issues (secrets redacted); links to Network and n8n Editor, with
+  a loopback SSH-tunnel note for Grafana/Prometheus. No actions/auto-kill. Latest
+  live sample: 4 apps (all healthy), 14 services, 8 containers, 27 deduped events
+  (5 errors/22 warnings); nm-applet running/ok.
+- **Verification:** executor self-tests, updated Playwright Network/n8n/System/
+  n8n-Editor desktop+mobile, `readme-audit`, and service/loopback checks pass.
+
 ### How to use
 
 Run these from the repo root on ws24 unless a step is marked as a node/client.
@@ -423,6 +471,8 @@ python3 scripts/maintenance/observability-cycle.py --status
 python3 scripts/maintenance/migrate-observability-storage.py --plan
 python3 scripts/maintenance/n8n-observability.py --self-test
 python3 scripts/maintenance/n8n-observability.py --status
+python3 scripts/maintenance/n8n-editor-proxy.py --self-test
+python3 scripts/maintenance/n8n-plugins.py --status
 
 # 2) Prove the two browser views (desktop + mobile; no secrets printed)
 set -a; . ./.env.local; set +a
@@ -430,20 +480,20 @@ set -a; . ./.env.local; set +a
 /home/owner/.venvs/browser/bin/python scripts/test-backchannel-n8n.py
 
 # 3) Open the human views (password from .env.local; never print it)
-# https://10.100.0.24:5099/app/#network  -> Encrypted spare-radio backchannel
-# https://10.100.0.24:5099/app/#n8n      -> n8n automation (read-only snapshot)
+# https://10.100.0.24:5099/app/#network    -> Encrypted spare-radio backchannel
+# https://10.100.0.24:5099/app/#n8n        -> n8n snapshot (read-only)
+# https://10.100.0.24:5099/app/#n8n-editor -> n8n editor iframe (same-origin)
+# https://10.100.0.24:5099/app/#system     -> applications/services/resources/events
+# https://10.100.0.24:5099/n8n/            -> authenticated n8n editor route
 ```
 
-Expected: collector `result: PASS` / `wrote .../n8n.json and .../backchannel.json`,
-timer `active`, timer-stagger plan `0` after apply, `observability-cycle.timer`
-active and migration plan `already_migrated`, n8n stack loopback checks `true`
-with health/readiness/metrics 200, Playwright `result: PASS`, and the Network
-panel shows `latest PASS` with `snapshot <age>` plus resource flags
-(`resources ok` when clean) and `hot DBs on /mnt/nvme` storage chip. The n8n tab shows `editor listening (loopback)`
-when `n8n-metrics.service` is up, a loopback SSH-tunnel note (no dead public
-editor link), and a host-resource contention alert when ws24 is under pressure;
-if n8n is stopped it shows `editor stopped` / `Historical snapshot`. Use the
-detailed sections below when something is not green.
+Expected: collector `result: PASS` / writes `n8n.json`, `backchannel.json`,
+and `system.json`; timer/stagger/cycle active; migration plans `already_migrated`;
+n8n metrics stack loopback checks `true`; editor proxy active; `n8n-plugins.py`
+shows observability `0.2.3`; Playwright `result: PASS`; Network shows the
+resource/storage chips; n8n shows `editor listening (loopback)`; System shows
+apps/services/containers/resources/events; n8n Editor embeds `/n8n/` with an
+Open-new-tab button. Use detailed sections when something is not green.
 
 #### 1. Start/verify the dashboard and 30s snapshots
 
@@ -491,6 +541,9 @@ python3 scripts/maintenance/timer-stagger.py --plan          # check timer jitte
 python3 scripts/maintenance/observability-cycle.py --status  # sequential coordinator state
 python3 scripts/maintenance/migrate-observability-storage.py --plan  # symlink/NVMe check
 python3 scripts/maintenance/n8n-observability.py --status    # loopback n8n/Prometheus/Grafana
+python3 scripts/maintenance/n8n-editor-proxy.py --self-test  # authenticated /n8n/ bridge
+python3 scripts/maintenance/n8n-plugins.py --status          # installed community nodes
+python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n  # n8n DB symlink
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -731,17 +784,25 @@ DIRECT_LINK_SECURE_ONLY=1 python3 scripts/maintenance/validate-direct-link.py
 
 #### 5. Operate and monitor n8n read-only (plus internal metrics)
 
-The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`)
-read-only. It shows version, stopped/listening state, loopback scope, DB size and
-DB-modified time, snapshot age, workflow count/state with per-workflow
-runs/errors/success percentage/error highlighting, execution totals/status bar
-(including `other` statuses), success rate, recent execution metadata, host
-resource contention, and a loopback SSH-tunnel note instead of a dead editor
-link. It **does not read or expose credentials, workflow node parameters,
-emails, or the n8n encryption key/config**; node counts come from SQLite JSON
-length rather than loading workflow node JSON into the collector. Current DB
-has 14 workflows (9 active), 79 historical executions (64 success / 15 error,
-81.0%), ~1.6 MB.
+The n8n tab reads the local SQLite metadata database (`/home/owner/.n8n/database.sqlite`,
+symlinked to `/mnt/nvme/n8n-data/database.sqlite`) read-only. It shows version,
+listening/loopback state, DB size/modified time, snapshot age, workflow
+count/state with per-workflow runs/errors/success percentage/error highlighting,
+execution totals/status bar (including `other`), recent metadata, host resource
+contention, and a loopback note. It **does not expose credentials, workflow node
+parameters, emails, or n8n config**; node counts use SQLite JSON length. Current
+DB: 14 workflows (9 active); ~1.6 MB; old 2025 execution rows were pruned by
+n8n's default retention when n8n first started (current count 0).
+`/app/#n8n-editor` (or `https://10.100.0.24:5099/n8n/`) opens the actual editor
+through the authenticated bridge and iframe; sign in with the existing n8n
+`global:owner` account after dashboard Basic auth. `n8n-editor-proxy.service`
+forwards HTTP/WebSocket from Caddy to loopback n8n; `/n8n/*` assets and `/rest/*`
+API paths are routed through TLS; direct `tcp/5678`/`/metrics` stay loopback-only.
+The allowlisted community node `@nonagenticai/n8n-nodes-observability@0.2.3` is
+installed in `~/.n8n/nodes`; use **Observability Node APIs** in the editor and
+configure credentials there (never commit secrets). Manage with
+`n8n-plugins.py --status` / `--install observability`; metadata backups remain in
+`~/.n8n/nodes/package.json.bak-*`.
 
 `scripts/maintenance/n8n-observability.py --up` enables and starts the
 `n8n-metrics.service` user unit (`N8N_METRICS=true`, `N8N_LISTEN_ADDRESS=127.0.0.1`,
@@ -820,6 +881,20 @@ curl -fsS http://127.0.0.1:3001/api/health
   read-only SQLite snapshot plus live loopback metrics; structured alerts must
   use the internal Prometheus/Grafana stack (or future automation).
 
+#### 5b. System & application status (read-only)
+
+`observability-extras.py --once` writes `data/observability/system.json`; open
+`https://10.100.0.24:5099/app/#system`. It shows applications/processes
+(nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
+services/timers, Docker containers, ws24 resources/storage placement, and
+deduplicated recent journal warnings/errors plus lifecycle/autoheal/resource/
+storage state issues (secrets redacted). Links go only to Network and n8n Editor;
+Grafana/Prometheus remain loopback-only via SSH tunnel. This view is read-only (no action buttons/auto-kill). If
+nm-applet is absent, check `host-autoheal.py --status`,
+`/mnt/nvme/syswatch/autoheal.json`, and `.xsession-errors`; clear the circuit
+after a backup and start the applet with the active XFCE environment. The live
+repair cleared the autoheal `nm-applet` circuit and started `/usr/bin/nm-applet`.
+
 #### 6. Persistent LLM operator console
 
 ```bash
@@ -888,7 +963,11 @@ Operator notes and boundaries:
 | Prometheus/Grafana unreachable or n8n target down | `n8n-observability.py --status`; `docker ps` | Confirm `n8n-metrics.service` active and `127.0.0.1:5678/metrics` 200; check compose logs; ports must stay loopback-only |
 | Timers still cluster / IO bursts | `python3 scripts/maintenance/observability-cycle.py --status`; `timer-stagger.py --plan`; `logs/pressure-*.log`; `ls -l data/observability/*.db` | Check coordinator state, cycle timer, jitter; investigate `/home` btrfs and heavy SQLite writers; do not auto-kill; use migration plan before moving more DBs |
 | Storage chip says hot DBs on `/home` | `migrate-observability-storage.py --plan`; `observability-extras.py --once` | Run `migrate-observability-storage.py --apply` in a safe window; it checks integrity, backs up originals, and symlinks hot DBs to `/mnt/nvme/observability-data` |
-| Prometheus alert rules missing | `curl -fsS http://127.0.0.1:19090/api/v1/rules`; `docker/inspect`/`compose config` | Recreate loopback Prometheus so `alerts.yml` mounts; rules are read-only alert state, no Alertmanager receiver yet |
+| Prometheus alert rules missing | `curl -fsS http://127.0.0.1:19090/api/v1/rules`; `docker inspect`/compose config | Recreate loopback Prometheus so `alerts.yml` mounts; rules are read-only alert state, no Alertmanager receiver yet |
+| n8n editor iframe/route 401/502/404 | `systemctl --user is-active n8n-metrics.service n8n-editor-proxy.service`; `n8n-observability.py --status` | Check loopback n8n, bridge `172.28.0.1:5679`, Caddy `/n8n/*` + `/rest/*`, Basic auth; n8n startup can take ~30s |
+| Community node missing | `python3 scripts/maintenance/n8n-plugins.py --status`; `journalctl --user -u n8n-metrics.service -n 80 --no-pager` | Confirm package in `~/.n8n/nodes/package.json`; restart service; reinstall via allowlisted helper if load error |
+| NetworkManager icon absent / autoheal circuit | `ps -eo pid,args | grep '[n]m-applet'`; `host-autoheal.py --status`; `.xsession-errors` | Back up autoheal state, clear `nm-applet` action, start `/usr/bin/nm-applet` with active XFCE `DISPLAY`/`XAUTHORITY`/`DBUS`/`XDG_RUNTIME_DIR`; check System tab |
+| System tab unavailable | `observability-extras.py --once`; `systemctl --user is-active observability-extras.timer`; `/api/system` | Refresh collector and check timer; system view is read-only |
 | Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
@@ -939,9 +1018,13 @@ Operator notes and boundaries:
   <https://sqlite.org/pragma.html#pragma_synchronous>,
   <https://sqlite.org/lang_optimize.html>,
   <https://sqlite.org/backup.html>
-- Evaluated n8n community add-ons (not installed):
+- n8n community add-on (installed 0.2.3) and evaluated alternative:
   <https://github.com/nonagenticai/n8n-nodes-observability>,
-  <https://github.com/DanEvenSegler/n8n-nodes-local-hardware-monitor>
+  <https://github.com/DanEvenSegler/n8n-nodes-local-hardware-monitor>;
+  n8n community-node docs: <https://docs.n8n.io/integrations/community-nodes/>
+- n8n editor/reverse-proxy path handling and N8N_PATH:
+  <https://docs.n8n.io/hosting/configuration/configuration-examples/configuration-methods/>,
+  <https://docs.n8n.io/hosting/configuration/environment-variables/deployment/>
 
 ## Earlier state — 2026-12-16 (RustDesk, onboarding, dashboard)
 

@@ -5133,6 +5133,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/backchannel.json") || { available: false }), "application/json");
   } else if (url === "/api/n8n") {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/n8n.json") || { available: false }), "application/json");
+  } else if (url === "/api/system") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/system.json") || { available: false }), "application/json");
   } else if (url === "/api/choices") {
     const cfg = readJsonRel("../scripts/choices.json") || { choices: [] };
     const st = readJsonRel("../data/observability/choices.json") || { choices: {} };

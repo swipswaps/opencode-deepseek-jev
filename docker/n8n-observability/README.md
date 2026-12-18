@@ -7,9 +7,14 @@ Grafana dashboards.
 ## Security boundary
 
 - n8n is started by the `n8n-metrics` user service with
-  `N8N_METRICS=true`, `N8N_PORT=5678`, `N8N_LISTEN_ADDRESS=127.0.0.1`, and
-  `N8N_HOST=127.0.0.1`. `/metrics`, `/healthz`, and the editor listen on
-  loopback only; the editor is not exposed by the dashboard or Caddy.
+  `N8N_METRICS=true`, `N8N_PATH=/n8n/`, `N8N_PORT=5678`,
+  `N8N_LISTEN_ADDRESS=127.0.0.1`, and `N8N_HOST=127.0.0.1`. `/metrics` and
+  `/healthz` stay loopback only. For in-app editor access, Caddy terminates TLS
+  and routes `/n8n/*` + `/rest/*` to `n8n-editor-proxy.service` on the Docker
+  gateway (`172.28.0.1:5679`, Caddy-only allowlist); the bridge enforces the
+  dashboard Basic auth, strips it, and relays HTTP/WebSocket to loopback n8n.
+  The editor is available at `/app/#n8n-editor` or `/n8n/` using the existing
+  n8n owner login. Never publish TCP/5678, 5679, 19090, or 3001 publicly.
 - Prometheus listens on `127.0.0.1:19090`; Grafana listens on
   `127.0.0.1:3001` with anonymous **Viewer** access only. Both use Docker host
   networking so they can scrape/query loopback without exposing ports.
@@ -63,11 +68,12 @@ workflow count are available, while newer metrics (DB pool, webhook/form
 histograms, workflow info, system tasks, queue/scheduler) may be absent and
 their panels will be empty. The dashboards are still provisioned read-only for
 the metrics this version exposes; upgrade n8n deliberately before depending on
-the newer dashboard panels. Community n8n add-ons were evaluated but not installed: the curated
-`n8n-nodes-observability` package adds Prometheus/Loki/Grafana query/metric
-push nodes, and `n8n-nodes-local-hardware-monitor` adds local hardware trigger
-nodes; both are third-party packages with install/restart/trust/version
-implications. The built-in metrics + official dashboards + Prometheus rules are
-the default; revisit the community observability node after a deliberate n8n
-upgrade and trust review. The canonical docs and sources are in the root
-[`README.md`](../../README.md#how-to-use).
+the newer dashboard panels. The approved community add-on `@nonagenticai/n8n-nodes-observability@0.2.3`
+is installed in `~/.n8n/nodes` (Apache-2.0, scripts disabled, metadata backup
+preserved) and provides the **Observability Node APIs** node for Prometheus/
+Loki/Grafana query and metric/log push; configure credentials in the editor
+UI, never in this repo. `scripts/maintenance/n8n-plugins.py --status` reports
+the allowlist/installed version. `n8n-nodes-local-hardware-monitor` remains
+evaluated-only because it adds local polling load; both are third-party and
+need version/trust review before upgrades. The canonical docs and sources are
+in the root [`README.md`](../../README.md#how-to-use).

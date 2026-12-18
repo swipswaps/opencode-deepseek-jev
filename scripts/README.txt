@@ -25,7 +25,8 @@ Quick index by job:
   network/obs     maintenance/wifi-backchannel.py, maintenance/backchannel-e2e.py,
                   maintenance/observability-extras.py, maintenance/llm-operator.py,
                   maintenance/node-net-fleet.py, maintenance/mesh-soak-report.py,
-                  maintenance/n8n-observability.py, maintenance/timer-stagger.py,
+                  maintenance/n8n-observability.py, maintenance/n8n-editor-proxy.py,
+                  maintenance/n8n-plugins.py, maintenance/timer-stagger.py,
                   maintenance/observability-cycle.py,
                   maintenance/migrate-observability-storage.py,
                   test-backchannel-n8n.py
@@ -91,6 +92,16 @@ read-only unless explicitly marked armed/recorded.
   Hot observability DB placement (/dev/sda3 /mnt/nvme via symlink; no container restart):
     python3 scripts/maintenance/migrate-observability-storage.py --plan
     python3 scripts/maintenance/migrate-observability-storage.py --apply
+    python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n
+    # n8n DB target: /mnt/nvme/n8n-data/database.sqlite (stop/restart service)
+
+  In-app n8n editor + reviewed community node:
+    python3 scripts/maintenance/n8n-editor-proxy.py --self-test
+    python3 scripts/maintenance/n8n-editor-proxy.py --install-service
+    python3 scripts/maintenance/n8n-plugins.py --status
+    python3 scripts/maintenance/n8n-plugins.py --install observability
+    # editor: https://10.100.0.24:5099/app/#n8n-editor or /n8n/ (Basic + n8n owner login)
+    # System read-only: https://10.100.0.24:5099/app/#system (system.json/API)
 
 Host access
 -----------
@@ -2263,4 +2274,6 @@ Catalog backfill — 2026-12-18
   maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
   maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).
   maintenance/observability-cycle.py   sequential phase-offset coordinator for heavy observability pollers (--once/--status/--install-service/--self-test).
-  maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--self-test).
+  maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics and n8n SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--plan-n8n/--apply-n8n/--self-test).
+  maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
+  maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).

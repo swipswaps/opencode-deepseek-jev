@@ -6,7 +6,9 @@ Desktop and mobile checks for:
   * /app/#network -> Encrypted spare-radio backchannel panel, snapshot
     freshness, on-demand semantics, host RF row, queued requests, n8n link;
   * /app/#n8n -> read-only n8n snapshot, execution health, workflow stats,
-    recent executions, stopped/historical state, mobile scroll hint.
+    recent executions, stopped/historical state, mobile scroll hint;
+  * /app/#system -> applications/services/timers/containers/resources/storage/events;
+  * /app/#n8n-editor -> same-origin authenticated n8n iframe + open-new-tab button.
 
 No secrets are printed. Set OPENCODE_SERVER_PASSWORD in the environment.
 """
@@ -57,6 +59,31 @@ def check_n8n(body, result):
         "recent": "Recent executions" in body,
         "provenance": "data/observability/n8n.json" in body,
         "state": ("Historical snapshot" in body or "editor listening" in body),
+    }
+    checks.update(result)
+    return checks
+
+
+def check_system(body, result):
+    checks = {
+        "heading": "System & applications" in body,
+        "apps": "Applications & processes" in body,
+        "services": "Services & timers" in body,
+        "containers": "Containers" in body,
+        "resources_storage": "Resources & storage" in body,
+        "events": "Recent errors & events" in body,
+        "provenance": "data/observability/system.json" in body,
+    }
+    checks.update(result)
+    return checks
+
+
+def check_editor(body, iframe, result):
+    checks = {
+        "heading": "n8n editor" in body,
+        "open_new_tab": "Open in new tab" in body,
+        "iframe": bool(iframe and iframe.get("src") == "/n8n/"),
+        "same_origin_proxy_note": "Same-origin authenticated proxy" in body,
     }
     checks.update(result)
     return checks
@@ -183,14 +210,37 @@ def main(argv=None):
             })
             if args.screenshots:
                 page.screenshot(path=os.path.join(args.screenshots, "backchannel-n8n-%s.png" % mode), full_page=True)
+            system_url = base + "/#system"
+            page.goto(system_url, wait_until="domcontentloaded")
+            page.get_by_role("heading", name="System & applications").wait_for(timeout=20000)
+            page.wait_for_timeout(600)
+            body3 = page.inner_text("body")
+            overflow3 = page.evaluate("() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2")
+            system = check_system(body3, {"no_overflow": not overflow3})
+            if args.screenshots:
+                page.screenshot(path=os.path.join(args.screenshots, "system-%s.png" % mode), full_page=True)
+            editor_url = base + "/#n8n-editor"
+            page.goto(editor_url, wait_until="domcontentloaded")
+            page.get_by_role("heading", name="n8n editor").wait_for(timeout=20000)
+            page.wait_for_timeout(1200)
+            body4 = page.inner_text("body")
+            iframe = page.evaluate("""() => {
+                const f = document.querySelector('iframe[title="n8n editor"]');
+                return f ? {src: f.getAttribute('src'), height: f.getBoundingClientRect().height} : null;
+            }""")
+            overflow4 = page.evaluate("() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2")
+            editor = check_editor(body4, iframe, {"no_overflow": not overflow4})
+            if args.screenshots:
+                page.screenshot(path=os.path.join(args.screenshots, "n8n-editor-%s.png" % mode), full_page=True)
             results[mode] = {
-                "pages": {"network": network, "n8n": n8n},
+                "pages": {"network": network, "n8n": n8n, "system": system, "n8n_editor": editor},
                 "table": table,
+                "iframe": iframe,
                 "jump_button": scroll,
                 "errors": errors,
                 "request_failures": failures,
                 "bad_responses": bad_responses,
-                "page_overflow": [x for x in (overflow, overflow2) if x],
+                "page_overflow": [x for x in (overflow, overflow2, overflow3, overflow4) if x],
                 "elapsed_s": round(time.time() - started, 2),
             }
             ctx.close()

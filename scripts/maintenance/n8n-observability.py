@@ -74,6 +74,7 @@ def render_service():
         "Environment=N8N_METRICS=true\n"
         "Environment=N8N_LISTEN_ADDRESS=127.0.0.1\n"
         "Environment=N8N_HOST=127.0.0.1\n"
+        "Environment=N8N_PATH=/n8n/\n"
         "Environment=N8N_PORT=%d\n"
         "ExecStart=%s start\n"
         "Restart=on-failure\n"

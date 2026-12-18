@@ -59,6 +59,16 @@
 		header Content-Disposition "attachment; filename=opencode-local-ca.crt"
 		file_server
 	}
+	@n8n_root path /n8n
+	handle @n8n_root {
+		redir * /n8n/ permanent
+	}
+	handle_path /n8n/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	handle /rest/* {
+		reverse_proxy 172.28.0.1:5679
+	}
 	reverse_proxy opencode-web:5099
 }
 
@@ -79,6 +89,16 @@
 	}
 	handle /4096* {
 		redir https://{host}:4096/ permanent
+	}
+	@n8n_root path /n8n
+	handle @n8n_root {
+		redir * /n8n/ permanent
+	}
+	handle_path /n8n/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	handle /rest/* {
+		reverse_proxy 172.28.0.1:5679
 	}
 	reverse_proxy opencode-web:5099
 }

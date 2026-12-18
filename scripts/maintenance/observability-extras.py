@@ -35,6 +35,7 @@ OBS = REPO / "data/observability"
 N8N_DB = Path.home() / ".n8n/database.sqlite"
 N8N_OUT = OBS / "n8n.json"
 BACK_OUT = OBS / "backchannel.json"
+SYSTEM_OUT = OBS / "system.json"
 E2E_LOG = OBS / "backchannel-e2e.log"
 ACINEMA_INDEX = OBS / "asciinema/index.jsonl"
 GUIDANCE_LOCAL = Path("/mnt/nvme/syswatch/wifi-backchannel-guidance.json")
@@ -892,6 +893,194 @@ def backchannel_snapshot(host_resources=None):
     return out
 
 
+def _redact_log(text):
+    text = re.sub(r"(?i)(password|passwd|token|secret|api[_-]?key|authorization|bearer)(\s*[=:]\s*|\s+)(\S+)",
+                  r"\1\2***", str(text or ""))
+    return " ".join(text.split())[:320]
+
+
+def _process_counts():
+    counts = {}
+    try:
+        for p in Path("/proc").iterdir():
+            if not p.name.isdigit():
+                continue
+            try:
+                comm = (p / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if comm:
+                counts[comm] = counts.get(comm, 0) + 1
+    except OSError:
+        pass
+    return counts
+
+
+def _unit_states(scope, units):
+    argv = ["systemctl"] + (["--user"] if scope == "user" else []) + ["is-active"] + list(units)
+    rc, out, err = run(argv, timeout=8)
+    lines = [x.strip() for x in (out or "").splitlines()]
+    return {unit: (lines[i] if i < len(lines) else "unknown") for i, unit in enumerate(units)}
+
+
+def _journal_events(scope, limit=18):
+    argv = ["journalctl"] + (["--user"] if scope == "user" else []) + [
+        "-p", "warning", "--since", "-4h", "-n", str(limit), "--no-pager", "-o", "short-iso"]
+    rc, out, err = run(argv, timeout=6)
+    events = []
+    if rc != 0:
+        return events
+    for line in out.splitlines():
+        m = re.match(r"^(\S+)\s+(\S+)\s+([^:]+):\s*(.*)$", line)
+        if not m:
+            continue
+        ts, host, unit, msg = m.groups()
+        msg = _redact_log(msg)
+        if not msg:
+            continue
+        if "pam_systemd" in msg and "Failed to check if /run/user/0/bus" in msg:
+            continue
+        if "accessibility bus" in msg.lower():
+            continue
+        low = msg.lower()
+        sev = "error" if any(x in low for x in ("error", "failed", "failure", "critical", "traceback", "denied")) else "warning"
+        events.append({"ts": ts, "source": "journal:" + scope, "unit": re.sub(r"\[\d+\]$", "", unit),
+                       "severity": sev, "message": msg[:300]})
+    return events
+
+
+def _lifecycle_events(limit=8):
+    p = OBS / "lifecycle.db"
+    if not p.exists():
+        return []
+    try:
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" % p, uri=True, timeout=2)
+        try:
+            rows = con.execute("SELECT ts,kind,resource,severity,detail FROM flags ORDER BY ts DESC LIMIT ?",
+                               (limit,)).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return []
+    events = []
+    for ts, kind, resource, severity, detail in rows:
+        sev = "error" if str(severity).lower() in ("error", "critical") else "warning"
+        events.append({"ts": ts, "source": "lifecycle.db", "unit": str(resource or kind),
+                       "severity": sev, "message": _redact_log("%s %s: %s" % (kind or "", resource or "", detail or ""))})
+    return events
+
+
+def system_snapshot():
+    ts = now_iso()
+    procs = _process_counts()
+    system_units = ["NetworkManager.service", "docker.service", "firewalld.service",
+                    "nebula.service", "sshd.service", "tailscaled.service"]
+    user_units = ["n8n-metrics.service", "n8n-editor-proxy.service", "observability-cycle.timer",
+                  "observability-extras.timer", "recovery-panel.timer", "host-autoheal.timer",
+                  "opencode-web-health.timer", "opencode-tui-watchdog.timer"]
+    svc = []
+    for scope, units in (("system", system_units), ("user", user_units)):
+        states = _unit_states(scope, units)
+        for unit in units:
+            st = states.get(unit, "unknown")
+            kind = "timer" if unit.endswith(".timer") else "service"
+            if st == "active":
+                state, detail = "ok", "active"
+            elif st in ("failed", "activating"):
+                state, detail = "error", st
+            else:
+                state, detail = ("warning" if kind == "timer" else "warning"), st
+            svc.append({"name": unit, "scope": scope, "kind": kind, "state": state,
+                        "detail": detail})
+    apps = []
+    for name, label in (("nm-applet", "NetworkManager applet"), ("xfce4-panel", "XFCE panel"),
+                        ("xfce4-session", "XFCE session"), ("opencode", "OpenCode TUI")):
+        n = int(procs.get(name, 0))
+        state = "ok" if n else ("error" if name == "nm-applet" else "warning")
+        apps.append({"name": label, "key": name, "kind": "process", "state": state,
+                     "detail": "running (%d)" % n if n else "process absent"})
+    # Host autoheal state/circuit and recent failures become events
+    autoheal_path = Path("/mnt/nvme/syswatch/autoheal.json")
+    autoheal = read_json(autoheal_path)
+    now = time.time()
+    for key, rec in (autoheal.get("actions") or {}).items():
+        if key == "nm-applet" and rec:
+            circuit_until = float(rec.get("circuit_until") or 0)
+            if circuit_until > now:
+                apps.append({"name": "nm-applet autoheal", "key": "nm-applet-autoheal",
+                             "kind": "circuit", "state": "warning",
+                             "detail": "circuit open until %.0f" % circuit_until})
+    containers = []
+    rc, out, err = run(["docker", "ps", "-a", "--format",
+                        "{{.Names}}|{{.Status}}|{{.Image}}"], timeout=6)
+    if rc == 0:
+        for line in out.splitlines():
+            parts = line.split("|", 2)
+            if len(parts) < 2:
+                continue
+            name, status = parts[0], parts[1]
+            image = parts[2] if len(parts) > 2 else ""
+            low = status.lower()
+            state = "ok" if "up" in low and "unhealthy" not in low else ("error" if "unhealthy" in low or "exited" in low else "warning")
+            containers.append({"name": name, "kind": "container", "state": state,
+                               "detail": status, "image": image})
+    events = []
+    for scope in ("user", "system"):
+        events.extend(_journal_events(scope))
+    events.extend(_lifecycle_events())
+    resources = local_resource_snapshot()
+    storage = storage_snapshot()
+    for f in resources.get("flags", []):
+        events.append({"ts": ts, "source": "state:resources", "unit": f.get("node", "ws24"),
+                       "severity": "error" if f.get("severity") == "critical" else "warning",
+                       "message": _redact_log(f.get("message", ""))})
+    for f in storage.get("issues", []):
+        events.append({"ts": ts, "source": "state:storage", "unit": "ws24",
+                       "severity": "warning", "message": _redact_log(f.get("message", ""))})
+    for name, rec in (autoheal.get("actions") or {}).items():
+        if rec and float(rec.get("circuit_until") or 0) > now:
+            events.append({"ts": ts, "source": "state:autoheal", "unit": name,
+                           "severity": "warning",
+                           "message": _redact_log("circuit open last_result=%s" % rec.get("last_result"))})
+    for c in autoheal.get("checks") or {}:
+        pass
+    # Host autoheal recent failed checks
+    history = autoheal.get("history") or []
+    if history:
+        last = history[-1]
+        for name, chk in (last.get("checks") or {}).items():
+            if not chk.get("ok") and name != "device-manager-recover.timer":
+                events.append({"ts": last.get("ts") or ts, "source": "state:autoheal",
+                               "unit": name, "severity": "warning",
+                               "message": _redact_log(chk.get("detail", ""))})
+    deduped = {}
+    for e in events:
+        key = (e.get("source"), e.get("unit"), e.get("message"))
+        if key in deduped:
+            prev = deduped[key]
+            prev["count"] = int(prev.get("count", 1)) + 1
+            if (e.get("ts") or "") > (prev.get("ts") or ""):
+                prev["ts"] = e.get("ts")
+            if e.get("severity") == "error":
+                prev["severity"] = "error"
+        else:
+            e["count"] = 1
+            deduped[key] = e
+    events = sorted(deduped.values(), key=lambda e: e.get("ts") or "", reverse=True)
+    errors = [e for e in events if e.get("severity") == "error"]
+    warnings = [e for e in events if e.get("severity") != "error"]
+    events = (errors + warnings)[:60]
+    error_count = sum(1 for e in events if e.get("severity") == "error")
+    warning_count = sum(1 for e in events if e.get("severity") == "warning")
+    return {"ts": ts, "source": "observability-extras.py",
+            "summary": {"apps": len(apps), "services": len(svc), "containers": len(containers),
+                        "events": len(events), "errors": error_count, "warnings": warning_count,
+                        "apps_failed": sum(1 for a in apps if a.get("state") == "error")},
+            "apps": apps, "services": svc, "containers": containers,
+            "resources": resources, "storage": storage, "events": events}
+
+
 def self_test():
     fails = 0
 
@@ -992,6 +1181,7 @@ def self_test():
               and snap["workflows"]["items"][0].get("last_status") == "error"
               and snap["workflows"]["items"][0].get("nodes") == 2
               and isinstance(snap.get("db_size_bytes"), int))
+    check("log redaction masks secrets", "***" in _redact_log("token=abc123 password foo") and "abc123" not in _redact_log("token=abc123"))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -1044,6 +1234,10 @@ def main(argv=None):
     back = backchannel_snapshot(host_resources=host_resources)
     back["collection_ms"] = round((time.monotonic() - t1) * 1000, 1)
     write_json(BACK_OUT, back)
+    t2 = time.monotonic()
+    system = system_snapshot()
+    system["collection_ms"] = round((time.monotonic() - t2) * 1000, 1)
+    write_json(SYSTEM_OUT, system)
     if args.json:
         print(json.dumps({"n8n": n8n, "backchannel": back}, indent=2, sort_keys=True))
     else:
@@ -1056,7 +1250,10 @@ def main(argv=None):
         print("backchannel latest_pass_rc=%s last_pass=%s latest=%s cleanup_failures=%s sync_ok=%s/%s" % (
             (back.get("last_pass") or {}).get("rc"), (back.get("last_pass") or {}).get("ts"),
             lr.get("end_ts"), lr.get("cleanup_failures"), lr.get("hold_sync_ok"), lr.get("hold_sync_fail")))
-        print("wrote %s and %s" % (N8N_OUT, BACK_OUT))
+        print("system apps=%s services=%s containers=%s events=%s errors=%s warnings=%s" % (
+            system["summary"]["apps"], system["summary"]["services"], system["summary"]["containers"],
+            system["summary"]["events"], system["summary"]["errors"], system["summary"]["warnings"]))
+        print("wrote %s, %s and %s" % (N8N_OUT, BACK_OUT, SYSTEM_OUT))
     return 0
 
 

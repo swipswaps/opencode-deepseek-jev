@@ -34,6 +34,8 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import WifiIcon from "@mui/icons-material/Wifi";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import MonitorHeartIcon from "@mui/icons-material/MonitorHeart";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import Overview from "./components/Overview.jsx";
@@ -45,6 +47,8 @@ const Settings = lazy(() => import("./components/Settings.jsx"));
 const Lineage = lazy(() => import("./components/Lineage.jsx"));
 const Network = lazy(() => import("./components/Network.jsx"));
 const N8n = lazy(() => import("./components/N8n.jsx"));
+const N8nEditor = lazy(() => import("./components/N8nEditor.jsx"));
+const System = lazy(() => import("./components/System.jsx"));
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
 import { useLive } from "./useLive.js";
@@ -52,7 +56,9 @@ import { useLive } from "./useLive.js";
 const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
   { id: "network", label: "Network", icon: <WifiIcon /> },
+  { id: "system", label: "System", icon: <MonitorHeartIcon /> },
   { id: "n8n", label: "n8n", icon: <AccountTreeIcon /> },
+  { id: "n8n-editor", label: "n8n Editor", icon: <OpenInNewIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
   { id: "sessions", label: "Sessions", icon: <StorageIcon /> },
   { id: "lineage", label: "Lineage", icon: <AccountTreeIcon /> },
@@ -236,7 +242,9 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
             )}
             {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
             {view === "network" && <Network />}
+            {view === "system" && <System />}
             {view === "n8n" && <N8n />}
+            {view === "n8n-editor" && <N8nEditor />}
             {view === "sessions" && <Sessions isMobile={isMobile} />}
             {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
             {view === "todos" && <Todos todos={live.todos} />}
