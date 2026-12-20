@@ -171,7 +171,13 @@ def restart_panel():
             except OSError:
                 pass
         if remaining:
-            time.sleep(1.0)
+            say("sent SIGTERM to remaining xfce4-panel; waiting")
+            for attempt in range(4):
+                if not panel_pids():
+                    break
+                if attempt == 1:
+                    say("old xfce4-panel still present after SIGTERM")
+                time.sleep(0.25)
         if panel_pids():
             return False, "old panel did not exit"
     return start_panel(env)
