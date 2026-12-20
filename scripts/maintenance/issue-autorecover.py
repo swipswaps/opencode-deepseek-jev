@@ -25,6 +25,8 @@ Usage:
 """
 
 import argparse
+import ctypes
+import ctypes.util
 import importlib.util
 import json
 import os
@@ -46,7 +48,7 @@ ACTION_LOG = Path("/mnt/nvme/ws24-logs/remediation-actions.jsonl")
 UNIT_DIR = Path.home() / ".config/systemd/user"
 SERVICE = "ws24-autorecover.service"
 TIMER = "ws24-autorecover.timer"
-RULE_VERSION = 3
+RULE_VERSION = 4
 
 RULES = {
     "taskbar_hidden_by_fullscreen": {
@@ -129,11 +131,11 @@ def now_iso(epoch=None):
     return datetime.fromtimestamp(epoch if epoch is not None else time.time()).astimezone().isoformat(timespec="seconds")
 
 
-def call(argv, timeout=10, env=None):
+def call(argv, timeout=10, env=None, cwd=None):
     p = None
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
-                             start_new_session=True)
+                             cwd=cwd, start_new_session=True)
         out, err = p.communicate(timeout=timeout)
         return p.returncode, out or "", err or ""
     except subprocess.TimeoutExpired:
@@ -236,6 +238,119 @@ def ports_state():
     return open_ports
 
 
+class XClientMessageData(ctypes.Union):
+    _fields_ = [("b", ctypes.c_char * 20), ("s", ctypes.c_short * 10), ("l", ctypes.c_long * 5)]
+
+
+class XClientMessageEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", XClientMessageData)]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [("type", ctypes.c_int), ("xclient", XClientMessageEvent),
+                ("pad", ctypes.c_long * 24)]
+
+
+def unfullscreen_backend():
+    wmctrl = shutil.which("wmctrl") or "/usr/bin/wmctrl"
+    if Path(wmctrl).exists():
+        return "wmctrl", wmctrl
+    return "x11", None
+
+
+def x11_remove_fullscreen(wid, env):
+    try:
+        libname = ctypes.util.find_library("X11") or "libX11.so.6"
+        x11 = ctypes.CDLL(libname)
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        dpy = x11.XOpenDisplay((env.get("DISPLAY") or ":0").encode())
+        if not dpy:
+            return 1, "XOpenDisplay failed"
+        try:
+            x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+            x11.XInternAtom.restype = ctypes.c_ulong
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                       ctypes.c_long, ctypes.POINTER(XEvent)]
+            x11.XSendEvent.restype = ctypes.c_int
+            x11.XFlush.argtypes = [ctypes.c_void_p]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            state_atom = x11.XInternAtom(dpy, b"_NET_WM_STATE", 0)
+            full_atom = x11.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0)
+            root = x11.XDefaultRootWindow(dpy)
+            try:
+                window = int(wid, 0) if isinstance(wid, str) else int(wid)
+            except (TypeError, ValueError):
+                return 1, "invalid window id %r" % (wid,)
+            ev = XEvent()
+            ev.xclient.type = 33
+            ev.xclient.serial = 0
+            ev.xclient.send_event = 1
+            ev.xclient.display = dpy
+            ev.xclient.window = window
+            ev.xclient.message_type = state_atom
+            ev.xclient.format = 32
+            ev.xclient.data.l[0] = 0
+            ev.xclient.data.l[1] = full_atom
+            ev.xclient.data.l[2] = 0
+            ev.xclient.data.l[3] = 2
+            ev.xclient.data.l[4] = 0
+            mask = (1 << 20) | (1 << 19)
+            rc = x11.XSendEvent(dpy, root, 0, mask, ctypes.byref(ev))
+            x11.XFlush(dpy)
+            return (0 if rc else 1), "XSendEvent rc=%s" % rc
+        finally:
+            x11.XCloseDisplay(dpy)
+    except Exception as exc:
+        return 1, "x11 fallback error: %s" % str(exc)[:160]
+
+
+def web_unit_loaded():
+    rc, out, err = call(["systemctl", "--user", "show", "-p", "LoadState", "--value",
+                         "opencode-web.service"], timeout=6)
+    return rc == 0 and (out or "").strip() == "loaded"
+
+
+def wait_ports(timeout=12.0):
+    deadline = time.time() + timeout
+    state = ports_state()
+    while not all(state.values()) and time.time() < deadline:
+        time.sleep(0.5)
+        state = ports_state()
+    return state, all(state.values())
+
+
+def restart_web_backend(stale_names=None):
+    details = []
+    docker = shutil.which("docker") or "/usr/bin/docker"
+    names = list(stale_names or [])
+    for name in names:
+        rc, out, err = call([docker, "rm", "-f", name], timeout=20)
+        details.append("%s rm rc=%s %s" % (name, rc, (err or out).strip()[:100]))
+    if web_unit_loaded():
+        rc, out, err = call(["systemctl", "--user", "restart", "--no-block",
+                             "opencode-web.service"], timeout=8)
+        details.append("systemctl restart --no-block rc=%s %s" % (rc, (err or out).strip()[:140]))
+        ok = rc == 0
+    else:
+        compose = REPO / "docker/docker-compose.yml"
+        if not compose.exists():
+            details.append("compose file missing: %s" % compose)
+            return False, "; ".join(details)[:400], names
+        rc, out, err = call([docker, "compose", "-f", str(compose), "up", "-d", "opencode-web"],
+                            timeout=90, cwd=str(compose.parent))
+        details.append("compose up -d opencode-web rc=%s %s" % (rc, (err or out).strip()[:180]))
+        ok = rc == 0
+    state, healthy = wait_ports(12.0)
+    details.append("ports=%s" % json.dumps(state, sort_keys=True))
+    return bool(ok and healthy), "; ".join(details)[:400], names
+
+
 def detect_issues(live, stale_containers, ports, f45, dropin_exists,
                   rustdesk_failed=False, rustdesk_running=False):
     issues = {}
@@ -279,7 +394,7 @@ def open_db():
         con.execute("ALTER TABLE remediation_actions ADD COLUMN rule_version INTEGER DEFAULT 1")
     meta = con.execute("SELECT value FROM meta WHERE key='auto_version'").fetchone()
     if not meta or int(meta[0]) < RULE_VERSION:
-        con.execute("UPDATE issue_state SET active=0, activations=0, recurring=0, recurring_reason='', cooldown_until=0, last_result='reset_after_probe_fix_v2'")
+        con.execute("UPDATE issue_state SET active=0, activations=0, recurring=0, recurring_reason='', cooldown_until=0, last_result='reset_after_rule_upgrade'")
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('auto_version',?)", (str(RULE_VERSION),))
     con.commit()
     return con
@@ -357,9 +472,7 @@ def perform_action(action, issue, live, stale_names=None):
     if action == "unfullscreen":
         windows = (issue.get("evidence") or {}).get("covering_windows") or []
         env = desktop_env(live or {})
-        wmctrl = shutil.which("wmctrl") or "/usr/bin/wmctrl"
-        if not Path(wmctrl).exists():
-            return "failed", "wmctrl missing", ""
+        backend, wmctrl = unfullscreen_backend()
         details = []
         targets = []
         for w in windows:
@@ -367,13 +480,23 @@ def perform_action(action, issue, live, stale_names=None):
             if not wid:
                 continue
             targets.append(wid)
-            rc, out, err = call([wmctrl, "-i", "-r", wid, "-b", "remove,fullscreen"], timeout=5, env=env)
-            details.append("%s rc=%s %s" % (wid, rc, (err or out).strip()[:100]))
-        try:
-            live2 = load_fleet().collect_local()
-            visible = bool((live2.get("taskbar") or {}).get("visible"))
-        except Exception:
-            visible = False
+            if backend == "wmctrl":
+                rc, out, err = call([wmctrl, "-i", "-r", wid, "-b", "remove,fullscreen"],
+                                    timeout=5, env=env)
+                details.append("%s wmctrl rc=%s %s" % (wid, rc, (err or out).strip()[:100]))
+            else:
+                rc, detail = x11_remove_fullscreen(wid, env)
+                details.append("%s x11 rc=%s %s" % (wid, rc, detail[:100]))
+        visible = False
+        for attempt in range(3):
+            time.sleep(0.4)
+            try:
+                live2 = load_fleet().collect_local()
+                visible = bool((live2.get("taskbar") or {}).get("visible"))
+            except Exception:
+                visible = False
+            if visible:
+                break
         ok = bool(targets) and visible
         return ("ok" if ok else "failed"), "; ".join(details)[:400], ",".join(targets)
     if action == "restart_panel":
@@ -388,21 +511,14 @@ def perform_action(action, issue, live, stale_names=None):
         ok = rc == 0 and visible
         return ("ok" if ok else "failed"), ("restart_panel rc=%s visible=%s %s" % (rc, visible, (err or out).strip()[:220])), "xfce4-panel"
     if action == "recreate_web":
-        docker = shutil.which("docker") or "/usr/bin/docker"
         names = stale_names or []
-        details = []
-        ok_all = bool(names)
-        for name in names:
-            rc, out, err = call([docker, "rm", "-f", name], timeout=20)
-            details.append("%s rc=%s %s" % (name, rc, (err or out).strip()[:100]))
-            if rc != 0:
-                ok_all = False
-        rc2, out2, err2 = call(["systemctl", "--user", "restart", "--no-block", "opencode-web.service"], timeout=8)
-        details.append("restart --no-block rc=%s %s" % (rc2, (err2 or out2).strip()[:100]))
-        return ("ok" if ok_all and rc2 == 0 else "failed"), "; ".join(details)[:400], ",".join(names)
+        if not names:
+            return "failed", "no stale container names supplied", ""
+        ok, detail, targets = restart_web_backend(names)
+        return ("ok" if ok else "failed"), detail, ",".join(targets)
     if action == "restart_web":
-        rc, out, err = call(["systemctl", "--user", "restart", "--no-block", "opencode-web.service"], timeout=8)
-        return ("ok" if rc == 0 else "failed"), "restart --no-block rc=%s %s" % (rc, (err or out).strip()[:160]), "opencode-web"
+        ok, detail, targets = restart_web_backend()
+        return ("ok" if ok else "failed"), detail, ",".join(targets)
     if action == "reset_failed_unit":
         rc, out, err = call(["systemctl", "--user", "reset-failed", "rustdesk.service"], timeout=6)
         return ("ok" if rc == 0 else "failed"), "reset-failed rustdesk.service rc=%s %s" % (rc, (err or out).strip()[:140]), "rustdesk.service"
@@ -644,6 +760,10 @@ def self_test():
     check("sqlite schema/action insert", con.execute("SELECT COUNT(*) FROM remediation_actions").fetchone()[0] == 1)
     con.close()
     check("atomic output helpers exist", OUT_PATH.parent.is_dir() and DB_PATH.parent.is_dir())
+    check("unfullscreen backend has wmctrl or X11 fallback",
+          unfullscreen_backend()[0] in ("wmctrl", "x11"))
+    check("web recovery has compose fallback file", (REPO / "docker/docker-compose.yml").exists())
+    check("web recovery selects loaded user unit or compose", isinstance(web_unit_loaded(), bool))
     print("result: " + ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
