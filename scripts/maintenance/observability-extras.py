@@ -1110,8 +1110,20 @@ def usb_storage_audit():
 
 
 def boot_capture_info():
-    raw = Path("/mnt/nvme/ws24-logs/kernel-console.log")
-    err = Path("/mnt/nvme/ws24-logs/kernel-capture-errors.log")
+    pairs = [
+        ("root", Path("/mnt/nvme/ws24-logs/kernel-console.log"),
+         Path("/mnt/nvme/ws24-logs/kernel-capture-errors.log")),
+        ("user", Path("/mnt/nvme/ws24-logs/kernel-console-user.log"),
+         Path("/mnt/nvme/ws24-logs/kernel-capture-errors-user.log")),
+    ]
+    existing = []
+    for mode, raw_path, err_path in pairs:
+        try:
+            mtime = raw_path.stat().st_mtime
+        except OSError:
+            mtime = -1.0
+        existing.append((mtime, mode, raw_path, err_path))
+    _, mode, raw, err = max(existing, key=lambda item: item[0])
     pstore = Path("/sys/module/efi_pstore/parameters/pstore_disable")
     try:
         pstore_disable = pstore.read_text(encoding="utf-8").strip()
@@ -1132,7 +1144,7 @@ def boot_capture_info():
             tail = [x.strip() for x in f.read().decode("utf-8", errors="replace").splitlines() if x.strip()][-8:]
     except OSError:
         pass
-    return {"raw": info(raw), "errors": info(err), "errors_tail": tail,
+    return {"raw": info(raw), "errors": info(err), "errors_tail": tail, "mode": mode,
             "pstore_disable": pstore_disable, "active": info(raw)["exists"]}
 
 

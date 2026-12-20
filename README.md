@@ -695,7 +695,7 @@ xfce4-panel with the live `SESSION_MANAGER`/display environment, and screen-size
 detection reads `_NET_DESKTOP_GEOMETRY` via `xprop` so a 1600px panel is not
 misclassified as missing. Status:
 `python3 scripts/maintenance/kernel-console-capture.py --status`. The System
-tab reads `boot_capture` and shows capture bytes/time, EFI pstore state, and
+tab reads the newest `boot_capture` file and shows capture bytes/time, EFI pstore state, and
 captured critical lines. One root command installs early boot coverage and does
 the snapshot/GRUB cleanup below:
 
