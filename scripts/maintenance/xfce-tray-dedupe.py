@@ -108,18 +108,25 @@ def set_ids(ids):
 
 def panel_env(pid=None):
     env = dict(os.environ)
-    try:
-        raw = Path("/proc/%s/environ" % pid).read_bytes() if pid else Path(
-            "/proc/1/environ").read_bytes()
+    sources = ["1"]
+    if pid:
+        sources.append(str(pid))
+    rc, out, err = run(["pgrep", "-x", "xfce4-session"], timeout=4)
+    sources.extend(line.strip() for line in (out or "").splitlines() if line.strip().isdigit())
+    keys = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+            "SESSION_MANAGER")
+    for source in sources:
+        try:
+            raw = Path("/proc/%s/environ" % source).read_bytes()
+        except OSError:
+            continue
         for pair in raw.split(b"\0"):
             if b"=" not in pair:
                 continue
             key, val = pair.split(b"=", 1)
             key_s = key.decode("utf-8", "replace")
-            if key_s in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+            if key_s in keys:
                 env[key_s] = val.decode("utf-8", "replace")
-    except OSError:
-        pass
     return env
 
 
@@ -150,8 +157,12 @@ def restart_panel():
     env = panel_env(pids[0] if pids else None)
     if pids:
         run(["xfce4-panel", "--quit"], timeout=10, env=env)
-        deadline = time.time() + 5.0
-        while time.time() < deadline and panel_pids():
+        say("waiting for old xfce4-panel process to exit")
+        for attempt in range(20):
+            if not panel_pids():
+                break
+            if attempt == 10:
+                say("still waiting for old xfce4-panel process")
             time.sleep(0.25)
         remaining = panel_pids()
         for pid in remaining:
@@ -280,6 +291,9 @@ def self_test():
     check("removes duplicate tray plugins", [pid for pid, _ in removed] == [6, 20, 21, 29])
     check("only one tray plugin remains",
           sum(1 for pid in kept if types.get(pid) in TRAY_TYPES) == 1)
+    env = panel_env()
+    check("panel env is a dict with DISPLAY when available",
+          isinstance(env, dict) and ("DISPLAY" in env or not Path("/proc/1/environ").exists()))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

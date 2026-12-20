@@ -149,8 +149,9 @@ def collect():
             pass
         con.close()
     # Kernel capture logs.
-    kernel_files = [CAPTURE_DIR / "kernel-capture-errors.log", CAPTURE_DIR / "kernel-console.log",
-                    CAPTURE_DIR / "kernel-console.log.1"]
+    kernel_files = [CAPTURE_DIR / name for name in (
+        "kernel-capture-errors.log", "kernel-console.log", "kernel-console.log.1",
+        "kernel-capture-errors-user.log", "kernel-console-user.log", "kernel-console-user.log.1")]
     for kf in kernel_files:
         if not kf.exists():
             continue

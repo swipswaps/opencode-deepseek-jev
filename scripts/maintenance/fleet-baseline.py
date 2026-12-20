@@ -133,6 +133,10 @@ def process_counts():
     return found
 
 def screen_size(env):
+    rc, out, err = run(["xprop", "-root", "_NET_DESKTOP_GEOMETRY"], timeout=4, env=env)
+    m = re.search(r"=\s*(\d+)\s*,\s*(\d+)", out or "")
+    if m:
+        return int(m.group(1)), int(m.group(2))
     rc, out, err = run(["wmctrl", "-d"], timeout=4, env=env)
     m = re.search(r"DG:\s*(\d+)x(\d+)", out or "")
     if m:

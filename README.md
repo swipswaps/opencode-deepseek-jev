@@ -684,10 +684,16 @@ internal NVMe SSD:
 - `/mnt/nvme/ws24-logs/kernel-console.log` — every kernel line (8 MB × 5 roll);
 - `/mnt/nvme/ws24-logs/kernel-capture-errors.log` — filtered Btrfs/sdb/sdc/USB
   reset/panic/OOM/watchdog lines, each line flushed and `fsync`ed (8 MB × 5).
+- The unprivileged user service writes separate `kernel-console-user.log` and
+  `kernel-capture-errors-user.log` files when the canonical log is root-owned or
+  no root capture service is installed.
 
 The user service `ws24-kernel-capture.service` is installed, enabled and active
 (it starts with `user@1000` because `Linger=yes`); it seeds the current boot's
-last 10,000 kernel lines on start and follows new lines. Status:
+last 10,000 kernel lines on start and follows new lines. Auto-recovery restarts
+xfce4-panel with the live `SESSION_MANAGER`/display environment, and screen-size
+detection reads `_NET_DESKTOP_GEOMETRY` via `xprop` so a 1600px panel is not
+misclassified as missing. Status:
 `python3 scripts/maintenance/kernel-console-capture.py --status`. The System
 tab reads `boot_capture` and shows capture bytes/time, EFI pstore state, and
 captured critical lines. One root command installs early boot coverage and does

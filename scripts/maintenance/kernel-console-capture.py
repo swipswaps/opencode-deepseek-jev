@@ -8,7 +8,8 @@ tails the current boot's kernel journal and appends every line to
 /mnt/nvme/ws24-logs/kernel-console.log (rotated) and filtered critical lines
 (Btrfs, sdb/sdc, USB reset, panic, OOM, watchdog) to
 /mnt/nvme/ws24-logs/kernel-capture-errors.log with fsync, so a failing root
-disk cannot erase the evidence.
+disk cannot erase the evidence. The unprivileged user service uses separate
+*-user.log files so it cannot conflict with a root-owned canonical log.
 
 Usage:
   python3 scripts/maintenance/kernel-console-capture.py --status
@@ -30,6 +31,8 @@ from pathlib import Path
 LOG_DIR = Path("/mnt/nvme/ws24-logs")
 RAW_NAME = "kernel-console.log"
 ERR_NAME = "kernel-capture-errors.log"
+USER_RAW_NAME = "kernel-console-user.log"
+USER_ERR_NAME = "kernel-capture-errors-user.log"
 MAX_BYTES = 8 * 1024 * 1024
 KEEP = 5
 SERVICE_NAME = "ws24-kernel-capture.service"
@@ -109,8 +112,15 @@ def _append(logdir, name, line, sync=False):
             os.fsync(f.fileno())
 
 
+def _names():
+    if os.geteuid() == 0:
+        return RAW_NAME, ERR_NAME
+    return USER_RAW_NAME, USER_ERR_NAME
+
+
 def _capture_loop(logdir):
-    _append(logdir, RAW_NAME, "=== ws24 kernel capture start %s ===" % time.strftime("%Y-%m-%dT%H:%M:%S%z"), True)
+    raw_name, err_name = _names()
+    _append(logdir, raw_name, "=== ws24 kernel capture start %s ===" % time.strftime("%Y-%m-%dT%H:%M:%S%z"), True)
     while not STOP:
         argv = ["journalctl", "-k", "-b", "-f", "-n", "10000", "--no-pager", "-o", "short-precise"]
         p = None
@@ -121,13 +131,13 @@ def _capture_loop(logdir):
                     line = line.rstrip("\n")
                     if not line:
                         continue
-                    _append(logdir, RAW_NAME, line)
+                    _append(logdir, raw_name, line)
                     if is_critical(line):
-                        _append(logdir, ERR_NAME, line, sync=True)
+                        _append(logdir, err_name, line, sync=True)
                     if STOP:
                         break
         except Exception as exc:
-            _append(logdir, RAW_NAME, "=== capture reader error: %s ===" % str(exc)[:160], True)
+            _append(logdir, raw_name, "=== capture reader error: %s ===" % str(exc)[:160], True)
         finally:
             if p is not None:
                 if p.poll() is None:
@@ -141,7 +151,7 @@ def _capture_loop(logdir):
                         pass
         if not STOP:
             rc = p.returncode if p is not None else "?"
-            _append(logdir, RAW_NAME, "=== kernel reader exited rc=%s; restarting ===" % rc, True)
+            _append(logdir, raw_name, "=== kernel reader exited rc=%s; restarting ===" % rc, True)
             time.sleep(2)
 
 
@@ -159,8 +169,9 @@ def _tail(path, limit=16):
 
 def status():
     logdir = _dir()
-    raw = logdir / RAW_NAME
-    err = logdir / ERR_NAME
+    raw_name, err_name = _names()
+    raw = logdir / raw_name
+    err = logdir / err_name
     pstore = Path("/sys/module/efi_pstore/parameters/pstore_disable")
     try:
         pstore_disable = pstore.read_text(encoding="utf-8").strip()
@@ -173,7 +184,8 @@ def status():
                     "mtime": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(st.st_mtime))}
         except OSError:
             return {"path": str(p), "exists": False, "bytes": 0, "mtime": None}
-    return {"log_dir": str(logdir), "raw": info(raw), "errors": info(err),
+    return {"log_dir": str(logdir), "mode": "root" if os.geteuid() == 0 else "user",
+            "raw": info(raw), "errors": info(err),
             "tail": _tail(err, 10), "pstore_disable": pstore_disable,
             "capture_active": bool(raw.exists() and raw.stat().st_size > 0)}
 
@@ -261,6 +273,7 @@ def self_test():
         check("ignored: " + line[:34], not is_critical(line))
     s = status()
     check("status shape", "raw" in s and "errors" in s and "pstore_disable" in s)
+    check("user/root filenames are separate", USER_RAW_NAME != RAW_NAME and USER_ERR_NAME != ERR_NAME)
     check("service renders unit", "ExecStart=" in _unit_text("/tmp/capture.py") and "Restart=always" in _unit_text("/tmp/capture.py"))
     print("result: " + ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
