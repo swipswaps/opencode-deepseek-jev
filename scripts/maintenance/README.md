@@ -101,6 +101,9 @@ python3 scripts/maintenance/memory-guard.py --plan
 sudo python3 scripts/maintenance/memory-guard.py --apply   # operator sudo required
 python3 scripts/maintenance/usb-uas-guard.py --plan
 sudo python3 scripts/maintenance/usb-uas-guard.py --apply   # operator sudo required; reboot afterward
+python3 scripts/maintenance/github-auth-sync.py --status    # check gh auth + branch drift (no secrets printed)
+python3 scripts/maintenance/github-auth-sync.py --login --web --push   # browser/device login, setup-git, push current branch
+python3 scripts/maintenance/github-auth-sync.py --login --token-file /path/gh-token --push
 python3 scripts/maintenance/repo-sync-activate.py --plan    # compare checkout with origin; show service activation plan
 python3 scripts/maintenance/repo-sync-activate.py --apply   # fast-forward clean checkout + install user capture/auto-recover services
 sudo python3 scripts/maintenance/repo-sync-activate.py --apply   # same plus root kernel-capture unit

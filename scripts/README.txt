@@ -83,6 +83,8 @@ read-only unless explicitly marked armed/recorded.
     # official dashboards under docker/n8n-observability/; never expose TCP/5678/19090/3001
     # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
     # off-root kernel capture status + one-shot root boot/snapshot housekeeping:
+    python3 scripts/maintenance/github-auth-sync.py --status     # gh auth/git state, redacted
+    python3 scripts/maintenance/github-auth-sync.py --login --web --push  # login + setup-git + push
     python3 scripts/maintenance/repo-sync-activate.py --plan     # checkout vs origin + service plan
     python3 scripts/maintenance/repo-sync-activate.py --apply    # sync clean checkout + activate user services
     sudo python3 scripts/maintenance/repo-sync-activate.py --apply  # also root capture unit
