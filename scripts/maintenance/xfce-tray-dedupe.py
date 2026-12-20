@@ -157,7 +157,7 @@ def restart_panel():
     env = panel_env(pids[0] if pids else None)
     if pids:
         run(["xfce4-panel", "--quit"], timeout=10, env=env)
-        say("waiting for old xfce4-panel process to exit")
+        say("progress: waiting for old xfce4-panel process to exit")
         for attempt in range(20):
             if not panel_pids():
                 break
@@ -171,7 +171,7 @@ def restart_panel():
             except OSError:
                 pass
         if remaining:
-            say("sent SIGTERM to remaining xfce4-panel; waiting")
+            say("progress: sent SIGTERM to remaining xfce4-panel; waiting")
             for attempt in range(4):
                 if not panel_pids():
                     break
