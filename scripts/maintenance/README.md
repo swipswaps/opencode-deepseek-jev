@@ -99,6 +99,22 @@ python3 scripts/maintenance/resource-gate.py --check
 python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
 python3 scripts/maintenance/memory-guard.py --plan
 sudo python3 scripts/maintenance/memory-guard.py --apply   # operator sudo required
+python3 scripts/maintenance/usb-uas-guard.py --plan
+sudo python3 scripts/maintenance/usb-uas-guard.py --apply   # operator sudo required; reboot afterward
+python3 scripts/maintenance/kernel-console-capture.py --status
+sudo python3 scripts/maintenance/boot-housekeeping.py --apply   # one-shot: root capture + old snapshots + GRUB cap/refresh
+sudo python3 scripts/maintenance/fstab-gvfs-show.py --apply    # show internal /mnt/nvme sda3 in Thunar (x-gvfs-show)
+python3 scripts/maintenance/f45-storage-helper.py --install-user-service  # unprivileged helper for :5099 F45 controls
+sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount  # add read-only fstab auto-mounts + Dolphin icons
+python3 scripts/maintenance/collect-error-evidence.py --build
+node scripts/maintenance/duckdb-error-index.mjs --build
+node scripts/maintenance/duckdb-error-index.mjs --search "btrfs sdb"   # ad-hoc DuckDB similarity (WASM startup ~7s)
+python3 scripts/maintenance/fleet-baseline.py --capture   # baseline all mesh nodes (desktop/taskbar/config/services)
+python3 scripts/maintenance/fleet-baseline.py --audit
+python3 scripts/maintenance/fleet-baseline.py --show
+python3 scripts/maintenance/issue-autorecover.py --once   # timer-driven safe recovery + solution_methods DB
+python3 scripts/maintenance/issue-autorecover.py --status
+python3 scripts/test-incident-explorer.py --self-test
 
 python3 scripts/maintenance/wifi-backchannel.py --plan
 python3 scripts/maintenance/wifi-backchannel.py --status
@@ -156,7 +172,8 @@ set -a; . ./.env.local; set +a
   Prometheus alert rules remain the alerting path; no Alertmanager receiver is
   configured yet. n8n DB is symlinked to `/mnt/nvme/n8n-data/database.sqlite`.
 - In-app n8n editor: `n8n-editor-proxy.service` binds `172.28.0.1:5679`
-  (Caddy-only allowlist), verifies dashboard Basic auth, strips the header, and
+  (Caddy-only allowlist `172.28.0.2`/`.3`, since Docker may reassign those on
+  container recreate), verifies dashboard Basic auth, strips the header, and
   relays HTTP/WebSocket to loopback n8n; Caddy routes `/n8n/*` + `/rest/*` and
   `/app/#n8n-editor` embeds `/n8n/` with Open-new-tab.
 - System view: `observability-extras.py` writes read-only `system.json` (apps/
@@ -172,6 +189,24 @@ set -a; . ./.env.local; set +a
   previous-boot System evidence implemented; memory-guard earlyoom policy
   applied by operator at 18:00 EDT (backup `/etc/default/earlyoom.bak-20261218T230030Z`,
   active PID 269448, NRestarts=0).
+- 2026-12-18 19:11/19:20 crash (kernel panic with sdb/sdc): root/home is on
+  external USB HDD ST1000LM035 behind JMicron JMS578 `152d:0578` using `uas`;
+  boot quirk only covered wrong ID `152d:0583`. `usb-uas-guard.py` stages
+  `usb-storage.quirks=152d:0578:u,152d:0583:u` in grub/modprobe/grubby and
+  blacklists unused `wl` (Realtek-only wifi; kernel taint warning). Operator
+  must run `sudo usb-uas-guard.py --apply` and reboot; System tab flags risk.
+  Post-crash, Docker left Caddy in a stale running-with-no-task state with no
+  port bindings; removing/recreating `opencode-caddy` and recreating
+  `opencode-deepseek-web` restored `:5099`/`:4096` (restart Docker or recreate
+  containers if this recurs after an unclean shutdown).
+- 2026-12-18 20:55–21:12 reboot failures: guard script `ADD_ARGS` dropped
+  `modprobe.blacklist=radeon` (left only `wl`), so boot loaded `radeon` alongside
+  `amdgpu`; attempt 2 stopped at 20:59:45 after early userspace, attempt 1 had
+  no kernel journal (3m10 gap). Boot 3 took 8m05 (containerd timeout/Docker
+  4m25 on USB root). Fixed script to always add/remove `radeon,wl`, self-test
+  guards it, and System flags `radeon loaded without blacklist`; operator must
+  re-run `sudo usb-uas-guard.py --apply` and reboot. UAS quirk itself worked
+  (Driver=usb-storage; `uas` may stay loaded unbound).
 
 ## Design notes
 

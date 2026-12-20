@@ -49,6 +49,7 @@ const Network = lazy(() => import("./components/Network.jsx"));
 const N8n = lazy(() => import("./components/N8n.jsx"));
 const N8nEditor = lazy(() => import("./components/N8nEditor.jsx"));
 const System = lazy(() => import("./components/System.jsx"));
+const IncidentExplorer = lazy(() => import("./components/IncidentExplorer.jsx"));
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
 import { useLive } from "./useLive.js";
@@ -57,6 +58,7 @@ const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
   { id: "network", label: "Network", icon: <WifiIcon /> },
   { id: "system", label: "System", icon: <MonitorHeartIcon /> },
+  { id: "evidence", label: "Incident Evidence", icon: <AccountTreeIcon /> },
   { id: "n8n", label: "n8n", icon: <AccountTreeIcon /> },
   { id: "n8n-editor", label: "n8n Editor", icon: <OpenInNewIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
@@ -116,8 +118,8 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
           display: "inline-flex",
           alignItems: "center",
           borderRadius: 1,
-          bgcolor: "primary.main",
-          color: "#0d1117",
+          bgcolor: "#1a7f37",
+          color: "#fff",
           fontWeight: 700,
           "&:focus": { left: 8 },
         }}
@@ -243,6 +245,7 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
             {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
             {view === "network" && <Network />}
             {view === "system" && <System />}
+            {view === "evidence" && <IncidentExplorer />}
             {view === "n8n" && <N8n />}
             {view === "n8n-editor" && <N8nEditor />}
             {view === "sessions" && <Sessions isMobile={isMobile} />}

@@ -13,7 +13,97 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Current state — 2026-12-18
+## Current state — 2026-12-20 (verified after controlled reboot)
+
+> **Canonical starting point.** The 2026-12-18 material below is retained as
+> historical detail. The latest durable handoff is
+> [`docs/HANDOFF-2026-12-20-ws24-root-home-migration.md`](docs/HANDOFF-2026-12-20-ws24-root-home-migration.md).
+
+### Verified state (2026-12-20 08:41–09:45 EST)
+
+- **Boot/storage:** ws24 is up on the controlled reboot (08:41). Kernel args
+  contain `usb-storage.quirks=152d:0578:u,152d:0583:u` and
+  `modprobe.blacklist=radeon,wl`; JMS578 is bound to `usb-storage` (UAS ignored)
+  with no `sdb`/`sdc`/Btrfs errors. Root/home remain on external USB HDD
+  `/dev/sdb3`; internal SATA SSD `/dev/sda3` holds Fedora 45
+  `root00`/`home00`/`@opencode`.
+- **Read-only Fedora 45 access:** `/mnt/f45-root` and `/mnt/f45-home` are
+  mounted `ro,nosuid,nodev,noexec,noatime`; `ws24-f45-readonly.service` enforces
+  `remount,bind,ro` after boot. The F45 root/home/Documents views are available
+  without booting it; no writes are made.
+- **Services/units:** `firewalld`, `containerd`, `docker`, `ws24-f45-readonly`,
+  `ws24-kernel-capture`, `n8n-metrics`, `n8n-editor-proxy`, auto-recovery timer
+  and observability timers are active; **system and user failed-unit lists are
+  empty**. `opencode-boot-recover.service` completed successfully at 08:47 after
+  the Docker/firewalld ordering fix. `opencode-caddy` and
+  `opencode-deepseek-web` are healthy; `:443`, `:4096`, `:5099` return expected
+  401 unauthenticated.
+- **Evidence/automation:** root capture writes
+  `/mnt/nvme/ws24-logs/kernel-console.log` (~4 MB; error file contains only USB
+  disconnect history). Auto-recovery v3 runs every 60s (probe classification
+  distinguishes definitive no-task errors from timeouts; root-required actions
+  are flagged, not auto-sudo); ledger
+  `/mnt/nvme/syswatch/remediation.db` has **16 solution methods, 5 auto-safe,
+  14 verified**, active issues **0**, recurring **0**. DuckDB-WASM error index:
+  **707 actionable clusters / 32 solutions / 7,084 occurrences** and 1,008
+  timeline buckets; `/app/#system` and `/app/#evidence` are live with
+  Playwright desktop/mobile tests passing.
+- **Fleet baseline:** `scripts/maintenance/fleet-baseline.py --audit` says ws24,
+  Lighthouse, and Darkhouse all **taskbar visible, findings none**; Laptop-new2
+  (`10.100.0.26`) is planned/offline. Baseline/audit files:
+  `/mnt/nvme/syswatch/fleet-baseline{,-audit}.json` and repo copies.
+- **Current telemetry (09:11):** `/api/system` errors **0**, warnings 15
+  historical; current resource flags none (load 6.55/4 CPU, IO full 26%, D-state
+  2, swap 3.16 GB, available RAM 2.86 GB). Historical 24h peaks and slow-start
+  warnings remain until their window ages out.
+- **Chat database audit:** canonical OpenCode store (`./scripts/db-path.sh`,
+  2.4 GiB): 209 sessions, 34,187 messages, 139,085 parts; recent-40 keyword
+  audit confirms operator intent around verification/commits/UX/no-timeout
+  evidence and migration. Aggregate evidence:
+  `docs/evidence/chat-db-audit-2026-12-20.json`,
+  `docs/evidence/chat-issue-audit-2026-12-20.json` (bounded
+  `issue-solutions.py`: 325 errors, 325 paired fixes, 18 signatures).
+
+### Outstanding / next unit
+
+- **Root/home migration to internal SSD is the remaining structural risk.**
+  `/dev/sdb3` is 930 GiB Btrfs with **280 GiB used / 644 GiB free**; `/dev/sda3`
+  is 221 GiB Btrfs with **42 GiB used / 176 GiB free**. A wholesale clone does
+  **not fit**; do not raw-`dd` or blindly send/receive. Recommended staged path
+  (full details, evidence, rollback in the handoff): backup/inventory first,
+  root-level size measurement, then either use the already-installed internal
+  **Fedora 45** as target with selective data migration (favored over EOL
+  Fedora 43), or Btrfs-native send/receive into new subvolumes with `/boot`/ESP,
+  fstab, initramfs, GRUB, and UEFI validation. Keep the USB disk and old
+  subvolumes untouched as rollback.
+- **Other backlog:** schedule DuckDB index rebuild/solution-outcome feedback,
+  fleet-wide audit/recovery hardening, reduce USB boot latency (Docker startup
+  was still slow; 6 Caddy startup 502s occurred before ready, 0 after), and
+  validate or explicitly accept pstore disabled. Auto-recovery is local to ws24;
+  Lighthouse/Darkhouse have baseline audit only.
+- **Handoff documents:** latest is
+  [`docs/HANDOFF-2026-12-20-ws24-root-home-migration.md`](docs/HANDOFF-2026-12-20-ws24-root-home-migration.md);
+  current verified measurements, both senses of “outstanding” (residual defects
+  and queued work), migration options, rollback, and references are recorded
+  there.
+
+### Root/home migration references (researched 2026-12-20)
+
+- Btrfs official docs: [Subvolumes](https://btrfs.readthedocs.io/en/latest/Subvolumes.html),
+  [btrfs-send](https://btrfs.readthedocs.io/en/latest/btrfs-send.html),
+  [mount options](https://btrfs.readthedocs.io/en/latest/ch-mount-options.html).
+- systemd: [systemd.mount](https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html),
+  [systemd-fstab-generator](https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html).
+- Fedora Discussion: [relocating root/boot to NVMe and GRUB/initramfs update](https://discussion.fedoraproject.org/t/system-wont-boot-after-new-kernel-installed-previously-relocated-to-new-disc/105080),
+  [cloning drive to SSD](https://discussion.fedoraproject.org/t/cloning-drive-to-new-ssd/87729),
+  [migrating Btrfs /home to a dedicated drive](https://discussion.fedoraproject.org/t/upgrading-btrfs-home-mount-with-dedicated-drive/70749).
+- Popular community code: [layout-scripts/btrfs-layout-script](https://github.com/layout-scripts/btrfs-layout-script)
+  (space checks, fstab validation, GRUB default-subvolume pitfalls, confirmation
+  gates) and [Btrfs Assistant](https://github.com/garuda-linux/btrfs-assistant)
+  / [GitLab](https://gitlab.com/btrfs-assistant/btrfs-assistant) (subvolume and
+  snapshot restore/rollback).
+
+## State — 2026-12-18 (historical detail)
 
 > **New here?** Use [Current state — How to use](#how-to-use) below for the canonical read-only start path, bounded backchannel procedure, and n8n monitoring guide. Older "How to use" sections are historical snapshots.
 
@@ -171,11 +261,14 @@ README title names the stack; this line supplies the expansion that
     (`N8N_METRICS=true`, `N8N_PATH=/n8n/`, `127.0.0.1:5678`); health/readiness/
     metrics 200 and UI shows `editor listening (loopback)`. DB is symlinked to
     `/mnt/nvme/n8n-data/database.sqlite` (backup `~/.n8n/database.sqlite.pre-nvme-20261218T145645Z`);
-    workflows 14/9 active; default n8n retention pruned 2025 execution rows
-    (current count 0; earlier snapshot had 79). Internal Prometheus/Grafana
-    (14 official dashboards + alert rules) run loopback-only; the approved
-    `@nonagenticai/n8n-nodes-observability@0.2.3` add-on is installed and
-    `/app/#n8n-editor` opens the editor through the authenticated bridge.
+    workflows 15/10 active; default n8n retention pruned old 2025 execution rows.
+    Internal Prometheus/Grafana (14 official dashboards + alert rules) run
+    loopback-only; the approved `@nonagenticai/n8n-nodes-observability@0.2.3`
+    add-on is installed and `/app/#n8n-editor` opens the editor through the
+    authenticated bridge. Active workflow `IQAW6WPIPXmp6yA8` (Network page
+    watch) runs every 5 min against `backchannel.json` and writes
+    `data/observability/backchannel-n8n-report.md`; template at
+    `docker/n8n-observability/workflows/network-page-watch.json`.
 - **Fallback/backchannel:** all fallback timers are **inactive/disabled**; no
   `mesh-direct-*` or `wifi-backchannel-*` profiles/processes/open AP remain.
   Backchannel is validated on-demand only; WPA2/WPA3 AP hardware is still needed
@@ -400,7 +493,9 @@ the monitor.
 
 - **n8n inside the app:** `scripts/maintenance/n8n-editor-proxy.py` and
   `n8n-editor-proxy.service` add a host-side bridge on Docker gateway
-  `172.28.0.1:5679`; only Caddy (`172.28.0.2`) may connect. The bridge requires
+  `172.28.0.1:5679`; only Caddy's compose-network IPs (`172.28.0.2`/`.3`,
+  since Docker may reassign `.2` vs `.3` when containers are recreated) may
+  connect. The bridge requires
   the dashboard HTTP Basic auth, strips that Basic header, and relays HTTP +
   WebSocket to loopback n8n. `n8n-metrics.service` sets `N8N_PATH=/n8n/`; Caddy
   maps `/n8n/*` (path stripped) and `/rest/*` to the bridge; `/app/#n8n-editor`
@@ -420,7 +515,15 @@ the monitor.
   SQLite backup + integrity check, symlink, and service restart; backup
   `~/.n8n/database.sqlite.pre-nvme-20261218T145645Z`. WAL/SHM are on NVMe.
   Starting n8n applied default retention and pruned the old 2025 execution rows
-  (workflows remain 14/9 active; current DB execution count 0).
+  (workflows 15/10 active; current executions come from the Network page watch
+  workflow).
+- **Network page watch workflow:** active workflow `IQAW6WPIPXmp6yA8`
+  (“Network page watch — backchannel & resource flags”) runs every 5 minutes,
+  reads `data/observability/backchannel.json`, evaluates the same resource/
+  storage/stale-peer flags as `/app/#network`, writes
+  `data/observability/backchannel-n8n-report.md`, and routes to Alert/Healthy
+  branches. Manual execution `80` succeeded. Template:
+  `docker/n8n-observability/workflows/network-page-watch.json`.
 - **NetworkManager taskbar icon repaired:** `network-manager-applet-1.36.0` was
   installed with valid autostart, but `nm-applet` was absent and `host-autoheal`
   had an open circuit after repeated failed starts; `.xsession-errors` showed a
@@ -437,12 +540,511 @@ the monitor.
   `/api/system` serves it. Shows apps/processes (nm-applet, XFCE, OpenCode),
   system/user services/timers, Docker containers, ws24 resources/storage, and
   deduplicated recent journal warnings/errors + lifecycle/autoheal/resource/
-  storage state issues (secrets redacted); links to Network and n8n Editor, with
+  storage state issues (secrets redacted), plus **USB root-disk driver/quirk
+  and `wl` blacklist state**; links to Network and n8n Editor, with
   a loopback SSH-tunnel note for Grafana/Prometheus. No actions/auto-kill. Latest
   live sample: 4 apps (all healthy), 14 services, 8 containers, 27 deduped events
   (5 errors/22 warnings); nm-applet running/ok.
 - **Verification:** executor self-tests, updated Playwright Network/n8n/System/
   n8n-Editor desktop+mobile, `readme-audit`, and service/loopback checks pass.
+
+### Crash incident — 2026-12-18 19:11/19:20 (kernel panic, sdb/sdc)
+
+**Root cause identified:** ws24's root and `/home` filesystems are on the
+external 1 TB USB HDD `/dev/sdb3` (Seagate ST1000LM035 behind a JMicron JMS578
+bridge, USB ID **`152d:0578`**). The kernel is binding the **`uas`** driver
+(`lsusb -t`: `Driver=uas`), while the boot quirk in `/proc/cmdline`,
+`/etc/default/grub`, and `/etc/modprobe.d/99-jms583.conf` covers only the wrong
+ID **`152d:0583`**. Under load, JMS578/UAS resets can drop/re-enumerate the root
+disk (`sdb` errors followed by `sdc` registration while old `sdb` remains),
+which loses `/`/`/home` and causes the observed kernel panic. The panic text was
+not persisted because the journal and root FS are on that same failing USB
+disk; `/sys/fs/pstore` was empty.
+
+**What was happening before the crash:** the 19:12–19:20 boot (`-1`) showed a
+boot-time **I/O storm** on the root/home USB HDD: PSI `io_full` 40–88%,
+D-state 10–31, load1 10–21, while available RAM stayed 5–6.7 GB (swap 0) — not
+a memory/OOM event. n8n was starting 10 active workflows and Docker/Postgres
+recovery was running when the journal stopped at 19:20:10 (last syswatch
+19:20:41); current boot starts 19:23:35. The earlier 16:00 crash was a separate
+memory/zram thrash incident. The 17:49–19:11 boot was calm at its last samples
+(load1 ~9, available RAM ~2.3 GB, IO ~2–7%) and stopped at 19:11:11 before the
+19:12:58 unclean boot.
+
+**Also found (secondary):** the unused proprietary Broadcom `wl` module loads
+on every boot (`refcount 0`), taints the kernel and logs an unpatched-return-
+thunk/security-mitigations warning. ws24 has only Realtek wireless hardware, so
+it should be blacklisted.
+
+**Staged fix (requires operator sudo + reboot; never unbind the live root
+disk):**
+
+```bash
+python3 scripts/maintenance/usb-uas-guard.py --plan
+sudo python3 scripts/maintenance/usb-uas-guard.py --apply
+# reboot, then verify:
+grep -o 'usb-storage.quirks=[^ ]*' /proc/cmdline   # expect 152d:0578:u,152d:0583:u
+lsusb -t     # expect Mass Storage Driver=usb-storage at 5000M, not Driver=uas
+lsusb | grep -i '152d:0578'                        # JMicron JMS578 still attached
+lsmod | grep -E '^wl |^radeon '                    # expect neither wl nor radeon loaded
+grep -o 'modprobe.blacklist=[^ ]*' /proc/cmdline   # expect modprobe.blacklist=radeon,wl
+```
+
+Note: the `uas` module can remain loaded with refcount 0 even when the disk is
+correctly bound to `usb-storage`; verify the binding with `lsusb -t`, not module
+absence.
+
+The script backs up `/etc/default/grub` and updates all grubby kernel entries
+plus `/etc/modprobe.d/99-jms578-uas.conf`, and blacklists `wl`. The System tab
+now flags both risks (`USB root disk 152d:0578 via uas · quirk missing` and
+`wl loaded`); staged status is read-only evidence until the reboot. Structural
+long-term option: move root/home off the USB HDD onto the internal SATA SSD
+`/dev/sda` (currently `/mnt/nvme`/Postgres).
+
+**Post-crash access-plane note:** on this unclean boot Docker reported the old
+Caddy container as `running` with no containerd task and empty
+`NetworkSettings.Ports` (so `:5099` refused connections even though `docker ps`
+showed the port mapping). Removing/recreating `opencode-caddy` and recreating
+`opencode-deepseek-web` restored `:5099`/`:4096`. The recreated Caddy received
+compose IP `172.28.0.3` while the bridge allowlist had only `.2`, causing
+transient `/n8n/` 502s; `n8n-editor-proxy.py` now allows Caddy `.2` and `.3`
+and `/n8n/` returns 200. System/Network Playwright then passed. If Caddy/Docker
+staleness recurs after an unclean shutdown, restart Docker or
+recreate the caddy/web containers before assuming the dashboard app is broken.
+
+### Reboot regression — 2026-12-18 20:55–21:12 (two failed reboots)
+
+**Trigger:** `sudo python3 scripts/maintenance/usb-uas-guard.py --apply` ran at
+20:54:57, then a clean shutdown/reboot at 20:55:55 (journal stopped 20:56:01).
+
+**What the logs prove:**
+
+- **Attempt 1 (20:56–20:59):** no kernel/journal entries exist between the
+  clean shutdown end at 20:56:01 and kernel start at 20:59:11 (3m10 gap); the
+  machine did not write a boot ID or UTMP entry for that interval.
+- **Attempt 2 (20:59:11–20:59:45):** kernel and initrd reached early userspace
+  (`sdb` root mounted, `UAS is ignored … using usb-storage instead`, `/mnt/nvme`
+  mounted, `journal-flush` done), then logs stop abruptly at **20:59:45.526**
+  with no shutdown, no panic record, no unit failure, and no pstore (empty);
+  next boot starts 21:04:23. `clocksource: Watchdog remote CPU 3 read timed
+  out` appeared once at 20:59:12 in this boot only. The final cause of the
+  34s cutoff is not provable from persisted logs (hard hang vs watchdog/hardware
+  reset vs forced power cycle).
+- **Boot 3 (21:04:23, current):** succeeds, but takes **8m05s to graphical**
+  (`systemd-analyze`: `docker.service` 4m25 due a `containerd` start timeout +
+  stale sandbox cleanup, `opencode-boot-recover` 1m05, USB block-device units
+  42.8s). Not a panic; very slow boot on the USB root HDD after unclean shutdown.
+
+**Confirmed regression in our guard script:** `ADD_ARGS` used
+`modprobe.blacklist=wl`, while `render_grub()` wrote `radeon,wl`. Grubby's
+`--update-kernel=ALL` removed `modprobe.blacklist=radeon` and applied only
+`modprobe.blacklist=wl`; current `/proc/cmdline` and `/etc/default/grub` lack
+`radeon`, and current `lsmod` shows `radeon` loaded alongside `amdgpu` (boot 0
+kernel log: `[drm] radeon kernel modesetting enabled.`). This GPU-driver probe
+race is the strongest software suspect for the early-boot freeze on attempt 2
+(boot -1 stops just before GPU initialization; boot 3 happens to survive it).
+It is **not** the UAS fix: the quirk worked (`Driver=usb-storage`, no sdb/sdc
+errors), and `wl` stayed unloaded.
+
+**Fixed in repo:** `usb-uas-guard.py` now uses
+`modprobe.blacklist=radeon,wl` in `ADD_ARGS`, removes stale
+`modprobe.blacklist=wl`/`radeon` entries, and its `--self-test` guards both.
+The collector/System tab now also warns when `radeon` is loaded without the
+blacklist.
+
+**Operator repair (requires sudo + reboot):**
+
+```bash
+python3 scripts/maintenance/usb-uas-guard.py --plan
+sudo python3 scripts/maintenance/usb-uas-guard.py --apply
+# after reboot verify:
+grep -o 'usb-storage.quirks=[^ ]*' /proc/cmdline   # 152d:0578:u,152d:0583:u
+grep -o 'modprobe.blacklist=[^ ]*' /proc/cmdline   # modprobe.blacklist=radeon,wl
+lsusb -t | grep 'Mass Storage'                     # Driver=usb-storage
+lsmod | grep -E '^wl |^radeon '                    # no output
+```
+
+**Secondary contributors to slow/failed-looking boots:** root/home and Docker
+data remain on the external USB HDD; after an unclean shutdown `containerd`
+timed out once and Docker took 4m25 to load/clean stale containers (boot 3).
+A clean boot can still take minutes until root/home is moved to the internal
+SATA SSD `/dev/sda3` (currently `/mnt/nvme`). `nmb.service` (Samba) also fails
+after 45s but is unrelated to boot completion. If the pre-kernel 3m10 black
+gap or the early-boot hard cutoff recurs after the radeon blacklist is restored,
+capture a console photo/serial log and check whether the hardware watchdog
+(`sp5100_tco`, 60s heartbeat) or the JMS578/USB root is resetting.
+
+### Off-root boot evidence capture — implemented 2026-12-18
+
+The root/home disk is also the journal disk, so when `/dev/sdb3`/Btrfs fails,
+journald cannot persist the errors. `scripts/maintenance/kernel-console-capture.py`
+now tails the current boot's kernel journal and writes off-root evidence to the
+internal NVMe SSD:
+
+- `/mnt/nvme/ws24-logs/kernel-console.log` — every kernel line (8 MB × 5 roll);
+- `/mnt/nvme/ws24-logs/kernel-capture-errors.log` — filtered Btrfs/sdb/sdc/USB
+  reset/panic/OOM/watchdog lines, each line flushed and `fsync`ed (8 MB × 5).
+
+The user service `ws24-kernel-capture.service` is installed, enabled and active
+(it starts with `user@1000` because `Linger=yes`); it seeds the current boot's
+last 10,000 kernel lines on start and follows new lines. Status:
+`python3 scripts/maintenance/kernel-console-capture.py --status`. The System
+tab reads `boot_capture` and shows capture bytes/time, EFI pstore state, and
+captured critical lines. One root command installs early boot coverage and does
+the snapshot/GRUB cleanup below:
+
+```bash
+sudo python3 scripts/maintenance/boot-housekeeping.py --apply
+# read-only preview (optional): python3 scripts/maintenance/boot-housekeeping.py --plan
+```
+
+`efi_pstore` remains disabled by design (`pstore_disable=Y`,
+`CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE=y`); enabling it needs a firmware test
+and kernel argument, so the NVMe capture is the reliable path.
+
+### Fedora 45 internal SSD access — hybrid read-only mounts + dashboard controls
+
+Chosen after reviewing options (dashboard helper, auto-mount, hybrid, script
+only): **hybrid**. Persistent read-only `/etc/fstab` entries give zero-prompt
+Dolphin visibility at boot (`Fedora45-Root`, `Fedora45-Home`), while the
+System tab card in `/app/#system` shows live mount state and offers
+root-password-protected Mount/Unmount controls. No Cockpit or extra web admin
+daemon is installed.
+
+Design references: Cockpit's unprivileged-web/narrow-privilege boundary
+(https://cockpit-project.org/blog/is-cockpit-secure.html), sudo stdin password
+semantics and argv/history warnings
+(https://www.baeldung.com/linux/sudo-non-interactive-mode), systemd.mount
+fstab/unit guidance
+(https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html),
+and Btrfs `subvol=`/mount hardening options
+(https://btrfs.readthedocs.io/en/latest/ch-mount-options.html).
+
+Implementation:
+
+- `scripts/maintenance/f45-storage-helper.py` — unprivileged owner user service
+  `ws24-f45-storage.service` bound to `172.28.0.1:5680`, source allowlist +
+  dashboard Basic auth + same-origin CSRF gate + failed-auth rate limit, fixed
+  targets only (`root00` → `/mnt/f45-root`, `home00` → `/mnt/f45-home`),
+  `ro,nosuid,nodev,noexec,noatime`. Root password travels only in the POST body
+  to the helper, then via stdin to `sudo -S -p '' -k --` (never argv/env/URL/
+  logs/storage); actions audit without passwords to
+  `/mnt/nvme/ws24-logs/f45-storage-audit.log`.
+- `--install-automount` (one root command) backs up `/etc/fstab`, adds
+  idempotent `UUID=b481…` lines with `x-gvfs-show,x-gvfs-name=Fedora45-Root/Home`
+  and `nofail`, runs `systemctl daemon-reload`, starts the generated mount
+  units, writes/enables `ws24-f45-readonly.service`, and verifies per-mount
+  read-only state. Btrfs applies mount options to the first subvolume mount
+  (`/mnt/nvme` is already rw), so sibling `ro` fstab options alone are ignored;
+  the boot oneshot and root actions enforce `mount -o remount,bind,ro,nosuid,
+  nodev,noexec` on the two target mountpoints. It refuses conflicting existing
+  fstab entries.
+- `/app/#system` has **Fedora 45 internal SSD (sda3)**: status chips, paths,
+  auto-mount count, Mount/Unmount buttons, and a password `type=password`
+  dialog. Passwords are cleared on close/success and never rendered in the DOM
+  outside the dialog.
+- Playwright: `scripts/test-f45-mount-ui.py` verifies desktop+mobile card,
+  modal, Cancel, empty-submit disabled, mocked wrong-password error keeping the
+  dialog open, mocked success closing dialog and updating mounted/read-only
+  state, and no page overflow. Real helper status and real dashboard-proxy
+  wrong-password 403 were also verified.
+
+The first `--install-automount` run added the fstab entries and mounted both
+subvolumes rw; the read-only boot service then bind-remounted both to ro, but
+our verification parser read Btrfs *superblock* options (`rw`) instead of the
+mountinfo *per-mount* options (`ro,nosuid,nodev,noexec,noatime`), so it
+reported a false failure. The mounts are now verified read-only
+(`findmnt`: `ro,nosuid,nodev,noexec,noatime`; `/mnt/nvme` stays rw). The parser
+is fixed to read per-mount options; rerun the idempotent command once to clear
+the failed oneshot state and confirm PASS:
+
+```bash
+sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount
+```
+
+The helper user service and dashboard controls are installed/active; no
+Cockpit is installed or running.
+
+### Fleet taskbar/desktop baseline — 2026-12-19 19:58
+
+**ws24 taskbar “disappearance” root cause:** the taskbar was never removed
+or crashed. `xfce4-panel` PID 8145 was running and top panel window
+`0x00e00003` was a viewable `1280x27` dock at `0,0` with
+`_NET_WM_STRUT_PARTIAL` reserving the 27px workarea. The active
+`xfce4-terminal` window `0x03400003` had `_NET_WM_STATE_FULLSCREEN` and
+geometry `1280x720` at `0,0`, covering the panel. `xfce4-panel.xml` hash
+`dd9d75f860ea` and its top-panel plugin list were intact; the second config
+panel is a 1%-wide autohide panel whose windows sit off-screen by config.
+Fix applied live: `wmctrl -i -r 0x03400003 -b remove,fullscreen`; the terminal
+returned to `817x551` at `10,85`, panel `0x00e00003` is visible/above in the
+stack, and audit reports zero findings for ws24. Screenshot:
+`/tmp/opencode/ws24-desktop-after-fix.png`.
+
+**Baseline all nodes:** `scripts/maintenance/fleet-baseline.py` captures each
+node locally (ws24) and over SSH (`owner@mesh_ip`, BatchMode, 7s connect) for
+Lighthouse `10.100.0.1`, Darkhouse `10.100.0.25`, and records planned
+Laptop-new2 `10.100.0.26` as offline/reserved. Stored at
+`/mnt/nvme/syswatch/fleet-baseline.json` plus repo copy
+`data/observability/fleet-baseline.json`.
+
+Each baseline records: hostname/user/OS/kernel/arch/CPUs/memory/Uptime;
+desktop session/display/screen; XFCE panel XML sha256 + panels/geometry/
+plugin-IDs/types; primary top-panel geometry/strut; package versions
+(`xfce4-panel`, `xfwm4`, `xfce4-session`, `xfce4-terminal`,
+`network-manager-applet`, `xfce4-power-manager`); autostart entries; core
+services; failed units; network addresses/default route; root filesystem.
+Remote collection uses `wmctrl` where present and falls back to
+`xprop` + `libX11` ctypes geometry for Darkhouse (no wmctrl/xwininfo installed).
+
+Commands:
+
+```bash
+python3 scripts/maintenance/fleet-baseline.py --capture   # establish/snapshot baseline
+python3 scripts/maintenance/fleet-baseline.py --audit     # compare live vs baseline; writes audit JSON
+python3 scripts/maintenance/fleet-baseline.py --show      # compact baseline table
+python3 scripts/maintenance/fleet-baseline.py --self-test
+```
+
+Audit results (2026-12-19 19:58): ws24 visible — no findings; Lighthouse
+visible — no findings (Fedora 43 KDE base, XFCE session, panel hash
+`886585963a93`); Darkhouse visible=False with `hidden_by_fullscreen` warning
+(active Firefox fullscreen browser/Tubi; panel process exists, not missing);
+Laptop-new2 planned. Errors=0; audit saved at
+`/mnt/nvme/syswatch/fleet-baseline-audit.json` and repo copy
+`data/observability/fleet-baseline-audit.json`. The baseline distinguishes
+`panel_process_missing` / `panel_window_missing` from
+`hidden_by_fullscreen` and flags panel config/plugin/package/autostart/
+service drift. Re-run `--capture` only after intentional configuration or
+package changes.
+
+### Post-reboot verification — 2026-12-20 08:41–09:11
+
+Controlled reboot at 08:39–08:41 succeeded with all persisted fixes active:
+
+- **Boot/kernel/storage:** `/proc/cmdline` has `usb-storage.quirks=152d:0578:u,152d:0583:u` and `modprobe.blacklist=radeon,wl`; JMS578 reports `UAS is ignored ... using usb-storage`, `Quirks match for vid 152d pid 0578`, `usb-storage` driver, only normal sdb/Btrfs mount lines (no sdb/sdc errors); `/mnt/f45-root` and `/mnt/f45-home` mounted `ro,nosuid,nodev,noexec,noatime`; root capture log on NVMe updated (4.0 MB).
+- **Services/order:** `firewalld`, `containerd`, `docker` active; **system failed units 0**; `opencode-boot-recover.service` now **finished successfully** at 08:47; user failed units **0**. No ordering-cycle error. Caddy/web containers healthy; `:5099/:4096` return expected 401; last-5m Caddy 502/DNS timeouts **0** (6 errors occurred only during 08:43–08:47 startup before web was ready).
+- **Automation v3:** auto-recover regression fixed: taskbar panel restart now waits 3s before re-probe (so late-mapped xfce4-panel is not marked failed); RustDesk Flatpak wrapper rule resets stale failed state when RustDesk already runs; `rule_version=3` migration reset false recurring state. Ledger: **16 methods, 5 auto-safe, 14 verified**; active issues 0; recurring 0; timer active every 60s.
+- **Fleet baseline audit:** ws24, Lighthouse, Darkhouse all **taskbar visible, findings none**; Laptop-new2 planned/offline; errors 0. Darkhouse fullscreen warning cleared.
+- **Fresh telemetry (09:11):** System errors 0, warnings 15 (historical 24h peaks + slow-start evidence); current resource flags none: load 6.55/4=1.64 per CPU, IO 26.1%, D-state 2, swap 3.16 GB (42%), available RAM 2.86 GB. n8n 15 workflows/10 active, executions 369 (367 ok/2 err).
+- Playwright System and Incident Evidence desktop/mobile remain PASS; solution index rebuilt to 707 actionable clusters / 32 solutions / 7,084 occurrences.
+
+Residual: root/home still on the USB HDD (structural latency/panic risk; migration planning is the next major option); historical warnings remain until their 24h window ages out.
+
+### System page issue resolution — 2026-12-19 20:50–21:02
+
+Resolved the live System-page errors and the automation regression:
+
+- **Auto-recovery false positive fixed:** `docker top` timeout/daemon errors
+  (rc=124/broken pipe) had been misclassified as stale containers, causing the
+  30s recovery timer to delete healthy Caddy/web and trigger 502s. v2 probe
+  classification only treats a definitive daemon message (`no containerd Task
+  set`/`not running`) as stale; timeouts/unknown errors are inconclusive. Added
+  `rule_version=2`/meta migration; old v1 actions are retained in history but
+  ignored for cooldown/recurrence, and affected issue state reset. Timer is now
+  60s (`ws24-autorecover.timer`); latest run active issues 0, recurring 0,
+  errors 0. Docker ps timeout raised to 12s, top probe to 8s.
+- **Caddy 502 under load fixed:** all three `reverse_proxy opencode-web:*`
+  blocks now set `transport http { dial_timeout 15s }`; `caddy validate` passes
+  and reload applied. Root cause was `dial tcp: lookup opencode-web: i/o timeout`
+  (3s DNS timeout while host load peaked), not the web container: direct
+  `opencode-deepseek-web` was healthy and Caddy→web returned 401. Endpoints
+  `:443/:4096/:5099` now return expected 401 unauthenticated; Caddy recent 502
+  count 0.
+- **Stale lifecycle errors cleared:** `_lifecycle_events` only surfaces
+  `container-unhealthy` flags if that container is present and still unhealthy;
+  removed `litellm-db` and now-healthy `opencode-deepseek-web` errors vanish.
+- **Historical vs current resources:** current state drives critical severity;
+  24h peaks/mins that have recovered are labeled `*_peak/*_max/*_min` warnings
+  with “not current” text. Current remaining warning is swap 58.5%; current IO
+  ~13.5%, D-state 0, historical peaks retained as warnings.
+- **Journal noise filtered:** kauditd suppressed counts, logind session-ID
+  repeats, filter_IN/martian/header noise and clipboard_daemon restart spam are
+  not counted as System errors/warnings.
+- `rustdesk.service` failed state reset (user failed units now 0). `firewalld`
+  remains inactive this boot (root start needed; ordering drop-in already fixed
+  for next boot). `opencode-boot-recover.service` remains the lone failed
+  system unit from boot (root/maintenance recovery, pre-existing).
+
+Current `/api/system`: **errors 0, warnings 13** (all historical/noisy/slow-start
+warnings), apps/services/containers healthy; remediation active/recurring 0;
+Playwright system + evidence desktop/mobile remain PASS.
+
+### Automated recovery, solution-method ledger & recurring flags (2026-12-19 20:25)
+
+`scripts/maintenance/issue-autorecover.py` now runs as the owner user timer
+`ws24-autorecover.timer` (every 30s; `ws24-autorecover.service` oneshot,
+`Nice=10`), with no root/sudo. It detects and acts on:
+
+| Issue code | Auto-safe action | Handler |
+|---|---|---|
+| `taskbar_hidden_by_fullscreen` | `wmctrl -i -r <id> -b remove,fullscreen` then re-verify panel visible | bounded, cooldown 60s, max 3/h |
+| `taskbar_panel_missing` | `xfce-tray-dedupe.py --restart-panel` then verify | 60s, 3/h |
+| `stale_runtime_containers` | remove only stale `opencode-caddy`/`opencode-deepseek-web` (no containerd Task), then `systemctl --user restart --no-block opencode-web.service` | 120s, 3/h |
+| `opencode_web_down` | when ports 4096/5099 both closed and no stale issue, restart `opencode-web.service --no-block` | 180s, 2/h |
+| `f45_mounts_writable` | **flag operator/root**; stores method; never auto-sudo | solution `f45-readonly` |
+| `docker_order_dropin_present` | **flag operator/root**; stores method; never auto-sudo | solution `docker-order-cycle` |
+
+**Persistence:** SQLite `/mnt/nvme/syswatch/remediation.db` holds
+`solution_methods` (all knowledge methods: 15 stored, 4 auto-safe, 13 verified),
+`remediation_actions` (every attempt, target, result, evidence, recurring flag),
+and `issue_state` (active/activations/last result/cooldown/recurring). Append
+log `/mnt/nvme/ws24-logs/remediation-actions.jsonl`; dashboard snapshot
+`data/observability/remediation.json` + `/mnt/nvme/syswatch/remediation.json`
+served by `/api/remediation`.
+
+**Recurring rule:** flag `recurring` when an issue reactivates (>=2
+activations) or auto-recovery has been attempted >=2 times in 24h; auto actions
+pause after `max_per_hour`, with reason stored in DB/UI. Opposing user intent
+(fullscreen repeatedly) therefore degrades to a repeating flag instead of a
+fight loop.
+
+**Live proof:** first run detected both `opencode-caddy` and
+`opencode-deepseek-web` stale (Docker Running, `docker top` failed), removed
+them and requested web restart; next cycle detected 4096/5099 down and
+restarted `opencode-web.service`; endpoints returned. Action log has two `ok`
+records (20:25:56, 20:26:29), both issues then `resolved`; current timer active,
+active issues 0, recurring issues 0; endpoints listening/auth 401 expected.
+
+**UI:** `RemediationPanel.jsx` is mounted at the top of `/app/#system` and
+`/app/#evidence`: method/auto-safe/active/recurring chips, active issue rows
+with solution id/action/target/result/evidence, recurring flags, recent
+actions, expandable stored solution methods, DB/log paths and links. Playwright
+system + incident desktop/mobile tests PASS (panels + existing UX checks).
+Solution corpus rebuilt: 31 solutions, 711 clusters, 7,171 occurrences, 957
+timeline buckets.
+
+### System UX critical assay & upgrade (2026-12-19 18:55–19:15)
+
+Critical findings from the live Playwright audit of `/app/#system` (1440×1000 /
+390×844): the DuckDB error/solution index was only reachable from
+`/app/#evidence`, not System; 22 text nodes rendered at 9 px; 58 heuristic
+contrast pairs failed (warning 2.37:1, success 2.54:1, error 3.15:1, primary
+links ~3.17:1); 9 desktop controls were 31 px tall; the three-column grid
+stretched `Applications & processes` to 782 px for 191 characters; and 2,722
+characters of recent events sat below the fold. There was also no search/filter
+on System itself.
+
+Upgrade implemented:
+
+- Added `DuckDbErrorSearch.jsx` at the top of `/app/#system` (before Boot
+  integrity): DuckDB provenance chips, search input, top matched error clusters,
+  proposed/verified solution cards with copyable steps, and a direct link to
+  the full Incident Evidence graph/timeline. Searching `duckdns` now shows
+  `duckdns@mesh-lh01.service` failures and the proposed DuckDNS recovery;
+  `flush-btrfs` shows the verified memory/IO runbook.
+- Raised tiny System labels from 9 px to 11 px; darkened/lightened dark-theme
+  error/warning/success/primary colors to accessible values; set desktop small
+  button minimum height to 40 px (44 px on mobile); made both desktop grids
+  align to start so cards no longer stretch to the tallest sibling.
+- Added the DuckDNS knowledge solution + `duckdns` entity mapping and rebuilt
+  the DuckDB index (726 actionable clusters, 26 solutions, updated 954-bucket
+  timeline).
+- Post-upgrade audit: 0 tiny-text nodes (was 22), 0 desktop small targets
+  (was 9), contrast heuristic findings 0 (was 58; after dark/light primary and skip-link adjustment), `Applications & processes`
+  card 276 px (was 782), search panel 536 px desktop / 926 px mobile at the top
+  of System, zero console/request errors and no horizontal overflow. Page height
+  grew to 2786 px desktop / 5604 px mobile because the search panel adds useful
+  content; the remaining tradeoff is mobile length, and the System→full-evidence
+  link keeps deep exploration optional.
+- Playwright: `scripts/test-system-ux-upgrade.py` desktop+mobile PASS (search
+  panel before Boot integrity, `duckdns` cluster+solution, `flush-btrfs`
+  verified fix, evidence link, no overflow/errors); existing F45 and Incident
+  Explorer tests remain part of the suite.
+
+### Error intelligence & Incident Evidence — DuckDB + D3 (2026-12-19)
+
+`/app/#evidence` now combines (1) an offline DuckDB-WASM error/solution index
+and (2) a D3 Incident Evidence Explorer. Native DuckDB Python wheels (0.10–2.0)
+SIGILL on this older CPU (no required SIMD), so the local analytical engine is
+DuckDB-WASM 1.5.4 installed at `/mnt/nvme/ws24-tools/duckdb-wasm` (143 MB);
+it is used only by the offline ETL/CLI, never in the request path.
+
+- `python3 scripts/maintenance/collect-error-evidence.py --build` gathers
+  solutions.json patterns, `system.json` events, `syswatch.db` events (3,025),
+  `lifecycle.db` flags (3,647), kernel capture logs, and journal warnings for
+  current/previous boot; normalizes/redacts/fingerprints them, and builds a
+  15-min swimlane timeline from 39,985 syswatch samples plus config markers
+  inferred from `/mnt/nvme/ws24-logs` backups.
+- `node scripts/maintenance/duckdb-error-index.mjs --build` uses DuckDB SQL for
+  cluster counts, Jaro-Winkler similar-error pairs, and solution similarity over
+  `scripts/maintenance/incident-knowledge.json` (15 entities, 16 edges, 9
+  curated solutions, 5 incidents) plus 16 legacy `solutions.json` patterns.
+  Current index: 1,413 raw records / 7,025 occurrences → 729 clusters (725
+  actionable, 4 noise), 25 solutions, 4,000 similar pairs; output
+  `data/observability/error-index.json` (~840 KB) and
+  `data/observability/incident-timeline.json` (~184 KB, 950 buckets).
+- `node scripts/maintenance/duckdb-error-index.mjs --search "btrfs sdb"` runs an
+  ad-hoc DuckDB similarity search (startup ~7s WASM; use the precomputed UI for
+  interactive latency).
+- `/api/incidents` + `/api/incident-timeline` are read-only endpoints (global
+  dashboard Basic auth). `web/src/components/IncidentExplorer.jsx` renders:
+  layered hardware→kernel→settings→runtime→symptoms graph (solid explicit /
+  dashed inferred edges, click filters clusters), synchronized stall/blocker/
+  config-change timeline with 24h/48h/7d/all windows, incident/config chips,
+  searchable error-signature clusters (with noise toggle), similar signatures,
+  and ranked solutions marked `verified runbook` vs `proposed` with copyable
+  steps and provenance. Nothing is auto-executed from the UI.
+- Verified with `scripts/test-incident-explorer.py`: desktop 1440×1000 and mobile
+  390×844 PASS (graph nodes/edges, timeline paths/axis, node selection, incident
+  detail, search filter, verified solution, range control, no overflow, zero
+  console/request errors). Screenshots:
+  `/tmp/opencode/incident-evidence-desktop.png` and `-mobile.png`.
+
+### Snapshot & GRUB audit — 2026-12-18
+
+Current `/.snapshots` inventory: **27 root snapshots**. Recent timeline
+snapshots are current (IDs `11230`→`12334`, 2026-11-01 through 2026-12-18
+20:00; latest ~2h43 old at 22:43). Nine legacy/custom snapshots are stale from
+2025-06-09 through 2025-09-03: IDs `1, 4, 6, 7, 16, 210, 372, 396, 1469`
+(`1469` has no `info.xml` — orphan metadata). `home` also has a snapper config
+but is root-only to inspect.
+
+`snapper-cleanup.timer` is active and succeeding hourly; it cleans timeline,
+number and empty-pre-post snapshots. The 2025 legacy snapshots are **not**
+tagged `cleanup=timeline`, so cleanup intentionally leaves them alone. GRUB
+snapshot entries come from `grub-btrfs` (installed old fc38 build) with default
+`GRUB_BTRFS_LIMIT=50`, so all 27 are listed; `grub-btrfsd.service` is disabled
+and `grub-btrfs.path` is inactive, so the menu is not automatically refreshed
+after cleanup. `/boot/grub2` was last touched 22:03, so the list is current as
+of the last generation, not live-maintained.
+
+Housekeeping is automated by `scripts/maintenance/boot-housekeeping.py`
+(`--plan` read-only, `--apply` root). It:
+
+1. installs/enables the root `ws24-kernel-capture.service`;
+2. if the Btrfs default subvolume is a snapshot, resets default to the current
+   root subvolume from `/proc/self/mountinfo` (snapshot `372` is the current
+   default, which is why it could not be deleted while default);
+3. backs up snapshot metadata to `/mnt/nvme/ws24-logs/` and deletes snapshots
+   older than 180 days (`1, 4, 6, 7, 16, 210, 372, 396, 1469`; first run removed
+   all except default `372`; the orphan falls back to `btrfs subvolume delete`);
+4. sets `GRUB_BTRFS_LIMIT="10"` in `/etc/default/grub-btrfs/config` with backup;
+5. kills stale `10_linux`/`grub2-probe` helpers left by a timed-out probe, runs
+   `grub2-mkconfig` into a temporary file with a process-group timeout (600s),
+   and atomically replaces `grub.cfg` only on success (old `grub.cfg` remains
+   intact on timeout; `grub2-mkconfig` itself only installs `.new` after syntax
+   check);
+6. enables/starts `grub-btrfsd.service` so future snapshot changes refresh the
+   boot menu.
+
+Completed on the second run (23:37): Btrfs default subvolume was reset from
+snapshot `372` to the current root subvol `257`, `372` was deleted, and
+`grub2-mkconfig` completed using a temporary file (10 snapshots listed;
+`grub.cfg` backed up first). Verified afterward: **17 timeline snapshots**
+remain, `grub-btrfsd.service` is active and automatically recreated the GRUB
+submenu after the 00:00 snapshot and 00:09 cleanup, `/etc/default/grub-btrfs/config`
+has `GRUB_BTRFS_LIMIT="10"`, and root `ws24-kernel-capture.service` is active
+with a 4.6 MB off-root kernel log and zero critical entries. The earlier
+`snapper`/`grub2-probe` hangs are gone; the one remaining failed system unit is
+the pre-existing `opencode-boot-recover.service` (slow Docker on the USB root
+disk), unrelated to snapshot/GRUB housekeeping.
+
+The hourly `snapper-cleanup.timer` remains the retention engine for tagged
+timeline snapshots; legacy untagged snapshots are the only ones removed by the
+script. No manual `snapper delete` loop or kernel-file deletion is required.
+Three kernels are installed (`7.1.8`, `7.2.4`, `7.3.4`); all remain bootable
+fallbacks. Booting a 2025 snapshot with the current `/boot` kernel is not a
+dependable rollback target; keep a recent tested timeline snapshot instead.
 
 ### Crash incident — 2026-12-18 16:00 ws24 hard freeze
 
@@ -460,7 +1062,7 @@ the monitor.
 - `observability-cycle.py`: pressure backoff skips optional heavy samplers (`mesh-soak-report`, `desktop-forensics`, `lifecycle-watch`) at the same thresholds while keeping core topology/fleet collection.
 - Cgroup limits: `n8n-metrics.service` 640M high/1G max; `n8n-editor-proxy.service` 128M/256M; Grafana 512M; Prometheus 384M (verified applied).
 - Disabled failing KDE-only `kde-memory-manager.service` restart loop (desktop is XFCE; failing/restarting every ~30s).
-- System tab now shows **Boot integrity & previous boot**, top memory processes, last resource-gate decision, and cycle pressure-backoff; read-only.
+- System tab now shows **Boot integrity & previous boot**, USB root-disk UAS/wl audit, top memory processes, last resource-gate decision, and cycle pressure-backoff; read-only.
 - **Applied root action (operator ran `sudo python3 scripts/maintenance/memory-guard.py --apply` at 18:00 EDT):** backed up `/etc/default/earlyoom` to `/etc/default/earlyoom.bak-20261218T230030Z`, set `-m 8 -M 1048576`, prefers Firefox/Chrome/Chromium/headless_shell/Web Content, and protects opencode/XFCE/nm-applet/system services. Verified `earlyoom` active (PID `269448`, `NRestarts=0`) with the new ExecStart/args; `memory-guard.py --plan` now shows the applied policy.
 
 ### How to use
@@ -498,6 +1100,8 @@ python3 scripts/maintenance/resource-gate.py --self-test
 python3 scripts/maintenance/resource-gate.py --check
 python3 scripts/maintenance/memory-guard.py --self-test
 python3 scripts/maintenance/memory-guard.py --plan
+python3 scripts/maintenance/usb-uas-guard.py --self-test
+python3 scripts/maintenance/usb-uas-guard.py --plan
 
 # 2) Prove browser views under resource-gate cgroup limits (no secrets printed)
 set -a; . ./.env.local; set +a
@@ -572,7 +1176,8 @@ python3 scripts/maintenance/n8n-editor-proxy.py --self-test  # authenticated /n8
 python3 scripts/maintenance/n8n-plugins.py --status          # installed community nodes
 python3 scripts/maintenance/migrate-observability-storage.py --plan-n8n  # n8n DB symlink
 python3 scripts/maintenance/resource-gate.py --check          # heavy-job preflight (RAM/zram/load/IO)
-python3 scripts/maintenance/memory-guard.py --plan            # applied earlyoom policy / drift check
+python3 scripts/maintenance/memory-guard.py --plan           # applied earlyoom policy / drift check
+python3 scripts/maintenance/usb-uas-guard.py --plan          # USB UAS quirk + wl blacklist check
 
 python3 scripts/maintenance/wifi-backchannel.py --plan     # what the link is
 python3 scripts/maintenance/wifi-backchannel.py --status   # profiles/processes/state
@@ -820,8 +1425,9 @@ count/state with per-workflow runs/errors/success percentage/error highlighting,
 execution totals/status bar (including `other`), recent metadata, host resource
 contention, and a loopback note. It **does not expose credentials, workflow node
 parameters, emails, or n8n config**; node counts use SQLite JSON length. Current
-DB: 14 workflows (9 active); ~1.6 MB; old 2025 execution rows were pruned by
-n8n's default retention when n8n first started (current count 0).
+DB: 15 workflows (10 active), including the active Network page watch workflow
+(`IQAW6WPIPXmp6yA8`); ~1.6 MB; old 2025 execution rows were pruned by n8n's
+default retention when n8n first started.
 `/app/#n8n-editor` (or `https://10.100.0.24:5099/n8n/`) opens the actual editor
 through the authenticated bridge and iframe; sign in with the existing n8n
 `global:owner` account after dashboard Basic auth. `n8n-editor-proxy.service`
@@ -917,8 +1523,9 @@ curl -fsS http://127.0.0.1:3001/api/health
 (nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
 services/timers, Docker containers, ws24 resources/storage placement, top memory
 processes, **Boot integrity & previous boot** (unclean-shutdown markers, last
-journal/syswatch sample/gaps, load/IO/swap/D-state), last resource-gate decision,
-cycle pressure-backoff state, and deduplicated recent journal warnings/errors plus
+journal/syswatch sample/gaps, load/IO/swap/D-state), USB root-disk driver/quirk
+and `wl` blacklist state, last resource-gate decision, cycle pressure-backoff
+state, and deduplicated recent journal warnings/errors plus
 lifecycle/autoheal/resource/storage state issues (secrets redacted). Links go only
 to Network and n8n Editor; Grafana/Prometheus remain loopback-only via SSH tunnel.
 This view is read-only (no action buttons/auto-kill). If nm-applet is absent,
@@ -1004,6 +1611,10 @@ Operator notes and boundaries:
 | Heavy job blocked by resource-gate | `data/observability/resource-gate.json` | Wait for zram/memory/IO/load recovery; cgroup limits apply automatically; do not bypass casually with `--force` |
 | Memory pressure / swap near full | `free -m`; `zramctl`; `resource-gate.py --check`; System top-memory list | Stop/pause heavy browsers/agents; optional samplers auto-backoff; verify earlyoom active with `systemctl show earlyoom -p ExecStart -p ActiveState` |
 | Backchannel AP isolation/TLS change not yet live-tested | `wifi-backchannel.py --self-test`; recorded e2e log | Run recorded bounded e2e with operator sudo; verify `AP isolation verified` and optional TLS flags; never leave open AP running |
+| Root disk errors / sdb-sdc / kernel panic | `lsusb -t` (JMS578 driver), `/proc/cmdline`, `usb-uas-guard.py --plan` | Root/home is on USB `sdb3`; if `Driver=uas`, apply `sudo python3 scripts/maintenance/usb-uas-guard.py --apply`, reboot, verify Driver=usb-storage and quirk; never unbind live root disk |
+| `wl` kernel taint/return-thunk warning | `lsmod | grep '^wl'`; `lspci -nnk` shows only Realtek wifi | Blacklist unused `wl` via `usb-uas-guard.py --apply` (adds `modprobe.blacklist=radeon,wl`) + reboot |
+| Internal 221G `sda3`/`/mnt/nvme` missing from Thunar | `gio mount -li`; `udisksctl info -b /dev/sda3` (`HintSystem=true`, `HintAuto=false`) | UDisks2 hides internal/fstab system partitions unless `x-gvfs-show`; run `sudo python3 scripts/maintenance/fstab-gvfs-show.py --apply` (backs up fstab, adds `x-gvfs-show,x-gvfs-name=Internal-SSD`, reloads udisks2, verifies). `sda1` EFI is `HintIgnore=true` and `sda2` unmounted internal ext4 is `HintSystem=true`; they stay hidden by design. |
+| `radeon` loaded alongside `amdgpu` / early boot freeze | `grep -o 'modprobe.blacklist=[^ ]*' /proc/cmdline`; `lsmod | grep '^radeon '`; System tab warning | Reapply fixed `sudo python3 scripts/maintenance/usb-uas-guard.py --apply` (restores `radeon,wl`) and reboot; verify no `radeon`/`wl` in `lsmod` |
 | Host RF says `mode managed` | `ssh owner@10.100.0.25 'iw dev wlp0s18u1u1 info'` | Normal when on-demand link is idle; arm only via recorded bounded e2e |
 | Station counters look high | two `iw station dump` reads 10–30s apart | Compare deltas (`tx_retries`, `tx_failed`, `beacon_loss`, `inactive_ms`) and signal avg/MCS; never tune from one sample |
 | Peer bus looks green but old | check `last_received`/`(stale)` age in panel or `backchannel.json` | Backchannel is off; peer summaries are last recorded run evidence, not live heartbeats |

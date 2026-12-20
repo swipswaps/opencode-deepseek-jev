@@ -7,11 +7,11 @@ export function makeTheme(mode) {
   return createTheme({
     palette: {
       mode,
-      primary: { main: "#2ea043" },
+      primary: { main: dark ? "#56d364" : "#1a7f37" },
       secondary: { main: "#58a6ff" },
-      error: { main: "#f85149" },
-      warning: { main: "#d29922" },
-      success: { main: "#3fb950" },
+      error: { main: dark ? "#ff938a" : "#cf222e" },
+      warning: { main: dark ? "#f2cc60" : "#9a6700" },
+      success: { main: dark ? "#56d364" : "#1a7f37" },
       background: dark
         ? { default: "#0d1117", paper: "#161b22" }
         : { default: "#f6f8fa", paper: "#ffffff" },
@@ -68,7 +68,7 @@ export function makeTheme(mode) {
         defaultProps: { disableElevation: true },
         styleOverrides: {
           root: { "@media (max-width:600px)": { minHeight: 44 } },
-          sizeSmall: { "@media (max-width:600px)": { minHeight: 44 } },
+          sizeSmall: { minHeight: 40, "@media (max-width:600px)": { minHeight: 44 } },
         },
       },
       MuiIconButton: {

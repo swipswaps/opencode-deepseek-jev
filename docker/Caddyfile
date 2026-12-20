@@ -40,7 +40,11 @@
 	# every 15s. Send :4096/recovery there instead of showing the SPA 404/auth page.
 	@recovery path /recovery /recovery/
 	redir @recovery https://{host}:5099/recovery permanent
-	reverse_proxy opencode-web:4096
+	reverse_proxy opencode-web:4096 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }
 
 :5099 {
@@ -69,7 +73,11 @@
 	handle /rest/* {
 		reverse_proxy 172.28.0.1:5679
 	}
-	reverse_proxy opencode-web:5099
+	reverse_proxy opencode-web:5099 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }
 
 :443 {
@@ -100,5 +108,9 @@
 	handle /rest/* {
 		reverse_proxy 172.28.0.1:5679
 	}
-	reverse_proxy opencode-web:5099
+	reverse_proxy opencode-web:5099 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }

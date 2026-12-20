@@ -529,7 +529,8 @@ const API_ROUTES = [
   "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
   "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network", "/api/network/live",
-  "/api/backchannel", "/api/n8n",
+  "/api/backchannel", "/api/n8n", "/api/f45/status", "/api/f45/mount", "/api/f45/unmount",
+  "/api/incidents", "/api/incident-timeline", "/api/remediation",
 ];
 const API_TABLE = {
   "/api/sessions": "session", "/api/session": "session", "/api/cost": "session", "/api/overview": "session",
@@ -4271,6 +4272,47 @@ function sameOriginMutation(req) {
   }
 }
 
+// Fedora 45 read-only storage helper runs as an unprivileged owner user
+// service on the Docker bridge gateway; only fixed mount/unmount actions and
+// status cross this boundary. Root password is forwarded only in the POST body
+// to the helper, which pipes it to sudo -S stdin (never argv/env/logs).
+const F45_HELPER_URL = process.env.F45_HELPER_URL || "http://172.28.0.1:5680";
+async function f45HelperCall(path, method = "GET", payload = null) {
+  const headers = { accept: "application/json" };
+  if (DASH_PASSWORD) {
+    headers.authorization = "Basic " + Buffer.from("opencode:" + DASH_PASSWORD).toString("base64");
+  }
+  let body;
+  if (payload) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(payload);
+  }
+  try {
+    const r = await fetch(F45_HELPER_URL + path, {
+      method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(50000),
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch {
+      data = { ok: false, error: (text.slice(0, 160) || ("HTTP " + r.status)) };
+    }
+    return { status: r.status, body: data };
+  } catch (e) {
+    return {
+      status: 503,
+      body: {
+        ok: false,
+        available: false,
+        error: "Fedora 45 storage helper unavailable",
+        detail: String((e && e.message) || e).slice(0, 160),
+      },
+    };
+  }
+}
+
 function send(res, code, body, type) {
   const isHtml = String(type || "").startsWith("text/html");
   // Per-response nonce: the dashboard is built from inline <script> blocks, so
@@ -4852,6 +4894,26 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
     }
+  } else if (req.method === "POST" && (url === "/api/f45/mount" || url === "/api/f45/unmount")) {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 4096);
+      const doc = JSON.parse(raw || "{}");
+      let password = typeof doc.password === "string" ? doc.password : "";
+      if (!password || password.length > 1024) {
+        send(res, 400, JSON.stringify({ ok: false, error: "root password required" }), "application/json");
+        return;
+      }
+      const action = url === "/api/f45/mount" ? "mount" : "unmount";
+      const r = await f45HelperCall("/" + action, "POST", { password });
+      password = null;
+      send(res, r.status, JSON.stringify(r.body), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
   } else if (url === "/favicon.ico") {
     res.writeHead(204, { "Cache-Control": "max-age=86400" });
     res.end();
@@ -5004,6 +5066,9 @@ const server = http.createServer(async (req, res) => {
       }).filter(Boolean);
     } catch {}
     send(res, 200, JSON.stringify({ available: entries.length > 0, entries }), "application/json");
+  } else if (req.method === "GET" && url === "/api/f45/status") {
+    const r = await f45HelperCall("/status", "GET");
+    send(res, r.status, JSON.stringify(r.body), "application/json");
   } else if (url === "/api/network/live") {
     res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(apiNetworkLive()));
@@ -5135,6 +5200,12 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/n8n.json") || { available: false }), "application/json");
   } else if (url === "/api/system") {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/system.json") || { available: false }), "application/json");
+  } else if (url === "/api/incidents") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/error-index.json") || { ok: false, available: false }), "application/json");
+  } else if (url === "/api/incident-timeline") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/incident-timeline.json") || { available: false }), "application/json");
+  } else if (url === "/api/remediation") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/remediation.json") || { ok: false, available: false }), "application/json");
   } else if (url === "/api/choices") {
     const cfg = readJsonRel("../scripts/choices.json") || { choices: [] };
     const st = readJsonRel("../data/observability/choices.json") || { choices: {} };

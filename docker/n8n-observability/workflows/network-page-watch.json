@@ -1,0 +1,211 @@
+{
+  "name": "Network page watch \u2014 backchannel & resource flags",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Network page watch\nReads the same `data/observability/backchannel.json` snapshot that powers `/app/#network` every 5 minutes.\nFlags: stale snapshot, Darkhouse/Lighthouse collection failure, latest backchannel FAIL, cleanup failures, resource/storage issues, stale peers, AP active now.\nWrites `data/observability/backchannel-n8n-report.md`.\n**Read-only**: no radio, service, timer, or auto-kill actions.",
+        "height": 320,
+        "width": 520,
+        "color": 4
+      },
+      "id": "207a49c1-4d40-57d8-85e9-4c166d934da9",
+      "name": "Network page contract",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "90e88aa7-c8cc-5b10-bcda-99cc04e3a788",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/observability/backchannel.json",
+        "options": {}
+      },
+      "id": "ed00ef26-ea70-5517-b606-dadc14db7680",
+      "name": "Read Network snapshot",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first();\nlet doc = null;\nlet parseError = null;\ntry {\n  const binary = await helpers.getBinaryDataBuffer(0, 'data');\n  doc = JSON.parse(binary.toString('utf8'));\n} catch (error) {\n  parseError = String(error && error.message ? error.message : error);\n}\n\nconst flags = [];\nif (!doc) flags.push('snapshot_parse_error');\nconst ts = doc && doc.ts ? doc.ts : null;\nconst parsed = ts ? Date.parse(ts) : NaN;\nconst ageS = Number.isFinite(parsed) ? Math.max(0, Math.round((Date.now() - parsed) / 1000)) : null;\nconst stale = ageS === null || ageS > 120;\nif (stale) flags.push('snapshot_stale');\n\nconst collection = (doc && doc.collection) || {};\nif (collection.darkhouse && collection.darkhouse.ok === false) flags.push('darkhouse_collection_failed');\nif (collection.lighthouse && collection.lighthouse.ok === false) flags.push('lighthouse_collection_failed');\n\nconst latest = (doc && doc.latest_run) || {};\nif (latest.start_ts && !latest.pass) flags.push('backchannel_latest_fail');\nif (Number(latest.cleanup_failures || 0) > 0) flags.push('cleanup_failures');\n\nconst resourceIssues = Array.isArray(doc && doc.resource_issues) ? doc.resource_issues : [];\nfor (const f of resourceIssues) {\n  flags.push(`resource:${f.node || 'node'}:${f.kind || 'flag'}:${f.severity || 'warning'}`);\n}\nconst storageIssues = Array.isArray(doc && doc.storage && doc.storage.issues) ? doc.storage.issues : [];\nfor (const s of storageIssues) flags.push(`storage:${s.kind || 'issue'}`);\n\nconst stalePeers = Array.isArray(doc && doc.peers)\n  ? doc.peers.filter((p) => p && (p.stale || p.stale_now)).map((p) => p.node || 'peer')\n  : [];\nfor (const p of stalePeers) flags.push(`stale_peer:${p}`);\n\nconst rf = (doc && doc.rf) || {};\nconst apActive = String(rf.mode || '').toLowerCase() === 'ap';\nif (apActive) flags.push('ap_active_now');\n\nconst hasError = flags.some((f) => f.includes('failed') || f.includes('fail') || f.includes('parse_error') || f.includes('critical'));\nconst severity = hasError ? 'error' : (flags.length ? 'warning' : 'ok');\nconst now = new Date().toISOString();\nconst lines = [\n  '# Network page / backchannel watch',\n  '',\n  `Run: ${now}`,\n  `Source: /app/#network -> data/observability/backchannel.json`,\n  `Snapshot: ${ts || 'unknown'} (age ${ageS === null ? 'unknown' : ageS + 's'})`,\n  `Severity: ${severity}`,\n  `Flags: ${flags.length ? flags.join(', ') : 'none'}`,\n  `Backchannel latest: ${latest.pass ? 'PASS' : (latest.start_ts ? 'FAIL' : 'no recorded run')}; cleanup_failures=${latest.cleanup_failures ?? 0}; AP active=${apActive}`,\n  `Resources: ${resourceIssues.length} flag(s); storage issues: ${storageIssues.length}; stale peers: ${stalePeers.length}`,\n  `Collection: darkhouse_ok=${collection.darkhouse ? collection.darkhouse.ok : 'n/a'}; lighthouse_ok=${collection.lighthouse ? collection.lighthouse.ok : 'n/a'}`,\n  '',\n  'Read-only precedence: this workflow reads the same snapshot as https://10.100.0.24:5099/app/#network and never changes radios, services, or timers.'\n];\nconst reportText = lines.join('\\n');\nconst result = {\n  ts: now,\n  snapshot_ts: ts,\n  snapshot_age_s: ageS,\n  stale,\n  severity,\n  attention: flags.length > 0,\n  flags,\n  latest_pass: latest.pass ?? null,\n  cleanup_failures: Number(latest.cleanup_failures || 0),\n  ap_active: apActive,\n  resource_flags: resourceIssues.length,\n  storage_issues: storageIssues.length,\n  stale_peers: stalePeers,\n  collection_darkhouse_ok: collection.darkhouse ? collection.darkhouse.ok : null,\n  collection_lighthouse_ok: collection.lighthouse ? collection.lighthouse.ok : null,\n  parse_error: parseError,\n  report_file: '/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/observability/backchannel-n8n-report.md',\n  summary: reportText\n};\nconst reportB64 = Buffer.from(reportText, 'utf8').toString('base64');\nreturn [{ json: result, binary: { report: { data: reportB64, mimeType: 'text/markdown', fileName: 'backchannel-n8n-report.md' } } }];"
+      },
+      "id": "36fdc098-02b5-54ed-9f3c-b59c032b77f5",
+      "name": "Evaluate Network page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/observability/backchannel-n8n-report.md",
+        "dataPropertyName": "report",
+        "options": {}
+      },
+      "id": "90ec7b27-a648-5c35-b467-38b3266fbe65",
+      "name": "Write report",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5604ece-8611-5040-88d6-4426cba24396",
+              "leftValue": "={{ $json.attention }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a6c56683-d9fe-5f80-9c32-ff0ab76c86f6",
+      "name": "Attention needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "dbc65060-b50b-5954-87b1-2dce3e89173c",
+      "name": "Alert \u2014 inspect report",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "89a35b39-db3d-5e42-94f0-d6e7263faeff",
+      "name": "Healthy \u2014 no action",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read Network snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Network snapshot": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Network page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Network page": {
+      "main": [
+        [
+          {
+            "node": "Write report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write report": {
+      "main": [
+        [
+          {
+            "node": "Attention needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attention needed?": {
+      "main": [
+        [
+          {
+            "node": "Alert \u2014 inspect report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Healthy \u2014 no action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -72,6 +72,11 @@ def check_system(body, result):
         "containers": "Containers" in body,
         "resources_storage": "Resources & storage" in body,
         "boot_panel": "Boot integrity & previous boot" in body,
+        "usb_root": "USB root disk " in body,
+        "kernel_capture": "Kernel capture:" in body,
+        "f45_card": "Fedora 45 internal SSD (sda3)" in body,
+        "error_search": "Log error search & fixes (DuckDB)" in body,
+        "remediation_panel": "Automated recovery & recurring flags" in body,
         "events": "Recent errors & events" in body,
         "provenance": "data/observability/system.json" in body,
     }

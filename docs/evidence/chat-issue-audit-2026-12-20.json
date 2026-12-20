@@ -1,0 +1,97 @@
+{
+  "audited_at": "2026-12-20T14:41:48.957138+00:00",
+  "issues": [
+    {
+      "count": 206,
+      "fix_count": 3,
+      "signature": "blacklist-guard blocked this command:"
+    },
+    {
+      "count": 53,
+      "fix_count": 3,
+      "signature": "jev-guard blocked this call (risk N.NPATH approval p=N.N, user-asked p=N.N, from-untrusted p=N.N, confidence N"
+    },
+    {
+      "count": 14,
+      "fix_count": 3,
+      "signature": "blacklist-guard: oldString not found in PATH re-read the current region and retry"
+    },
+    {
+      "count": 13,
+      "fix_count": 3,
+      "signature": "Tool execution aborted"
+    },
+    {
+      "count": 9,
+      "fix_count": 3,
+      "signature": "StatusCode: non Nxx status code (N GET https:PATH"
+    },
+    {
+      "count": 6,
+      "fix_count": 3,
+      "signature": "blacklist-guard: banned process construct in PATH use subprocess.Popen(...).communicate() or a reviewed helper"
+    },
+    {
+      "count": 5,
+      "fix_count": 3,
+      "signature": "blacklist-guard blocked this command: an executed script contains a banned construct:"
+    },
+    {
+      "count": 3,
+      "fix_count": 3,
+      "signature": "blacklist-guard: oldString and newString are identical; make a real change or skip the edit"
+    },
+    {
+      "count": 3,
+      "fix_count": 3,
+      "signature": "Found multiple matches for oldString. Provide more surrounding context to make the match unique."
+    },
+    {
+      "count": 3,
+      "fix_count": 2,
+      "signature": "Could not find oldString in the file. It must match exactly, including whitespace, indentation, and line endin"
+    },
+    {
+      "count": 2,
+      "fix_count": 1,
+      "signature": "web_search_exa request timed out"
+    },
+    {
+      "count": 2,
+      "fix_count": 2,
+      "signature": "File not found: PATH"
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "The user rejected permission to use this specific tool call."
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "Cannot read binary file: PATH"
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "ripgrep execution failed"
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "Ripgrep JSON record exceeded N bytes"
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "The user has specified a rule which prevents you from using this specific tool call. Here are some of the rele"
+    },
+    {
+      "count": 1,
+      "fix_count": 1,
+      "signature": "NotFound: FileSystem.access (PATH"
+    }
+  ],
+  "paired": 325,
+  "total_errors": 325
+}

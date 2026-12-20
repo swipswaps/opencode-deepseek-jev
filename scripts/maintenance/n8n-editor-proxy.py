@@ -31,7 +31,7 @@ UNIT_DIR = Path.home() / ".config/systemd/user"
 ENV_FILE = REPO / ".env.local"
 DEFAULT_BIND = "172.28.0.1"
 DEFAULT_PORT = 5679
-DEFAULT_ALLOW = "172.28.0.2"
+DEFAULT_ALLOW = "172.28.0.2,172.28.0.3"
 UPSTREAM_HOST = "127.0.0.1"
 UPSTREAM_PORT = 5678
 REALM = 'Basic realm="opencode dashboard", charset="UTF-8"'
@@ -234,7 +234,8 @@ def self_test():
           and b"Authorization:" not in out2)
     unit = render_service()
     check("service renders env file and gateway bind", "EnvironmentFile=" in unit
-          and "Environment=N8N_PROXY_BIND=172.28.0.1" in unit and "ExecStart=" in unit)
+          and "Environment=N8N_PROXY_BIND=172.28.0.1" in unit and "ExecStart=" in unit
+          and "N8N_PROXY_ALLOW=172.28.0.2,172.28.0.3" in unit)
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

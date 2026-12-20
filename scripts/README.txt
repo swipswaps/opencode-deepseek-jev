@@ -30,7 +30,7 @@ Quick index by job:
                   maintenance/observability-cycle.py,
                   maintenance/migrate-observability-storage.py,
                   maintenance/resource-gate.py, maintenance/memory-guard.py,
-                  test-backchannel-n8n.py
+                  maintenance/usb-uas-guard.py, test-backchannel-n8n.py
   RAG             sibling production-local-rag/README.txt
 
 Conventions:
@@ -82,6 +82,9 @@ read-only unless explicitly marked armed/recorded.
     # n8n-metrics.service sets N8N_METRICS=true/N8N_LISTEN_ADDRESS=127.0.0.1;
     # official dashboards under docker/n8n-observability/; never expose TCP/5678/19090/3001
     # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
+    # off-root kernel capture status + one-shot root boot/snapshot housekeeping:
+    python3 scripts/maintenance/kernel-console-capture.py --status
+    sudo python3 scripts/maintenance/boot-housekeeping.py --apply
 
   Timer contention mitigation:
     python3 scripts/maintenance/timer-stagger.py --plan
@@ -109,6 +112,8 @@ read-only unless explicitly marked armed/recorded.
     python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
     python3 scripts/maintenance/memory-guard.py --plan
     sudo python3 scripts/maintenance/memory-guard.py --apply    # operator sudo required
+    python3 scripts/maintenance/usb-uas-guard.py --plan
+    sudo python3 scripts/maintenance/usb-uas-guard.py --apply    # operator sudo + reboot
 
 Host access
 -----------
@@ -2284,5 +2289,6 @@ Catalog backfill — 2026-12-18
   maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics and n8n SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--plan-n8n/--apply-n8n/--self-test).
   maintenance/resource-gate.py          preflight memory/zram/IO/load gate + systemd-run cgroup limits for heavy jobs (--check/--run/--self-test).
   maintenance/memory-guard.py           stage/apply earlyoom policy protecting opencode/XFCE and preferring browsers/Playwright (--plan/--apply/--self-test; root apply).
+  maintenance/usb-uas-guard.py          fix JMS578 root-disk UAS via kernel/modprobe quirks and blacklist unused wl module (--plan/--apply/--self-test; root apply + reboot).
   maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
   maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).

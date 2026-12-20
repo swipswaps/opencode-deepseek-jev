@@ -1,0 +1,789 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": "hw-usb-root",
+      "layer": "hardware",
+      "label": "USB root disk",
+      "detail": "/dev/sdb3 ST1000LM035 via JMicron JMS578 152d:0578 (usb-storage; UAS disabled)",
+      "status": "ok"
+    },
+    {
+      "id": "hw-internal-ssd",
+      "layer": "hardware",
+      "label": "Internal SSD",
+      "detail": "/dev/sda3 Crucial CT240: @opencode, Fedora 45 root00/home00",
+      "status": "ok"
+    },
+    {
+      "id": "hw-gpu",
+      "layer": "hardware",
+      "label": "AMD GPU",
+      "detail": "amdgpu; radeon module blacklisted",
+      "status": "ok"
+    },
+    {
+      "id": "hw-wifi",
+      "layer": "hardware",
+      "label": "Wi-Fi / mesh",
+      "detail": "Realtek RTL8188EE wlp5s0, wpl0s16f0u2; wl module blacklisted",
+      "status": "ok"
+    },
+    {
+      "id": "kernel-btrfs",
+      "layer": "kernel",
+      "label": "Btrfs",
+      "detail": "sdb3 root/home; sda3 @opencode/root00/home00; per-mount ro enforced",
+      "status": "ok"
+    },
+    {
+      "id": "kernel-usb-storage",
+      "layer": "kernel",
+      "label": "usb-storage",
+      "detail": "JMS578 bound to usb-storage (uas ignored via usb-storage.quirks)",
+      "status": "ok"
+    },
+    {
+      "id": "settings-boot-args",
+      "layer": "settings",
+      "label": "Kernel args",
+      "detail": "quirk 152d:0578:u,152d:0583:u; modprobe.blacklist=radeon,wl",
+      "status": "ok"
+    },
+    {
+      "id": "settings-f45",
+      "layer": "settings",
+      "label": "Fedora 45 mounts",
+      "detail": "fstab x-gvfs-show + ws24-f45-readonly.service remount,bind,ro",
+      "status": "ok"
+    },
+    {
+      "id": "settings-docker-order",
+      "layer": "settings",
+      "label": "Docker ordering",
+      "detail": "firewalld after-docker drop-in removed; Docker After containerd/firewalld",
+      "status": "ok"
+    },
+    {
+      "id": "settings-log-capture",
+      "layer": "settings",
+      "label": "Log capture",
+      "detail": "kernel-console-capture root service to /mnt/nvme/ws24-logs; pstore disabled",
+      "status": "ok"
+    },
+    {
+      "id": "runtime-docker",
+      "layer": "runtime",
+      "label": "Docker stack",
+      "detail": "systemd -> containerd -> docker -> caddy -> opencode-web (5099/4096)",
+      "status": "ok"
+    },
+    {
+      "id": "runtime-services",
+      "layer": "runtime",
+      "label": "Host services",
+      "detail": "n8n-metrics, editor proxy, observability timers, autoheal, f45 helper",
+      "status": "ok"
+    },
+    {
+      "id": "symptom-boot",
+      "layer": "symptoms",
+      "label": "Boot / panic",
+      "detail": "sdb/sdc errors, early freeze, unclean shutdown, slow boot",
+      "status": "watch"
+    },
+    {
+      "id": "symptom-web",
+      "layer": "symptoms",
+      "label": "Web down",
+      "detail": "5099/app or 4096 unavailable/restarting",
+      "status": "watch"
+    },
+    {
+      "id": "symptom-mount",
+      "layer": "symptoms",
+      "label": "Mount / UI",
+      "detail": "drive hidden in Thunar; Fedora 45 not mounted; rw mount risk",
+      "status": "watch"
+    },
+    {
+      "id": "desktop-taskbar",
+      "layer": "runtime",
+      "label": "Desktop taskbar",
+      "detail": "xfce4-panel top panel (1280x27, top strut 27) + fullscreen window state",
+      "status": "ok"
+    },
+    {
+      "id": "symptom-taskbar",
+      "layer": "symptoms",
+      "label": "Taskbar hidden",
+      "detail": "panel process//window missing or covered by fullscreen window",
+      "status": "watch"
+    }
+  ],
+  "edges": [
+    {
+      "from": "hw-usb-root",
+      "to": "kernel-usb-storage",
+      "type": "driver",
+      "evidence": "lsusb -t Driver=usb-storage",
+      "inferred": false
+    },
+    {
+      "from": "kernel-usb-storage",
+      "to": "kernel-btrfs",
+      "type": "block_device",
+      "evidence": "sdb3 root/home",
+      "inferred": false
+    },
+    {
+      "from": "settings-boot-args",
+      "to": "kernel-usb-storage",
+      "type": "configured_by",
+      "evidence": "/proc/cmdline + modprobe.d",
+      "inferred": false
+    },
+    {
+      "from": "settings-boot-args",
+      "to": "hw-gpu",
+      "type": "configured_by",
+      "evidence": "radeon,wl blacklist",
+      "inferred": false
+    },
+    {
+      "from": "hw-internal-ssd",
+      "to": "kernel-btrfs",
+      "type": "mounted_as",
+      "evidence": "/mnt/nvme @opencode; /mnt/f45-root; /mnt/f45-home",
+      "inferred": false
+    },
+    {
+      "from": "settings-f45",
+      "to": "kernel-btrfs",
+      "type": "configured_by",
+      "evidence": "/etc/fstab + readonly oneshot",
+      "inferred": false
+    },
+    {
+      "from": "hw-wifi",
+      "to": "runtime-services",
+      "type": "network",
+      "evidence": "NetworkManager/backchannel",
+      "inferred": false
+    },
+    {
+      "from": "runtime-docker",
+      "to": "runtime-services",
+      "type": "serves",
+      "evidence": "opencode-web + caddy + n8n",
+      "inferred": false
+    },
+    {
+      "from": "settings-docker-order",
+      "to": "runtime-docker",
+      "type": "configured_by",
+      "evidence": "systemd unit ordering",
+      "inferred": false
+    },
+    {
+      "from": "settings-log-capture",
+      "to": "symptom-boot",
+      "type": "observes",
+      "evidence": "kernel capture log on NVMe",
+      "inferred": false
+    },
+    {
+      "from": "runtime-services",
+      "to": "symptom-web",
+      "type": "affects",
+      "evidence": "opencode-web depends on Docker/Caddy",
+      "inferred": false
+    },
+    {
+      "from": "kernel-btrfs",
+      "to": "symptom-boot",
+      "type": "affects",
+      "evidence": "root filesystem on USB disk",
+      "inferred": false
+    },
+    {
+      "from": "runtime-docker",
+      "to": "symptom-web",
+      "type": "affects",
+      "evidence": "stale container tasks -> compose waits",
+      "inferred": false
+    },
+    {
+      "from": "settings-f45",
+      "to": "symptom-mount",
+      "type": "affects",
+      "evidence": "hidden subvols / rw to ro drift",
+      "inferred": false
+    },
+    {
+      "from": "hw-gpu",
+      "to": "symptom-boot",
+      "type": "affects",
+      "evidence": "radeon probe race suspected in 20:59 boot freeze",
+      "inferred": true
+    },
+    {
+      "from": "hw-wifi",
+      "to": "symptom-web",
+      "type": "affects",
+      "evidence": "LAN/mesh Web UI unavailable when wlp5s0 path has no route",
+      "inferred": true
+    },
+    {
+      "from": "runtime-services",
+      "to": "desktop-taskbar",
+      "type": "serves",
+      "evidence": "xfce4-session/panel starts taskbar in user session",
+      "inferred": false
+    },
+    {
+      "from": "desktop-taskbar",
+      "to": "symptom-taskbar",
+      "type": "affects",
+      "evidence": "panel window geometry/strut; active fullscreen window can occlude",
+      "inferred": false
+    }
+  ],
+  "solutions": [
+    {
+      "id": "usb-uas-jms578",
+      "title": "Disable UAS for JMS578 USB root disk and blacklist unused wl/radeon",
+      "entities": [
+        "hw-usb-root",
+        "kernel-usb-storage",
+        "settings-boot-args",
+        "kernel-btrfs",
+        "symptom-boot"
+      ],
+      "keywords": [
+        "usb",
+        "uas",
+        "jms578",
+        "jmicron",
+        "152d",
+        "sdb",
+        "sdc",
+        "btrfs",
+        "panic",
+        "i/o error",
+        "boot",
+        "radeon",
+        "wl",
+        "blacklist"
+      ],
+      "root_cause": "Root/home on USB HDD behind JMicron JMS578; UAS reset/re-enumeration under I/O load causes sdb/sdc errors and root loss. Boot quirk targeted wrong 152d:0583 and radeon was removed by an earlier guard bug.",
+      "verified": true,
+      "source": "README.md#crash-incident--2026-12-18-19111920-kernel-panic-sdbsdc",
+      "steps": [
+        "python3 scripts/maintenance/usb-uas-guard.py --plan",
+        "sudo python3 scripts/maintenance/usb-uas-guard.py --apply",
+        "reboot; verify grep usb-storage.quirks /proc/cmdline; lsusb -t shows Driver=usb-storage; lsmod shows neither wl nor radeon"
+      ]
+    },
+    {
+      "id": "radeon-blacklist",
+      "title": "Restore kernel modprobe.blacklist=radeon,wl",
+      "entities": [
+        "hw-gpu",
+        "settings-boot-args",
+        "symptom-boot"
+      ],
+      "keywords": [
+        "radeon",
+        "amdgpu",
+        "gpu",
+        "freeze",
+        "boot",
+        "blacklist",
+        "wl"
+      ],
+      "root_cause": "Guard script wrote only modprobe.blacklist=wl; grubby removed radeon blacklist, loading radeon beside amdgpu and correlating with early-boot freeze.",
+      "verified": true,
+      "source": "README.md#reboot-regression--2026-12-18-20552112-two-failed-reboots",
+      "steps": [
+        "sudo python3 scripts/maintenance/usb-uas-guard.py --apply",
+        "reboot; grep -o 'modprobe.blacklist=[^ ]*' /proc/cmdline (expect radeon,wl); lsmod | grep -E '^wl |^radeon ' (empty)"
+      ]
+    },
+    {
+      "id": "docker-order-cycle",
+      "title": "Break firewalld/docker/containerd ordering cycle and recreate stale containers",
+      "entities": [
+        "settings-docker-order",
+        "runtime-docker",
+        "symptom-web"
+      ],
+      "keywords": [
+        "docker",
+        "containerd",
+        "firewalld",
+        "ordering",
+        "cycle",
+        "container",
+        "restore",
+        "stale",
+        "no task",
+        "5099",
+        "4096",
+        "opencode-web",
+        "timeout"
+      ],
+      "root_cause": "firewalld after-docker drop-in created an ordering cycle; systemd deleted containerd/start; dockerd started first, failed to restore running containers, leaving Running state with no containerd task; compose waited on health.",
+      "verified": true,
+      "source": "scripts/maintenance/docker-order-guard.py",
+      "steps": [
+        "sudo python3 scripts/maintenance/docker-order-guard.py --apply",
+        "systemctl --user restart opencode-web.service; verify curl on 5099/4096",
+        "If containers still show Up but docker top fails: docker rm -f stale container then restart opencode-web.service"
+      ]
+    },
+    {
+      "id": "f45-readonly",
+      "title": "Mount Fedora 45 root00/home00 read-only with per-mount enforcement",
+      "entities": [
+        "hw-internal-ssd",
+        "kernel-btrfs",
+        "settings-f45",
+        "symptom-mount"
+      ],
+      "keywords": [
+        "f45",
+        "fedora45",
+        "root00",
+        "home00",
+        "sda3",
+        "subvol",
+        "btrfs",
+        "read-only",
+        "rw",
+        "ro",
+        "remount",
+        "mount",
+        "thunar",
+        "dolphin"
+      ],
+      "root_cause": "Btrfs applies options to first mount; /mnt/nvme is rw, so sibling subvol fstab ro options were ignored. Per-mount ro needs remount,bind,ro and a boot oneshot.",
+      "verified": true,
+      "source": "scripts/maintenance/f45-storage-helper.py",
+      "steps": [
+        "python3 scripts/maintenance/f45-storage-helper.py --self-test",
+        "sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount",
+        "verify findmnt /mnt/f45-root /mnt/f45-home shows ro,nosuid,nodev,noexec,noatime; dashboard System card shows mounted read-only"
+      ]
+    },
+    {
+      "id": "thunar-internal-ssd",
+      "title": "Expose internal sda3 in Thunar/GVFS",
+      "entities": [
+        "hw-internal-ssd",
+        "symptom-mount"
+      ],
+      "keywords": [
+        "thunar",
+        "internal-ssd",
+        "sda3",
+        "x-gvfs-show",
+        "udisks",
+        "hint-system",
+        "hint-ignore",
+        "fstab",
+        "invisible"
+      ],
+      "root_cause": "UDisks2 marks internal/fstab system volumes HintSystem/HintIgnore and hides them from GIO/Thunar unless x-gvfs-show is set; Btrfs sibling subvolumes are not enumerated.",
+      "verified": true,
+      "source": "scripts/maintenance/fstab-gvfs-show.py",
+      "steps": [
+        "python3 scripts/maintenance/fstab-gvfs-show.py --plan",
+        "sudo python3 scripts/maintenance/fstab-gvfs-show.py --apply",
+        "verify gio mount -li shows Internal-SSD and /mnt/nvme is visible in Dolphin/Thunar"
+      ]
+    },
+    {
+      "id": "snapshots-grub",
+      "title": "Clean legacy snapper snapshots and cap grub-btrfs menu",
+      "entities": [
+        "kernel-btrfs",
+        "settings-boot-args",
+        "symptom-boot"
+      ],
+      "keywords": [
+        "snapshot",
+        "snapper",
+        "grub",
+        "grub-btrfs",
+        "menu",
+        "grub2-mkconfig",
+        "default subvolume",
+        "372",
+        "legacy"
+      ],
+      "root_cause": "Legacy untagged snapshots are not removed by timeline cleanup; GRUB menu default limit 50 shows all; snapshot 372 was Btrfs default subvolume; direct grub2-mkconfig probe can stall on USB.",
+      "verified": true,
+      "source": "scripts/maintenance/boot-housekeeping.py",
+      "steps": [
+        "python3 scripts/maintenance/boot-housekeeping.py --plan",
+        "sudo python3 scripts/maintenance/boot-housekeeping.py --apply",
+        "verify GRUB_BTRFS_LIMIT=10, recent timeline snapshots kept, grub-btrfsd active"
+      ]
+    },
+    {
+      "id": "memory-io-thrash",
+      "title": "Reduce memory/IO pressure with earlyoom, resource gate and timer coordination",
+      "entities": [
+        "runtime-services",
+        "kernel-btrfs",
+        "symptom-boot",
+        "hw-usb-root"
+      ],
+      "keywords": [
+        "earlyoom",
+        "oom",
+        "out of memory",
+        "zram",
+        "swap",
+        "io_full",
+        "psi",
+        "load",
+        "d-state",
+        "memory",
+        "stall",
+        "freeze"
+      ],
+      "root_cause": "Memory/zram/IO saturation plus uncontrolled concurrent heavy jobs; earlyoom thresholds too late; timers overlapped.",
+      "verified": true,
+      "source": "scripts/maintenance/memory-guard.py + resource-gate.py + observability-cycle.py",
+      "steps": [
+        "python3 scripts/maintenance/memory-guard.py --plan",
+        "sudo python3 scripts/maintenance/memory-guard.py --apply",
+        "python3 scripts/maintenance/observability-cycle.py --self-test; python3 scripts/maintenance/resource-gate.py --check"
+      ]
+    },
+    {
+      "id": "kernel-log-capture",
+      "title": "Capture kernel errors off-root and inspect pstore disable state",
+      "entities": [
+        "settings-log-capture",
+        "symptom-boot",
+        "hw-usb-root"
+      ],
+      "keywords": [
+        "journal",
+        "pstore",
+        "efi_pstore",
+        "kernel-console",
+        "missing",
+        "log",
+        "lost",
+        "panic",
+        "btrfs",
+        "sdb",
+        "capture",
+        "unclean"
+      ],
+      "root_cause": "Journal lives on failing USB root; unflushed crash messages vanish; pstore disabled by default; need off-root NVMe capture.",
+      "verified": true,
+      "source": "scripts/maintenance/kernel-console-capture.py",
+      "steps": [
+        "python3 scripts/maintenance/kernel-console-capture.py --status",
+        "sudo python3 scripts/maintenance/kernel-console-capture.py --install-system-service",
+        "verify /mnt/nvme/ws24-logs/kernel-capture-errors.log and System capture badge"
+      ]
+    },
+    {
+      "id": "wifi-path-recovery",
+      "title": "Recover WiFi path after gateway loss and nmcli timeouts under load",
+      "entities": [
+        "hw-wifi",
+        "runtime-services",
+        "symptom-web"
+      ],
+      "keywords": [
+        "wifi",
+        "wlan",
+        "nmcli",
+        "connection",
+        "connect",
+        "wlp",
+        "gateway",
+        "unreachable",
+        "dhcp",
+        "lease",
+        "disconnect",
+        "deauth",
+        "flapping",
+        "watchdog",
+        "networkmanager",
+        "sendto",
+        "network is unreachable"
+      ],
+      "root_cause": "Wi-Fi path verification failed; node-net-watchdog ran nmcli down/up with 8s timeout, but system memory/IO pressure made nmcli timeout (rc=124), causing repeated all_candidates_failed until pressure eased/reconnect succeeded.",
+      "verified": false,
+      "source": "scripts/maintenance/node-net-watchdog.py + journal 2026-12-19 18:39-18:49",
+      "steps": [
+        "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status",
+        "iw dev wlp5s0 link; ping -c2 -I wlp5s0 192.168.4.1",
+        "nmcli --wait 20 connection up \"belkin2 1\" ifname wlp5s0",
+        "verify ip route default via 192.168.4.1, ping 10.100.0.1, curl -sk https://10.100.0.24:5099/app/"
+      ]
+    },
+    {
+      "id": "duckdns-updater",
+      "title": "Recover DuckDNS updater after Wi-Fi/route outage",
+      "entities": [
+        "runtime-services",
+        "hw-wifi"
+      ],
+      "keywords": [
+        "duckdns",
+        "updater",
+        "mesh-lh01",
+        "duckdns.org",
+        "exit-code",
+        "hostname",
+        "ddns"
+      ],
+      "root_cause": "DuckDNS one-shot fails when the Wi-Fi/route path or upstream API timeout occurs; does not by itself indicate account/config change.",
+      "verified": false,
+      "source": "journal 2026-12-19 18:35-18:45 + duckdns-update.sh",
+      "steps": [
+        "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status",
+        "ping -c2 -I wlp5s0 192.168.4.1; curl -fsS https://www.duckdns.org/",
+        "systemctl --user start duckdns@mesh-lh01.service",
+        "verify journal for DUCKDNS_OK"
+      ]
+    },
+    {
+      "id": "taskbar-hidden-fullscreen",
+      "title": "Restore taskbar hidden by an active fullscreen window",
+      "entities": [
+        "desktop-taskbar",
+        "symptom-taskbar"
+      ],
+      "keywords": [
+        "taskbar",
+        "panel",
+        "hidden",
+        "fullscreen",
+        "full screen",
+        "wmctrl",
+        "xfce4-panel",
+        "covered",
+        "disappeared"
+      ],
+      "root_cause": "xfce4-panel is running and top panel is viewable, but an active fullscreen window (e.g. xfce4-terminal, Firefox) covers the panel rectangle; not removed/crashed.",
+      "verified": true,
+      "source": "scripts/maintenance/fleet-baseline.py + issue-autorecover.py",
+      "steps": [
+        "wmctrl -lG; xprop -root _NET_ACTIVE_WINDOW",
+        "wmctrl -i -r <window-id> -b remove,fullscreen",
+        "wmctrl -lG; verify xfce4-panel top bar 1280x27 at 0,0 is unobscured"
+      ]
+    },
+    {
+      "id": "taskbar-panel-missing",
+      "title": "Restart or start xfce4-panel when the taskbar process/window is missing",
+      "entities": [
+        "desktop-taskbar",
+        "symptom-taskbar"
+      ],
+      "keywords": [
+        "xfce4-panel",
+        "panel missing",
+        "taskbar missing",
+        "panel process"
+      ],
+      "root_cause": "xfce4-panel process exited or its panel window did not map; panel XML/session config should remain valid.",
+      "verified": true,
+      "source": "scripts/maintenance/xfce-tray-dedupe.py + issue-autorecover.py",
+      "steps": [
+        "python3 scripts/maintenance/xfce-tray-dedupe.py --restart-panel",
+        "pgrep -a xfce4-panel; wmctrl -lG shows 1280x27 xfce4-panel"
+      ]
+    },
+    {
+      "id": "stale-runtime-containers",
+      "title": "Recreate stale opencode runtime containers with no containerd task",
+      "entities": [
+        "settings-docker-order",
+        "runtime-docker",
+        "symptom-web"
+      ],
+      "keywords": [
+        "stale container",
+        "no task",
+        "docker top",
+        "container",
+        "5099",
+        "4096",
+        "opencode-deepseek-web",
+        "opencode-caddy",
+        "containerd"
+      ],
+      "root_cause": "Docker metadata says Running but containerd has no task (ordering race/crash recovery); compose waits on health forever.",
+      "verified": true,
+      "source": "scripts/maintenance/docker-order-guard.py + issue-autorecover.py",
+      "steps": [
+        "docker ps; docker top opencode-caddy/opencode-deepseek-web (no Task = stale)",
+        "docker rm -f <stale allowed runtime containers>",
+        "systemctl --user restart --no-block opencode-web.service; verify 5099/4096"
+      ]
+    },
+    {
+      "id": "auto-remediation-ledger",
+      "title": "Run safe auto-recovery and retain solution methods/recurring flags",
+      "entities": [
+        "runtime-services",
+        "desktop-taskbar",
+        "symptom-web"
+      ],
+      "keywords": [
+        "auto recover",
+        "remediation",
+        "recurring",
+        "solution methods",
+        "database",
+        "remediation.db"
+      ],
+      "root_cause": "Recurring user-space issues need bounded, logged recovery with recurring flags; root-required issues are flagged with stored methods.",
+      "verified": true,
+      "source": "scripts/maintenance/issue-autorecover.py",
+      "steps": [
+        "python3 scripts/maintenance/issue-autorecover.py --once",
+        "sqlite3 /mnt/nvme/syswatch/remediation.db '.tables'",
+        "systemctl --user list-timers ws24-autorecover.timer"
+      ]
+    },
+    {
+      "id": "opencode-web-down",
+      "title": "Recover opencode-web (5099/4096) when service/ports are down",
+      "entities": [
+        "runtime-services",
+        "runtime-docker",
+        "symptom-web"
+      ],
+      "keywords": [
+        "5099",
+        "4096",
+        "opencode-web",
+        "ports",
+        "down",
+        "inactive",
+        "container",
+        "restart"
+      ],
+      "root_cause": "opencode-web oneshot/restart loop or Docker health wait; check stale containers first, then restart the user unit under bounded auto-recovery.",
+      "verified": true,
+      "source": "scripts/maintenance/issue-autorecover.py",
+      "steps": [
+        "systemctl --user status opencode-web.service --no-pager -n 20",
+        "docker ps; docker top opencode-caddy opencode-deepseek-web",
+        "systemctl --user restart --no-block opencode-web.service",
+        "verify ss ports 443/4096/5099 and curl /app/"
+      ]
+    },
+    {
+      "id": "rustdesk-wrapper-recovery",
+      "title": "Clear failed RustDesk Flatpak wrapper when RustDesk is already running",
+      "entities": [
+        "runtime-services"
+      ],
+      "keywords": [
+        "rustdesk",
+        "flatpak",
+        "wrapper",
+        "failed",
+        "autostart",
+        "reset-failed",
+        "service"
+      ],
+      "root_cause": "RustDesk Flatpak autostart wrapper exits (status 1) when RustDesk server/tray is already running; failed unit is stale state, not a dead remote-access service.",
+      "verified": true,
+      "source": "scripts/maintenance/issue-autorecover.py",
+      "steps": [
+        "systemctl --user status rustdesk.service --no-pager -n 20",
+        "pgrep -a -x rustdesk",
+        "systemctl --user reset-failed rustdesk.service",
+        "verify systemctl --user is-failed rustdesk.service is not failed while rustdesk --server/--tray runs"
+      ]
+    }
+  ],
+  "incidents": [
+    {
+      "id": "inc-20261218-1600",
+      "title": "Memory/zram/IO saturation freeze",
+      "start": "2026-12-18T16:00:00-05:00",
+      "end": "2026-12-18T16:15:00-05:00",
+      "entities": [
+        "runtime-services",
+        "kernel-btrfs",
+        "symptom-boot"
+      ],
+      "summary": "Earlier 16:00 hard freeze under memory/zram/IO pressure; earlyoom thresholds never fired."
+    },
+    {
+      "id": "inc-20261218-1911",
+      "title": "UAS root-disk crash / sdb-sdc panic",
+      "start": "2026-12-18T19:11:00-05:00",
+      "end": "2026-12-18T19:23:35-05:00",
+      "entities": [
+        "hw-usb-root",
+        "kernel-usb-storage",
+        "symptom-boot"
+      ],
+      "summary": "JMS578 roots on sdb3 using uas with wrong quirk; boot-time IO storm 40-88%, D-state 10-31, RAM ample."
+    },
+    {
+      "id": "inc-20261218-2055",
+      "title": "Reboot regression / radeon blacklist removed",
+      "start": "2026-12-18T20:55:00-05:00",
+      "end": "2026-12-18T21:12:00-05:00",
+      "entities": [
+        "settings-boot-args",
+        "hw-gpu",
+        "symptom-boot"
+      ],
+      "summary": "Apply at 20:54 dropped radeon blacklist; 20:59 boot froze after early userspace; cluster; source reboot 21:04; slow Docker 4m25."
+    },
+    {
+      "id": "inc-20261219-1421",
+      "title": "Docker/containerd stale containers; 5099/4096 down",
+      "start": "2026-12-19T14:21:00-05:00",
+      "end": "2026-12-19T15:12:00-05:00",
+      "entities": [
+        "settings-docker-order",
+        "runtime-docker",
+        "symptom-web"
+      ],
+      "summary": "Ordering cycle started Docker before containerd; containers Running with no task; compose health wait loop; fixed by ordering drop-in removal + recreate."
+    },
+    {
+      "id": "inc-20261219-1640",
+      "title": "Fedora 45 auto-mount read-only drift",
+      "start": "2026-12-19T16:40:00-05:00",
+      "end": "2026-12-19T17:04:00-05:00",
+      "entities": [
+        "hw-internal-ssd",
+        "kernel-btrfs",
+        "settings-f45",
+        "symptom-mount"
+      ],
+      "summary": "Btrfs ignored ro on sibling subvolumes; per-mount remount,bind,ro + boot oneshot enforced read-only; parser fixed to read per-mount options."
+    },
+    {
+      "id": "inc-20261219-1957-taskbar",
+      "title": "Fullscreen terminal covered taskbar on ws24",
+      "start": "2026-12-19T19:45:00-05:00",
+      "end": "2026-12-19T20:02:00-05:00",
+      "entities": [
+        "desktop-taskbar",
+        "symptom-taskbar"
+      ],
+      "summary": "xfce4-panel was running; active xfce4-terminal was FULLSCREEN 1280x720 over the 1280x27 panel; wmctrl remove,fullscreen restored it. Baseline shows Darkhouse also hidden_by_fullscreen (Firefox fullscreen)."
+    }
+  ]
+}

@@ -63,10 +63,15 @@ The public Pages build lives in the separate `opencode-observability` repo.
   (nm-applet, XFCE panel/session, OpenCode, autoheal circuit), system/user
   services and timers, Docker containers, ws24 resources/storage placement, top
   memory processes, Boot integrity & previous boot (unclean-shutdown evidence,
-  previous journal/syswatch sample/gaps, load/IO/swap/D-state), last resource-gate
-  decision, cycle pressure-backoff state, and deduplicated recent journal
-  warnings/errors plus lifecycle/autoheal/resource/storage state issues (secrets
-  redacted). Links go to Network, n8n Editor, and
+  previous journal/syswatch sample/gaps, load/IO/swap/D-state), USB root-disk
+  driver/quirk and `wl` blacklist state, off-root kernel capture status (NVMe
+  log bytes/time, EFI pstore state, captured critical Btrfs/sdb/USB/panic lines),
+  last resource-gate decision, cycle pressure-backoff state, Fedora 45
+  internal-SSD card (read-only mount status, auto-mount count, Dolphin paths,
+  root-password-gated Mount/Unmount dialog via host helper), and deduplicated
+  recent journal warnings/errors plus
+  lifecycle/autoheal/resource/storage state issues (secrets redacted). Links go
+  to Network, n8n Editor, and
   local Grafana; no action buttons/auto-kill. Use
   `scripts/maintenance/n8n-observability.py` for the loopback metrics stack
   and `n8n-plugins.py --status` for the installed observability node; no

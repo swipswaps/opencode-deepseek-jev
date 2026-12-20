@@ -254,85 +254,100 @@ def evaluate_resource_node(node, role, current, window=None, source="unknown"):
                       "value": round(float(value), 2), "unit": unit,
                       "threshold": threshold, "message": message})
 
+    def state_sev(value, thresholds, higher_bad=True):
+        if value is None:
+            return None
+        if higher_bad:
+            if value >= thresholds["crit"]:
+                return "critical"
+            if value >= thresholds["warn"]:
+                return "warning"
+        else:
+            if value <= thresholds["crit"]:
+                return "critical"
+            if value <= thresholds["warn"]:
+                return "warning"
+        return None
+
+    # Current state drives critical severity; a 24h peak/min that has since
+    # recovered is retained as a historical warning (not an active error).
     cur_io = _num(current.get("io_full"))
     win_io = _num((window or {}).get("io_full_max"))
-    io_peak = max([v for v in (cur_io, win_io) if v is not None], default=None)
-    if io_peak is not None and io_peak >= th["io_full_pct"]["warn"]:
-        sev = "critical" if io_peak >= th["io_full_pct"]["crit"] else "warning"
-        basis = (f"24h peak {win_io:.1f}% (current {cur_io:.1f}%)"
-                 if win_io is not None and (cur_io is None or win_io >= cur_io)
-                 else f"current {cur_io:.1f}%")
-        add("io_pressure", sev, io_peak, "%", th["io_full_pct"]["warn"],
-            f"IO full pressure {basis} >= {th['io_full_pct']['warn']:.0f}% threshold")
+    cur_sev = state_sev(cur_io, th["io_full_pct"], True)
+    if cur_sev:
+        add("io_pressure", cur_sev, cur_io, "%", th["io_full_pct"]["warn"],
+            f"IO full pressure current {cur_io:.1f}% >= {th['io_full_pct']['warn']:.0f}% threshold")
+    elif win_io is not None and state_sev(win_io, th["io_full_pct"], True):
+        add("io_pressure_peak", "warning", win_io, "%", th["io_full_pct"]["warn"],
+            f"IO full pressure 24h peak {win_io:.1f}% (current {cur_io if cur_io is not None else '?'}%) "
+            f">= {th['io_full_pct']['warn']:.0f}% threshold; not current")
 
     cpu = _num(current.get("cpu_count"))
     cur_load = _num(current.get("load1"))
     win_load = _num((window or {}).get("load1_max"))
     if cpu and cpu > 0:
-        candidates = []
-        if cur_load is not None:
-            candidates.append((cur_load / cpu, cur_load, "current"))
-        if win_load is not None:
-            candidates.append((win_load / cpu, win_load, "24h peak"))
-        if candidates:
-            per_cpu, raw, basis = max(candidates, key=lambda x: x[0])
-            if per_cpu >= th["load_per_cpu"]["warn"]:
-                sev = "critical" if per_cpu >= th["load_per_cpu"]["crit"] else "warning"
-                add("load_per_cpu", sev, per_cpu, "/cpu", th["load_per_cpu"]["warn"],
-                    f"load1 {raw:.1f} on {int(cpu)} CPU ({per_cpu:.2f}/CPU, {basis}) "
-                    f">= {th['load_per_cpu']['warn']:.1f}/CPU")
+        cur_pc = cur_load / cpu if cur_load is not None else None
+        win_pc = win_load / cpu if win_load is not None else None
+        cur_sev = state_sev(cur_pc, th["load_per_cpu"], True)
+        if cur_sev:
+            add("load_per_cpu", cur_sev, cur_pc, "/cpu", th["load_per_cpu"]["warn"],
+                f"load1 {cur_load:.1f} on {int(cpu)} CPU ({cur_pc:.2f}/CPU, current) "
+                f">= {th['load_per_cpu']['warn']:.1f}/CPU")
+        elif win_pc is not None and state_sev(win_pc, th["load_per_cpu"], True):
+            add("load_per_cpu_peak", "warning", win_pc, "/cpu", th["load_per_cpu"]["warn"],
+                f"load1 {win_load:.1f} on {int(cpu)} CPU ({win_pc:.2f}/CPU, 24h peak) "
+                f">= {th['load_per_cpu']['warn']:.1f}/CPU; not current")
 
     mem_total = _num(current.get("mem_total_kb"))
     if mem_total and mem_total > 0:
-        candidates = []
         cur_avail = _num(current.get("mem_avail_kb"))
         win_avail = _num((window or {}).get("mem_avail_min_kb"))
-        if cur_avail is not None:
-            candidates.append((cur_avail / mem_total * 100.0, cur_avail, "current"))
-        if win_avail is not None:
-            candidates.append((win_avail / mem_total * 100.0, win_avail, "24h min"))
-        if candidates:
-            pct, raw, basis = min(candidates, key=lambda x: x[0])
-            if pct < th["mem_avail_pct"]["warn"]:
-                sev = "critical" if pct < th["mem_avail_pct"]["crit"] else "warning"
-                add("memory_low", sev, pct, "%", th["mem_avail_pct"]["warn"],
-                    f"mem available {raw / 1048576.0:.2f} GB ({pct:.1f}%, {basis}) "
-                    f"< {th['mem_avail_pct']['warn']:.0f}% threshold")
+        cur_pct = cur_avail / mem_total * 100.0 if cur_avail is not None else None
+        win_pct = win_avail / mem_total * 100.0 if win_avail is not None else None
+        cur_sev = state_sev(cur_pct, th["mem_avail_pct"], False)
+        if cur_sev:
+            add("memory_low", cur_sev, cur_pct, "%", th["mem_avail_pct"]["warn"],
+                f"mem available {cur_avail / 1048576.0:.2f} GB ({cur_pct:.1f}%, current) "
+                f"< {th['mem_avail_pct']['warn']:.0f}% threshold")
+        elif win_pct is not None and state_sev(win_pct, th["mem_avail_pct"], False):
+            add("memory_low_min", "warning", win_pct, "%", th["mem_avail_pct"]["warn"],
+                f"mem available {win_avail / 1048576.0:.2f} GB ({win_pct:.1f}%, 24h min) "
+                f"< {th['mem_avail_pct']['warn']:.0f}% threshold; not current")
 
     swap_total = _num(current.get("swap_total_kb"))
     if swap_total and swap_total > 0:
-        candidates = []
         cur_swap = _num(current.get("swap_used_kb"))
         win_swap = _num((window or {}).get("swap_used_max_kb"))
-        if cur_swap is not None:
-            candidates.append((cur_swap / swap_total * 100.0, cur_swap, "current"))
-        if win_swap is not None:
-            candidates.append((win_swap / swap_total * 100.0, win_swap, "24h max"))
-        if candidates:
-            pct, raw, basis = max(candidates, key=lambda x: x[0])
-            if pct >= th["swap_used_pct"]["warn"]:
-                sev = "critical" if pct >= th["swap_used_pct"]["crit"] else "warning"
-                add("swap_high", sev, pct, "%", th["swap_used_pct"]["warn"],
-                    f"swap used {raw / 1048576.0:.2f} GB ({pct:.1f}%, {basis}) "
-                    f">= {th['swap_used_pct']['warn']:.0f}% threshold")
+        cur_pct = cur_swap / swap_total * 100.0 if cur_swap is not None else None
+        win_pct = win_swap / swap_total * 100.0 if win_swap is not None else None
+        cur_sev = state_sev(cur_pct, th["swap_used_pct"], True)
+        if cur_sev:
+            add("swap_high", cur_sev, cur_pct, "%", th["swap_used_pct"]["warn"],
+                f"swap used {cur_swap / 1048576.0:.2f} GB ({cur_pct:.1f}%, current) "
+                f">= {th['swap_used_pct']['warn']:.0f}% threshold")
+        elif win_pct is not None and state_sev(win_pct, th["swap_used_pct"], True):
+            add("swap_high_max", "warning", win_pct, "%", th["swap_used_pct"]["warn"],
+                f"swap used {win_swap / 1048576.0:.2f} GB ({win_pct:.1f}%, 24h max) "
+                f">= {th['swap_used_pct']['warn']:.0f}% threshold; not current")
 
     cur_ds = _num(current.get("dstate"))
     win_ds = _num((window or {}).get("dstate_max"))
-    dmax = max([v for v in (cur_ds, win_ds) if v is not None], default=None)
-    if dmax is not None and dmax >= th["dstate"]["warn"]:
-        sev = "critical" if dmax >= th["dstate"]["crit"] else "warning"
-        basis = (f"24h peak {int(dmax)} (current {int(cur_ds or 0)})"
-                 if win_ds is not None and (cur_ds is None or win_ds >= cur_ds)
-                 else f"current {int(cur_ds or 0)}")
-        add("dstate", sev, dmax, "procs", th["dstate"]["warn"],
-            f"D-state processes {basis} >= {th['dstate']['warn']} threshold")
+    cur_sev = state_sev(cur_ds, th["dstate"], True)
+    if cur_sev:
+        add("dstate", cur_sev, cur_ds, "procs", th["dstate"]["warn"],
+            f"D-state processes current {int(cur_ds)} >= {th['dstate']['warn']} threshold")
+    elif win_ds is not None and state_sev(win_ds, th["dstate"], True):
+        add("dstate_peak", "warning", win_ds, "procs", th["dstate"]["warn"],
+            f"D-state processes 24h peak {int(win_ds)} (current {int(cur_ds or 0)}) "
+            f">= {th['dstate']['warn']} threshold; not current")
 
     return {"node": node, "role": role, "source": source,
             "current": current, "window_24h": window,
             "flags": flags,
             "overall": "critical" if any(f["severity"] == "critical" for f in flags)
-                       else ("warning" if flags else "ok")}
-
+                       else ("warning" if flags else "ok"),
+            "current_flags": [f for f in flags if not f["kind"].endswith(("_peak", "_max", "_min"))],
+            "historical_flags": [f for f in flags if f["kind"].endswith(("_peak", "_max", "_min"))]}
 
 def local_resource_snapshot():
     current = read_local_host_resources()
@@ -943,13 +958,17 @@ def _journal_events(scope, limit=18):
         if "accessibility bus" in msg.lower():
             continue
         low = msg.lower()
+        if any(x in low for x in ("kauditd_printk_skb", "callbacks suppressed", "existing logind session id",
+                                  "filter_in_", "martian source", "ll header", "clipboard_daemon.service",
+                                  "pam_systemd(sudo:session): failed to check if /run/user/0/bus")):
+            continue
         sev = "error" if any(x in low for x in ("error", "failed", "failure", "critical", "traceback", "denied")) else "warning"
         events.append({"ts": ts, "source": "journal:" + scope, "unit": re.sub(r"\[\d+\]$", "", unit),
                        "severity": sev, "message": msg[:300]})
     return events
 
 
-def _lifecycle_events(limit=8):
+def _lifecycle_events(limit=8, container_status=None):
     p = OBS / "lifecycle.db"
     if not p.exists():
         return []
@@ -964,7 +983,15 @@ def _lifecycle_events(limit=8):
     except Exception:
         return []
     events = []
+    statuses = container_status if isinstance(container_status, dict) else {}
     for ts, kind, resource, severity, detail in rows:
+        if kind == "container-unhealthy":
+            # Only surface a container flag if the container is currently
+            # present and actually unhealthy; stale flags for removed/healthy
+            # containers otherwise remain "errors" forever between ETL runs.
+            current = statuses.get(str(resource or ""), "")
+            if "unhealthy" not in str(current).lower():
+                continue
         sev = "error" if str(severity).lower() in ("error", "critical") else "warning"
         events.append({"ts": ts, "source": "lifecycle.db", "unit": str(resource or kind),
                        "severity": sev, "message": _redact_log("%s %s: %s" % (kind or "", resource or "", detail or ""))})
@@ -1048,6 +1075,67 @@ def _previous_boot_audit():
     return out
 
 
+def usb_storage_audit():
+    cmdline = Path("/proc/cmdline").read_text(encoding="utf-8") if Path("/proc/cmdline").exists() else ""
+    vendor = product = driver = None
+    try:
+        dev = Path("/sys/block/sdb/device").resolve()
+        for q in [dev] + list(dev.parents):
+            if vendor is None and (q / "idVendor").is_file():
+                vendor = (q / "idVendor").read_text(encoding="utf-8").strip()
+                product = (q / "idProduct").read_text(encoding="utf-8").strip()
+            if driver is None:
+                drv = q / "driver"
+                if drv.exists() or drv.is_symlink():
+                    target = str(drv.resolve())
+                    if "/usb/drivers/" in target:
+                        driver = target.rsplit("/", 1)[-1]
+    except OSError:
+        pass
+    quirk_present = "152d:0578:u" in cmdline and "usb-storage.quirks=" in cmdline
+    m = re.search(r"modprobe\.blacklist=([^\s]+)", cmdline)
+    blacklist = m.group(1).split(",") if m else []
+    wl_blacklisted = "wl" in blacklist
+    radeon_blacklisted = "radeon" in blacklist
+    wl_loaded = Path("/sys/module/wl").exists()
+    radeon_loaded = Path("/sys/module/radeon").exists()
+    return {"device": ((vendor or "") + ":" + (product or "")).strip(":") or None,
+            "vendor": vendor, "product": product, "driver": driver,
+            "root_source": "/dev/sdb3",
+            "desired_quirk": "usb-storage.quirks=152d:0578:u,152d:0583:u",
+            "quirk_present": quirk_present, "wl_loaded": wl_loaded,
+            "wl_blacklisted": wl_blacklisted, "radeon_loaded": radeon_loaded,
+            "radeon_blacklisted": radeon_blacklisted,
+            "risk": bool(driver == "uas" and not quirk_present)}
+
+
+def boot_capture_info():
+    raw = Path("/mnt/nvme/ws24-logs/kernel-console.log")
+    err = Path("/mnt/nvme/ws24-logs/kernel-capture-errors.log")
+    pstore = Path("/sys/module/efi_pstore/parameters/pstore_disable")
+    try:
+        pstore_disable = pstore.read_text(encoding="utf-8").strip()
+    except OSError:
+        pstore_disable = None
+    def info(p):
+        try:
+            st = p.stat()
+            return {"path": str(p), "exists": True, "bytes": st.st_size,
+                    "mtime": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(st.st_mtime))}
+        except OSError:
+            return {"path": str(p), "exists": False, "bytes": 0, "mtime": None}
+    tail = []
+    try:
+        with open(err, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 16384))
+            tail = [x.strip() for x in f.read().decode("utf-8", errors="replace").splitlines() if x.strip()][-8:]
+    except OSError:
+        pass
+    return {"raw": info(raw), "errors": info(err), "errors_tail": tail,
+            "pstore_disable": pstore_disable, "active": info(raw)["exists"]}
+
+
 def system_snapshot():
     ts = now_iso()
     procs = _process_counts()
@@ -1105,13 +1193,20 @@ def system_snapshot():
     events = []
     for scope in ("user", "system"):
         events.extend(_journal_events(scope))
-    events.extend(_lifecycle_events())
+    events.extend(_lifecycle_events(container_status={c["name"]: c.get("detail", "") for c in containers}))
     resources = local_resource_snapshot()
     storage = storage_snapshot()
     previous_boot = _previous_boot_audit()
     top_memory = _top_memory_processes()
     resource_gate = read_json(OBS / "resource-gate.json")
     cycle_state = read_json(OBS / "observability-cycle.json")
+    usb_storage = usb_storage_audit()
+    boot_capture = boot_capture_info()
+    for line in boot_capture.get("errors_tail", [])[-4:]:
+        low = line.lower()
+        sev = "error" if any(x in low for x in ("error", "panic", "i/o", "failed", "corrupt", "reset", "oom")) else "warning"
+        events.append({"ts": ts, "source": "state:boot-capture", "unit": "kernel",
+                       "severity": sev, "message": _redact_log(line[:300])})
     if previous_boot.get("unclean"):
         sample = previous_boot.get("last_syswatch_sample") or {}
         detail = "unclean shutdown; previous journal last %s; last syswatch %s" % (
@@ -1124,6 +1219,18 @@ def system_snapshot():
         events.append({"ts": previous_boot.get("current_boot_start") or ts,
                        "source": "boot", "unit": "previous_boot",
                        "severity": "warning", "message": _redact_log(detail)})
+    if usb_storage.get("risk"):
+        events.append({"ts": ts, "source": "state:usb", "unit": "sdb",
+                       "severity": "warning",
+                       "message": "USB root disk %s uses uas driver without usb-storage.quirks=152d:0578:u; apply usb-uas-guard.py and reboot" % (usb_storage.get("device") or "?")})
+    if usb_storage.get("wl_loaded") and not usb_storage.get("wl_blacklisted"):
+        events.append({"ts": ts, "source": "state:usb", "unit": "wl",
+                       "severity": "warning",
+                       "message": "Unused proprietary wl module loaded and not blacklisted; kernel taint/return-thunk warning; stage modprobe.blacklist=wl via usb-uas-guard.py"})
+    if usb_storage.get("radeon_loaded") and not usb_storage.get("radeon_blacklisted"):
+        events.append({"ts": ts, "source": "state:usb", "unit": "radeon",
+                       "severity": "warning",
+                       "message": "radeon module loaded alongside amdgpu because modprobe.blacklist=radeon is missing; reapply usb-uas-guard.py to restore radeon,wl blacklist and reboot"})
     for f in resources.get("flags", []):
         events.append({"ts": ts, "source": "state:resources", "unit": f.get("node", "ws24"),
                        "severity": "error" if f.get("severity") == "critical" else "warning",
@@ -1173,6 +1280,8 @@ def system_snapshot():
             "apps": apps, "services": svc, "containers": containers,
             "resources": resources, "storage": storage, "events": events,
             "previous_boot": previous_boot, "top_memory": top_memory,
+            "usb_storage": usb_storage,
+            "boot_capture": boot_capture,
             "resource_gate": resource_gate,
             "cycle_pressure_backoff": (cycle_state or {}).get("pressure_backoff")}
 
