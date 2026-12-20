@@ -101,6 +101,9 @@ python3 scripts/maintenance/memory-guard.py --plan
 sudo python3 scripts/maintenance/memory-guard.py --apply   # operator sudo required
 python3 scripts/maintenance/usb-uas-guard.py --plan
 sudo python3 scripts/maintenance/usb-uas-guard.py --apply   # operator sudo required; reboot afterward
+python3 scripts/maintenance/repo-sync-activate.py --plan    # compare checkout with origin; show service activation plan
+python3 scripts/maintenance/repo-sync-activate.py --apply   # fast-forward clean checkout + install user capture/auto-recover services
+sudo python3 scripts/maintenance/repo-sync-activate.py --apply   # same plus root kernel-capture unit
 python3 scripts/maintenance/kernel-console-capture.py --status
 sudo python3 scripts/maintenance/boot-housekeeping.py --apply   # one-shot: root capture + old snapshots + GRUB cap/refresh
 sudo python3 scripts/maintenance/fstab-gvfs-show.py --apply    # show internal /mnt/nvme sda3 in Thunar (x-gvfs-show)

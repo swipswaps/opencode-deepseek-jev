@@ -83,6 +83,9 @@ read-only unless explicitly marked armed/recorded.
     # official dashboards under docker/n8n-observability/; never expose TCP/5678/19090/3001
     # read-only DB snapshot: ~/.n8n/database.sqlite (never print ~/.n8n/config)
     # off-root kernel capture status + one-shot root boot/snapshot housekeeping:
+    python3 scripts/maintenance/repo-sync-activate.py --plan     # checkout vs origin + service plan
+    python3 scripts/maintenance/repo-sync-activate.py --apply    # sync clean checkout + activate user services
+    sudo python3 scripts/maintenance/repo-sync-activate.py --apply  # also root capture unit
     python3 scripts/maintenance/kernel-console-capture.py --status
     sudo python3 scripts/maintenance/boot-housekeeping.py --apply
 
@@ -2279,6 +2282,10 @@ Catalog backfill — 2026-12-18
 -----------------------------
 
   test-backchannel-n8n.py        Playwright desktop/mobile check for backchannel + n8n panels (--self-test, --screenshots).
+  test-f45-mount-ui.py           Playwright UX test for the Fedora 45 storage card and root-password mount/unmount dialog.
+  test-incident-explorer.py      Playwright desktop/mobile test for the DuckDB error index + D3 Incident Evidence explorer.
+  test-system-ux-upgrade.py      Playwright desktop/mobile test for System DuckDB error search, evidence link and responsiveness.
+  maintenance/repo-sync-activate.py fast-forward a clean checkout from origin and activate user capture/auto-recovery services.
   maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
