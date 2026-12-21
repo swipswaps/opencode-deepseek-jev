@@ -46,6 +46,10 @@ def run(argv, timeout=30, heartbeat=0):
         last = start
         while p.poll() is None:
             if heartbeat:
+                if timeout and time.monotonic() - start > timeout:
+                    p.kill()
+                    out, err = p.communicate()
+                    return 124, out or "", (err or "") + " timeout=%ss" % timeout
                 time.sleep(1)
                 now = time.monotonic()
                 if now - last >= heartbeat:
@@ -136,7 +140,7 @@ def apply():
         results.append(measure("btrfs filesystem usage", ["btrfs", "filesystem", "usage", "/"], timeout=30))
         for path in CANDIDATES:
             if Path(path).exists():
-                results.append(measure("du %s" % path, ["du", "-x", "-k", "--max-depth=1", path], timeout=300))
+                results.append(measure("du %s" % path, ["du", "-x", "-k", "--max-depth=1", path], timeout=1800))
             else:
                 results.append({"label": "du %s" % path, "cmd": [], "rc": 0, "out": "(absent)", "err": ""})
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

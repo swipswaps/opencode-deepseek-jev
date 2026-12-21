@@ -106,7 +106,8 @@ exit=0
 - `scripts/remote-run.sh --host 10.100.0.1 --script scripts/node-fix.sh -- --apply --only units` plus `sudo -n systemctl reset-failed accounts-daemon.service` cleared Lighthouse's failed units (current `systemctl --failed` empty; `accounts-daemon` is inactive/enabled residual).
 - Updated `host-autoheal.py` deployed to `/opt/opencode-deepseek-jev/scripts/maintenance/host-autoheal.py` on both peers; `host-autoheal.py --once` and `--status` now show all checks `ok` on Lighthouse and Darkhouse (`live.json` fresh from `~/.local/state/syswatch/live.json`; Lighthouse device-manager active; Darkhouse disabled optional).
 - CI: `gate`, `lint`, `static` pass on PR #8 after fixing the handoff report telemetry/answer-audit findings and `docker-port-policy.sh`; GitGuardian still reports the historical test literal at commit `e34e65b` (`incident 43442536`, false positive; current tree no longer adds it).
-- `python3 scripts/maintenance/f45-migration-preflight.py --self-test` and `--plan` pass; `--apply` is staged for the operator `sudo` run on ws24.
+- `python3 scripts/maintenance/f45-migration-preflight.py --self-test` and `--plan` pass; `--apply` ran on ws24 and produced `/mnt/nvme/ws24-logs/f45-migration-preflight-20261221T140129Z.md` (`result: PASS`, both mounts unmounted). Measured: internal `/dev/sda3` 221G with 43G used / 174G available; rollback `/dev/sdb3` 930G with 280G used; Btrfs free estimated 173.77 GiB (min 98.31 GiB, unallocated 150.91 GiB); candidate totals in KiB: owner home 239,664,952 (~228.6 GiB), `/etc` 42,936, `/var` 52,753,932 (~50.3 GiB; `/var/lib` 42,433,784, `/var/cache` 9,741,560), `/root` 2,364,072 (~2.25 GiB), `/opt` 694,392 (~678 MiB). Home top consumers: Documents 97,593,240 (~93.1 GiB), Downloads 49,998,360 (~47.7 GiB), `.cache` 24,144,060 (~23.0 GiB), `backups` 10,529,156 (~10.0 GiB), `.local` 9,812,084 (~9.4 GiB), `.npm` 6,565,768 (~6.3 GiB), `.venvs` 6,423,644 (~6.1 GiB). Full copy (~281.8 GiB) exceeds 174G free; selective pruning/archiving is required.
+- `sudo python3 scripts/maintenance/selfheal-install.py` (no `--apply`) printed the plan only; its root-context user-unit probe was fixed to query the owner user manager, but `device-manager-recover.timer` remains `not-found` until `--apply` is run.
 
 ## What changed
 
@@ -354,13 +355,16 @@ network in the compose override.
    `rustdesk` are `Restart=on-failure`, and `host-autoheal.py --status` reports
    all checks `ok` (`live.json` fresh, `net-live.service` active).
 8. **Install ws24 `device-manager-recover.timer` (operator sudo):** rerun
-   `sudo python3 scripts/maintenance/selfheal-install.py --apply`; it now invokes
+   `sudo python3 scripts/maintenance/selfheal-install.py --apply` (the prior run
+   omitted `--apply` and only printed the plan); it now invokes
    `device-manager-install.sh --host auto` when the unit is absent. Verify
    `systemctl is-active device-manager-recover.timer` returns `active`.
-9. **Run migration preflight (operator sudo):**
-   `sudo python3 scripts/maintenance/f45-migration-preflight.py --apply`; verify
-   the timestamped report under `/mnt/nvme/ws24-logs/` and that `findmnt`
-   reported `/mnt/f43-ro` / `/mnt/f43-home` as `ro` before unmount.
+9. **Completed — migration preflight:** report
+   `/mnt/nvme/ws24-logs/f45-migration-preflight-20261221T140129Z.md` measured
+   ~281.8 GiB of candidates against 174G free; home alone is ~228.6 GiB
+   (Documents ~93.1 GiB, Downloads ~47.7 GiB, `.cache` ~23.0 GiB, backups ~10.0
+   GiB). Next: choose a pruned selective set that fits the ~174 GiB free space
+   and write a reviewed copy plan; do not copy yet.
 10. **GitGuardian historical false positive:** dismiss incident `43442536`
     (commit `e34e65b`, `scripts/maintenance/eero-net-audit.py` test fixture
     `"password": "do-not-print"`) in the GitGuardian dashboard, or rewrite PR #8
@@ -368,12 +372,14 @@ network in the compose override.
 
 ## Next unit
 
-**Unit: Fedora 45 selective migration preflight (root checkpoint, non-destructive).**
-Mount `/dev/sdb3` read-only, measure `/home/owner`, `/etc`, and candidate data
-paths against the ~177 GiB free on `/dev/sda3`, and produce a reviewed
-copy/merge plan with explicit rollback. Do not copy, delete, or modify the
-rollback disk; verify with `findmnt /mnt/f45-ro` showing `ro` and a timestamped
-measurement report under `/mnt/nvme/ws24-logs/`.
+**Unit: selective migration data-set plan from the preflight report (no copy yet).**
+Using `/mnt/nvme/ws24-logs/f45-migration-preflight-20261221T140129Z.md`, choose a
+pruned set that fits the ~174 GiB free on `/dev/sda3` (e.g., archive/exclude
+Downloads, `.cache`, old backups, and most of Documents; keep repos, keys,
+configs, and required application state), document exact include/exclude paths
+and a restore/rollback test, and get operator approval before any copy. Do not
+delete or modify the rollback disk; verify the proposed set's measured size is
+below the available space with margin.
 
 ## Multi-node recovery
 

@@ -21,6 +21,7 @@ Usage:
 import argparse
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,17 @@ def run(argv, timeout=40):
 
 
 def unit_state(unit, user=False):
-    base = ["systemctl", "--user"] if user else ["systemctl"]
+    if user and os.geteuid() == 0:
+        try:
+            pw = pwd.getpwnam("owner")
+            base = ["runuser", "-u", "owner", "--", "env",
+                    "XDG_RUNTIME_DIR=/run/user/%d" % pw.pw_uid,
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % pw.pw_uid,
+                    "systemctl", "--user"]
+        except KeyError:
+            base = ["systemctl", "--user"]
+    else:
+        base = ["systemctl", "--user"] if user else ["systemctl"]
     rc_a, out_a, _ = run(base + ["is-active", unit], timeout=8)
     rc_e, out_e, _ = run(base + ["is-enabled", unit], timeout=8)
     return {
