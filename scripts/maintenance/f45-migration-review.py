@@ -21,6 +21,7 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,25 +61,29 @@ def say(msg):
 def run(argv, timeout=60, heartbeat=0):
     p = None
     try:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        start = time.monotonic()
-        last = start
-        while p.poll() is None:
-            if heartbeat:
+        with tempfile.TemporaryFile(mode="w+t") as out_f, tempfile.TemporaryFile(mode="w+t") as err_f:
+            p = subprocess.Popen(argv, stdout=out_f, stderr=err_f, text=True)
+            start = time.monotonic()
+            last = start
+            while p.poll() is None:
                 if timeout and time.monotonic() - start > timeout:
                     p.kill()
-                    out, err = p.communicate()
-                    return 124, out or "", (err or "") + " timeout=%ss" % timeout
-                time.sleep(1)
-                now = time.monotonic()
-                if now - last >= heartbeat:
-                    say("running %ds: %s" % (int(now - start), " ".join(argv)))
-                    last = now
-            else:
-                out, err = p.communicate(timeout=timeout)
-                return p.returncode, out or "", err or ""
-        out, err = p.communicate()
-        return p.returncode, out or "", err or ""
+                    p.wait()
+                    out_f.seek(0)
+                    err_f.seek(0)
+                    return 124, out_f.read(), err_f.read() + " timeout=%ss" % timeout
+                if heartbeat:
+                    time.sleep(1)
+                    now = time.monotonic()
+                    if now - last >= heartbeat:
+                        say("running %ds: %s" % (int(now - start), " ".join(argv)))
+                        last = now
+                else:
+                    time.sleep(0.1)
+            p.wait()
+            out_f.seek(0)
+            err_f.seek(0)
+            return p.returncode, out_f.read() or "", err_f.read() or ""
     except Exception as exc:
         if p is not None:
             try:
@@ -202,8 +207,9 @@ def apply(deep=False):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         report.write_text("\n".join(lines) + "\n", encoding="utf-8")
         say("report=%s" % report)
-        print("result: PASS")
-        return 0
+        partial = any(item.get("rc") == 124 for item in results)
+        print("result: %s" % ("PARTIAL" if partial else "PASS"))
+        return 1 if partial else 0
     finally:
         unmount(ROLLBACK_HOME, mounted_home)
         unmount(ROLLBACK_ROOT, mounted_root)
