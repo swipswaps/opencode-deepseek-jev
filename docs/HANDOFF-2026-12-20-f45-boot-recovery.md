@@ -107,7 +107,9 @@ exit=0
 - Updated `host-autoheal.py` deployed to `/opt/opencode-deepseek-jev/scripts/maintenance/host-autoheal.py` on both peers; `host-autoheal.py --once` and `--status` now show all checks `ok` on Lighthouse and Darkhouse (`live.json` fresh from `~/.local/state/syswatch/live.json`; Lighthouse device-manager active; Darkhouse disabled optional).
 - CI: `gate`, `lint`, `static` pass on PR #8 after fixing the handoff report telemetry/answer-audit findings and `docker-port-policy.sh`; GitGuardian still reports the historical test literal at commit `e34e65b` (`incident 43442536`, false positive; current tree no longer adds it).
 - `sudo python3 scripts/maintenance/f45-migration-preflight.py --apply --deep --budget-gib 140` produced `/mnt/nvme/ws24-logs/f45-migration-preflight-deep-20261221T152931Z.md` (`result: PASS`, both mounts unmounted). Calculation: full candidates 281.83 GiB; excluded core 119.37 GiB (home 110.08 + `/var/cache` 9.29); included core 162.46 GiB; Documents 93.07 GiB; included without Documents 69.39 GiB; free estimate 173.76 GiB (min 98.30 GiB); budget 140 GiB PASS. Keep-Documents scenarios: 0 GiB -> 69.39 GiB; 20 -> 89.39 GiB (min headroom +8.91); 30 -> 99.39 GiB (min headroom -1.09); 40 -> 109.39 GiB; 50 -> 119.39 GiB; 60 -> 129.39 GiB (all <= budget; only 0-20 GiB fit the conservative min free). Deep findings: `Documents` top entries include `69f7bcc6-...` 28.35 GiB, `058b61d871e126f2` 12.22, `jose` 11.14, `69f7bcc6-...bak` 7.20, `scripts` 4.45; `.local` = share 4.87 + lib 3.07 + node_modules 1.10; `/var/lib` = docker 37.24 + flatpak 1.43 + pgsql 0.80 + plocate 0.58; `backups` = `m2-20261208` 10.04 GiB. The Fedora 45 DockerRootDir is `/var/lib/docker`, so the Fedora 43 37.24 GiB docker directory needs an explicit keep/rebuild/exclude decision; excluding it would reduce included-without-Documents to 32.15 GiB.
-- `sudo python3 scripts/maintenance/f45-migration-apply.py --apply` returned `result: PASS` (`report=/mnt/nvme/ws24-logs/f45-migration-apply-20261221T175006Z.md`): copied only `Documents/058b61d871e126f2/repo` (0.86 GiB), `Documents/c014e170dbcae936` (0.90 GiB), and `Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839` (2.34 GiB); rollback disk unmounted. `Documents/058b61d871e126f2` parent directory is still root-owned; run `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` to fix it.
+- `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` returned `result: PASS`; `/home/owner/Documents/058b61d871e126f2` and its `repo` tree are owner-owned. `loginctl enable-linger owner` returned 0 and `Linger=yes`.
+- Lighthouse `accounts-daemon.service` was disabled and reset (`disabled/inactive`); Lighthouse `systemctl --failed` is empty. `fleet-baseline.py --audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
+- `sudo python3 scripts/maintenance/f45-migration-apply.py --apply` returned `result: PASS` (`report=/mnt/nvme/ws24-logs/f45-migration-apply-20261221T175006Z.md`): copied only `Documents/058b61d871e126f2/repo` (0.86 GiB), `Documents/c014e170dbcae936` (0.90 GiB), and `Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839` (2.34 GiB); rollback disk unmounted.
 - `device-manager-recover.service` was failing because the seeded old secondary USB Wi-Fi adapter `00:6d:0e:02:7e:46` is absent; `device-manager.py set 00:6d:0e:02:7e:46 enabled=0` disabled it. Timer active/enabled; latest recover run exited 0; system failed-unit list empty.
 - `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply` cleared Darkhouse's fullscreen YouTube window again (`remaining_fullscreen=0`); `fleet-baseline.py --capture` at `2026-12-21T13:07:12-05:00` recaptured all nodes, and `--audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
 
@@ -339,9 +341,8 @@ network in the compose override.
    Fedora 45 handoff.
 3. **Handled — Darkhouse fullscreen warning:** cleared remotely; it can recur if
    a peer opens another fullscreen video (host-side condition; read-only scope).
-4. **Optional operator check:** `loginctl show-user owner -p Linger` reports
-   `Linger=no`; enable linger with `sudo loginctl enable-linger owner` if user
-   units must start at boot before login.
+4. **Completed — linger:** `loginctl enable-linger owner` returned 0;
+   `loginctl show-user owner -p Linger` reports `Linger=yes`.
 5. **Completed — Darkhouse system CA anchor:** installed
    `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt` and ran
    `update-ca-trust`; strict `curl` from Darkhouse to ws24 returns `401 verify=0`.
@@ -366,17 +367,15 @@ network in the compose override.
     (commit `e34e65b`, `scripts/maintenance/eero-net-audit.py` test fixture
     `"password": "do-not-print"`) in the GitGuardian dashboard, or rewrite PR #8
     history with explicit approval; the current tree no longer adds the literal.
-11. **Pending ownership fix (operator sudo):** run
-    `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` to
-    chown `/home/owner/Documents/058b61d871e126f2` (parent directory was created
-    root-owned; the copied `repo` tree itself is owner-owned).
+11. **Completed — ownership fix:** `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` returned `result: PASS`; parent and `repo` are owner-owned.
+12. **Completed — Lighthouse accounts-daemon:** disabled and reset (`disabled/inactive`); Lighthouse failed-unit list is empty.
 
 ## Next unit
 
-**Unit: final operator closure.** Run the ownership fix above, optionally enable
-linger (`sudo loginctl enable-linger owner`), and dismiss the historical
-GitGuardian false positive or approve a PR history rewrite. No further data copy
-is planned; Fedora 43 `/dev/sdb3` remains the recovery source for everything
+**Unit: final external closure.** Only the historical GitGuardian false positive
+remains: dismiss incident `43442536` in the GitGuardian dashboard or approve a
+PR #8 history rewrite (force-push not performed). No further data copy is
+planned; Fedora 43 `/dev/sdb3` remains the recovery source for everything
 excluded from the minimal set. Verify `fleet-baseline.py --audit` stays
 `errors=0` and `systemctl --failed` / `systemctl --user --failed` stay empty.
 
@@ -436,8 +435,8 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   `2026-12-21T13:07:12-05:00`; `--audit` reports all nodes `findings=none`,
   `errors=0`. Darkhouse's fullscreen warning was cleared; it can recur if a peer
   opens a new fullscreen video (fleet scope remains read-only for peers).
-- User-level n8n/observability parity is restored and active; `Linger=no` means
-  those user units start at login unless linger is enabled. The observability
+- User-level n8n/observability parity is restored and active; `Linger=yes` so
+  those user units start at boot before login. The observability
   hot databases are symlinked to `/mnt/nvme/observability-data` and n8n uses
   `/mnt/nvme/n8n-data/database.sqlite`.
 - The dashboard and OpenCode web stack run on ws24 (`10.100.0.24`); Lighthouse
@@ -449,9 +448,8 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   `system-autoheal.py --status`; the obsolete `syswatch.timer` check was removed
   from `host-autoheal.py`. `device-manager-recover.timer` is installed,
   active/enabled, and its service exits 0 after disabling the absent old USB
-  adapter. Lighthouse's `accounts-daemon.service` remains inactive/enabled after
-  its failed restart timeout; the failed state was reset and the other baseline
-  failures cleared.
+  adapter. Lighthouse's `accounts-daemon.service` is disabled/reset
+  (`disabled/inactive`), and the Lighthouse failed-unit list is empty.
 - The chat-database audit is read-only and bounded to recent sessions; it does
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration
