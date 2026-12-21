@@ -36,6 +36,7 @@ DROPINS = {
     "rustdesk.service": "[Service]\nRestart=on-failure\nRestartSec=5s\n",
 }
 SYSTEM_AUTOHEAL = REPO / "scripts/maintenance/system-autoheal.py"
+DEVICE_MANAGER_INSTALL = REPO / "scripts/maintenance/device-manager-install.sh"
 
 
 def say(msg):
@@ -72,6 +73,11 @@ def restart_policy(unit):
     return out.strip() if rc == 0 else "unknown"
 
 
+def unit_load(unit):
+    rc, out, _ = run(["systemctl", "show", unit, "-p", "LoadState", "--value"], timeout=8)
+    return out.strip() if rc == 0 and out.strip() else "not-found"
+
+
 def dropin_path(unit):
     return DROPIN_DIR / (unit + ".d") / "20-restart.conf"
 
@@ -90,11 +96,14 @@ def inventory():
     user = {}
     for unit in ("host-autoheal.timer", "net-live.service", "opencode-web-health.timer"):
         user[unit] = unit_state(unit, user=True)
+    dm = unit_state("device-manager-recover.timer")
+    dm["load"] = unit_load("device-manager-recover.timer")
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": os.uname().nodename,
         "system_autoheal": timer,
         "system_autoheal_installed": SYSTEM_AUTOHEAL.is_file(),
+        "device_manager": dm,
         "restart_units": units,
         "user_units": user,
     }
@@ -113,6 +122,13 @@ def print_plan(inv):
     for unit, st in inv["user_units"].items():
         if st["active"] != "active":
             print("[plan] user unit %s is %s (install via its repo tool)" % (unit, st["active"]))
+    dm = inv["device_manager"]
+    if dm["load"] == "not-found":
+        print("[plan] install/enable device-manager-recover.timer via device-manager-install.sh --host auto")
+    elif dm["active"] != "active" and dm["enabled"] == "disabled":
+        print("[plan] device-manager-recover.timer installed but disabled (optional; skipped)")
+    elif dm["active"] != "active":
+        print("[plan] enable --now device-manager-recover.timer")
     print("[plan] apply command: sudo python3 scripts/maintenance/selfheal-install.py --apply")
 
 
@@ -159,9 +175,25 @@ def apply():
         say("system-autoheal install rc=%s %s" % (rc, (err or out).strip()[-160:]))
     else:
         say("system-autoheal.timer already active/enabled")
+    dm = unit_state("device-manager-recover.timer")
+    dm_load = unit_load("device-manager-recover.timer")
+    if dm_load == "not-found":
+        if DEVICE_MANAGER_INSTALL.is_file():
+            rc, out, err = run(["bash", str(DEVICE_MANAGER_INSTALL), "--host", "auto"], timeout=120)
+            say("device-manager install rc=%s %s" % (rc, (err or out).strip()[-160:]))
+        else:
+            say("missing %s" % DEVICE_MANAGER_INSTALL)
+    elif dm["active"] != "active" and dm["enabled"] == "enabled":
+        rc, out, err = run(["systemctl", "enable", "--now", "device-manager-recover.timer"], timeout=30)
+        say("device-manager enable rc=%s %s" % (rc, (err or out).strip()[-120:]))
+    elif dm["active"] != "active" and dm["enabled"] == "disabled":
+        say("device-manager-recover.timer installed but disabled (optional; skipped)")
     inv = inventory()
+    dm_ok = (inv["device_manager"]["active"] == "active" or
+             inv["device_manager"]["enabled"] == "disabled")
     ok = (inv["system_autoheal"]["active"] == "active" and
           inv["system_autoheal"]["enabled"] == "enabled" and
+          dm_ok and
           all(st["dropin_matches"] and st["restart"] == "on-failure"
               for st in inv["restart_units"].values()))
     state = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "inventory": inv}
@@ -175,6 +207,9 @@ def apply():
         inv["system_autoheal"]["active"], inv["system_autoheal"]["enabled"]))
     for unit, st in inv["restart_units"].items():
         print("[verify] %-16s restart=%s dropin=%s" % (unit, st["restart"], st["dropin_matches"]))
+    print("[verify] device-manager-recover.timer active=%s enabled=%s load=%s" % (
+        inv["device_manager"]["active"], inv["device_manager"]["enabled"],
+        inv["device_manager"]["load"]))
     print("result: %s" % ("PASS" if ok else "PARTIAL"))
     return 0 if ok else 1
 
@@ -196,6 +231,7 @@ def self_test():
         check("%s has bounded delay" % unit, "RestartSec=5s" in content)
         check("%s drop-in path is /etc/systemd" % unit, str(dropin_path(unit)).startswith("/etc/systemd/system/"))
     check("system-autoheal script exists", SYSTEM_AUTOHEAL.is_file())
+    check("device-manager installer exists", DEVICE_MANAGER_INSTALL.is_file())
     check("plan includes apply command",
           "selfheal-install.py --apply" in Path(__file__).read_text(encoding="utf-8"))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))

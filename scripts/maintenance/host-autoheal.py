@@ -53,7 +53,14 @@ def request_path():
 
 
 def live_path():
-    return Path(os.environ.get("NET_LIVE_OUT", "/mnt/nvme/syswatch/live.json"))
+    env = os.environ.get("NET_LIVE_OUT")
+    if env:
+        return Path(env)
+    for candidate in (Path("/mnt/nvme/syswatch/live.json"),
+                      Path.home() / ".local/state/syswatch/live.json"):
+        if candidate.exists() or candidate.parent.is_dir():
+            return candidate
+    return Path("/mnt/nvme/syswatch/live.json")
 
 
 def load_state(path):
@@ -109,6 +116,14 @@ def service_active(scope, unit):
     else:
         rc, out, err = run(["systemctl", "is-active", "--quiet", unit], timeout=5)
     return rc == 0
+
+
+def unit_enabled(scope, unit):
+    cmd = (["systemctl", "--user"] if scope == "user" else ["systemctl"]) + [
+        "is-enabled", unit,
+    ]
+    rc, out, err = run(cmd, timeout=5)
+    return out.strip() or ("enabled" if rc == 0 else "disabled")
 
 
 def service_restart(scope, unit):
@@ -297,15 +312,25 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
         "recent_actions": 0,
     }
     dm_loaded = unit_loaded("system", "device-manager-recover.timer")
+    dm_enabled = unit_enabled("system", "device-manager-recover.timer") if dm_loaded else ""
     dm_ok = service_active("system", "device-manager-recover.timer") if dm_loaded else True
-    checks["device-manager-recover.timer"] = {
-        "ok": bool(dm_ok),
-        "detail": ("active" if dm_ok else "inactive (system unit needs root; check with systemctl)")
-        if dm_loaded else "not installed (skipped)",
-        "performed": "",
-        "circuit_until": 0,
-        "recent_actions": 0,
-    }
+    if dm_loaded and not dm_ok and dm_enabled == "disabled":
+        checks["device-manager-recover.timer"] = {
+            "ok": True,
+            "detail": "installed but disabled (optional; skipped)",
+            "performed": "",
+            "circuit_until": 0,
+            "recent_actions": 0,
+        }
+    else:
+        checks["device-manager-recover.timer"] = {
+            "ok": bool(dm_ok),
+            "detail": ("active" if dm_ok else "inactive (system unit needs root; check with systemctl)")
+            if dm_loaded else "not installed (skipped)",
+            "performed": "",
+            "circuit_until": 0,
+            "recent_actions": 0,
+        }
 
     history = state.setdefault("history", [])
     history.append({

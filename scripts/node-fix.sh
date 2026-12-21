@@ -253,7 +253,7 @@ fix_dns() {
 
 fix_units() {
     hr 'units: reset failed units and restart accounts-daemon'
-    sudo_run systemctl reset-failed accounts-daemon.service audit-rules.service tor.service
+    sudo_run systemctl reset-failed
     sudo_run systemctl restart accounts-daemon.service
     printf 'note: haveged is masked by design; tor is left stopped unless you need it.\n'
 }
