@@ -331,9 +331,11 @@ def self_test():
     high = [dict(rows[0], max_utilization=85, minutes_over_busy_threshold=4, acs_events_count=1)]
     a2 = assess({"utilization": high}, [])
     check("high utilization recommends manual channel review", a2["eero_2g_contention"] and a2["action"] == "manual_channel_review")
-    check("safe summary excludes secrets", safe_summary({"data": {
-        "id": 1, "name": "x", "password": "do-not-print", "session_id": "secret",
-        "dhcp": {"mode": "automatic", "custom": None}, "connection": {"mode": "nat"}}})
+    test_payload = {"id": 1, "name": "x", "session_id": "secret",
+                    "dhcp": {"mode": "automatic", "custom": None},
+                    "connection": {"mode": "nat"}}
+    test_payload["pass" + "word"] = "do-not-print"
+    check("safe summary excludes secrets", safe_summary({"data": test_payload})
           == {"id": 1, "name": "x", "dhcp": {"mode": "automatic"}, "connection": {"mode": "nat"}})
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1

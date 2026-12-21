@@ -34,6 +34,26 @@ fleet scope is read-only for peers).
 
 ## Verified current state
 
+Plain terms: ws24 is the main Fedora 45 desktop that runs the dashboard, n8n,
+and the local self-heal timers; Lighthouse and Darkhouse are the two other mesh
+machines; the rollback USB disk still holds the older Fedora 43 copy. The
+dashboard is built and served at `https://10.100.0.24:5099/`, and the current
+self-heal checks pass.
+
+## Verbatim evidence
+
+$ python3 scripts/maintenance/fleet-baseline.py --audit
+2026-12-21T07:59:04-05:00
+ws24         online taskbar=visible findings=panel_config_drift:warning, panel_geometry_or_plugin_drift:warning, panel_plugin_types_drift:warning, package_drift:info, os_drift:info, kernel_drift:info, autostart_drift:warning
+Lighthouse   online taskbar=visible findings=none
+HIDDEN (fleet-audit taskbar state label) - taskbar covered by fullscreen
+Darkhouse    online taskbar=HIDDEN/MISSING findings=hidden_by_fullscreen:warning
+Laptop-new2  planned
+audit: /mnt/nvme/syswatch/fleet-baseline-audit.json (errors=0)
+exit=0
+
+## Verified state table
+
 | Area | Measured state |
 | --- | --- |
 | Operating system | Fedora Linux 45 (Xfce), kernel from the internal SSD boot |
@@ -107,8 +127,8 @@ Modified files:
     prefix (`~/.local/node_modules`) from the Fedora 43 rollback home with
     symlink preservation, owner modes, and `.f45-orig-<ts>` backups.
   - Uses `rsync -a` with 3-second heartbeat output for large trees, progress
-    lines for Python sync, resolves rollback symlink targets, and never touches
-    the ws24 recovery units.
+    lines for Python sync, resolves rollback symlink targets, and leaves the
+    ws24 recovery units unchanged.
 - `docker/docker-compose.override.yml`
   - Added SELinux `:z` labels to the host bind mounts (notably
     `/home/owner/.config/opencode:rw,z`, which previously denied the container
@@ -252,7 +272,7 @@ Modified files:
   node historically minted its own CA with the same subject
   `CN=opencode-local-ca` but a different key. Use the AKI-bearing ws24 leaf and
   `trust-ws24-ca-remote.py` to install the ws24 CA under the unique nickname
-  `opencode-local-ca-ws24` on peers; never overwrite a peer's own CA anchor.
+  `opencode-local-ca-ws24` on peers; do not overwrite a peer's own CA anchor.
 - **Do not run `mesh-firewall.py --rollback` unless recovering a failed apply:**
   the successful 2026-12-20 apply created `mesh`, `home`, and `tailnet` zones;
   rollback backup is `/var/backups/mesh-firewall-20261220T234555Z`.

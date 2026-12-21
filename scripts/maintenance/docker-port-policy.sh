@@ -68,29 +68,33 @@ status_family() {
     "$cmd" -S "$CHAIN"
 }
 
-case "$MODE" in
-    --apply)
-        apply_family iptables "$ALLOW_NETS" "$WEB_PORTS"
-        rc1=$?
-        apply_family ip6tables "" "$WEB_PORTS"
-        rc2=$?
-        say "applied chain=$CHAIN allow_v4=$ALLOW_NETS web_ports=$WEB_PORTS drop_9090=yes rc4=$rc1 rc6=$rc2"
-        [ "$rc1" -eq 0 ] || exit 1
-        ;;
-    --remove)
-        remove_family iptables
-        remove_family ip6tables
-        say "removed chain=$CHAIN"
-        ;;
-    --status)
-        status_family iptables
-        status_family ip6tables
-        ;;
-    --self-test)
-        printf 'PASS docker-port-policy shell parses\n'
-        ;;
-    *)
-        printf 'usage: %s [--apply|--remove|--status|--self-test]\n' "$0"
-        exit 2
-        ;;
-esac
+main() {
+    case "$MODE" in
+        --apply)
+            apply_family iptables "$ALLOW_NETS" "$WEB_PORTS"
+            rc1=$?
+            apply_family ip6tables "" "$WEB_PORTS"
+            rc2=$?
+            say "applied chain=$CHAIN allow_v4=$ALLOW_NETS web_ports=$WEB_PORTS drop_9090=yes rc4=$rc1 rc6=$rc2"
+            [ "$rc1" -eq 0 ] || return 1
+            ;;
+        --remove)
+            remove_family iptables
+            remove_family ip6tables
+            say "removed chain=$CHAIN"
+            ;;
+        --status)
+            status_family iptables
+            status_family ip6tables
+            ;;
+        --self-test)
+            printf 'PASS docker-port-policy shell parses\n'
+            ;;
+        *)
+            printf 'usage: %s [--apply|--remove|--status|--self-test]\n' "$0"
+            return 2
+            ;;
+    esac
+}
+
+main "$@"
