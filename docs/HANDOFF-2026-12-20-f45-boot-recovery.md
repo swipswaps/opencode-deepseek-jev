@@ -22,9 +22,13 @@ made earlier remain in the recovery commit: the taskbar recovery launches
 restored panel when the recovery service exits, and fullscreen recovery works
 without `wmctrl` through a direct X Window System (X11) client message; web
 recovery also falls back to Docker Compose when the `opencode-web.service` user
-unit is absent. The remaining structural work is the user-level
-n8n/observability service restore, the selective Fedora 43 -> Fedora 45
-root/home migration, and a deliberate Fedora 45 baseline recapture. `Darkhouse`
+unit is absent. User-level n8n/observability parity is also restored: n8n 1.95.3
+was restored from the rollback `~/.local/node_modules` prefix, the `~/.n8n`
+config and database link are in place, and n8n metrics, Prometheus, Grafana, the
+n8n editor proxy, observability timers, web recovery watchdogs, and
+`opencode-web.service` are active (the web stack is managed by the user unit
+again). The remaining structural work is the selective Fedora 43 -> Fedora 45
+root/home migration and a deliberate Fedora 45 baseline recapture. `Darkhouse`
 reports `hidden_by_fullscreen` (a Firefox video is fullscreen on that peer;
 fleet scope is read-only for peers).
 
@@ -36,15 +40,16 @@ fleet scope is read-only for peers).
 | Root/home filesystem | `/dev/sda3`, Btrfs, 221 GiB size, 40 GiB used, 177 GiB free (19%) |
 | Shared data mount | `/mnt/nvme` is `/dev/sda3[/@opencode]`, read/write |
 | OpenCode data | `/home/owner/.local/share/opencode` resolves to `/mnt/nvme/opencode-data`; ~2.4 GiB database present |
-| Repository | `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo`; branch `chore/remove-opencodereview-fast-search`; commit `05dbaa0` added the recovery fixes and this handoff; this commit adds `scripts/maintenance/f45-node-parity.py` and updates this handoff |
+| Repository | `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo`; branch `chore/remove-opencodereview-fast-search`; commit `05dbaa0` added the recovery fixes and this handoff; commit `5d99831` added `f45-node-parity.py`; this commit adds `f45-user-parity.py`, the SELinux-safe compose override fix, and this handoff update |
 | GitHub authentication | `gh` authenticated as `swipswaps`; branch matches its upstream (no ahead/behind drift) |
-| Docker and web | `docker`, `containerd`, `firewalld` active; `opencode-caddy` and `opencode-deepseek-web` healthy; ports `443`, `4096`, `5099` listening; live TLS certificate serves Subject Alternative Name (SAN) entries `localhost`, `127.0.0.1`, `10.100.0.24`, `100.119.125.16`, `192.168.4.31` |
-| User services | `ws24-autorecover.timer`, `ws24-kernel-capture.service`, and `ws24-xfce4-panel.service` active; system and user failed-unit lists empty |
+| Docker and web | `docker`, `containerd`, `firewalld` active; `opencode-caddy`, `opencode-deepseek-web`, `opencode-n8n-prometheus`, and `opencode-n8n-grafana` running; `opencode-web.service` active/enabled; ports `443`, `4096`, `5099` listening; live TLS certificate serves Subject Alternative Name (SAN) entries `localhost`, `127.0.0.1`, `10.100.0.24`, `100.119.125.16`, `192.168.4.31`; `web-health.sh` OK on all four addresses |
+| User services | `ws24-autorecover.timer`, `ws24-kernel-capture.service`, `ws24-xfce4-panel.service`, `opencode-web.service`, `n8n-metrics.service`, `n8n-editor-proxy.service`, `observability-cycle.timer`, `observability-extras.timer`, `recovery-panel.timer`, `host-autoheal.timer`, `opencode-web-health.timer`, and `opencode-tui-watchdog.timer` active; system and user failed-unit lists empty |
 | Taskbar | one `/usr/bin/xfce4-panel` process (PID `47519` at 16:06, still the same PID at 16:18), visible, not covered by a fullscreen window, two panel windows as expected |
 | Auto-recovery ledger | rule version `4`; 16 solution methods, 5 auto-safe, 14 verified; active issues 0; recurring issues 0 |
 | Kernel capture | root unit `/etc/systemd/system/ws24-kernel-capture.service` installed and active, writing root-owned `/mnt/nvme/ws24-logs/kernel-console.log` (~7.9 MiB at 18:52); user capture also active writing `kernel-console-user.log` (~113 KiB) |
 | Network services | `nebula0` active with `10.100.0.24/24`; `tailscale0` active with `100.119.125.16/32` (`tailscale status` connected); `sshd` listening on tcp/22; `earlyoom`, `nebula`, `tailscaled`, `sshd`, `rustdesk` active/enabled; `ping -c3 10.100.0.1` 0% loss. Firewalld active zones: `docker`, `home`, `mesh`, `tailnet`, `public` |
 | RustDesk | `rustdesk.service` active/enabled; `/usr/bin/rustdesk --service`, `--server`, `--tray` running; tcp/21120 listening; owner/root `RustDesk2.toml` restored from rollback and mesh direct-access options applied (`direct-server=Y`, port 21120, mesh whitelist) |
+| n8n and observability | n8n 1.95.3 binary restored at `/home/owner/.local/bin/n8n`; `~/.n8n` restored with `database.sqlite -> /mnt/nvme/n8n-data/database.sqlite`; plugin `@nonagenticai/n8n-nodes-observability` 0.2.3 installed; `n8n-observability.py --status` shows n8n/Prometheus/Grafana healthy on loopback `127.0.0.1:5678/19090/3001`; `n8n-editor-proxy.service` listens on `172.28.0.1:5679` (allowlist `172.28.0.2/.3`); observability hot DB symlinks point to `/mnt/nvme/observability-data` |
 | Fleet audit | baseline still describes Fedora 43; audit at `2026-12-20T18:52:54-05:00` returned `errors=0`: `ws24` online/taskbar visible (only expected panel `panel_config_drift`/`panel_geometry_or_plugin_drift`/`panel_plugin_types_drift` and `autostart_drift` warnings plus `package_drift`/`os_drift`/`kernel_drift` info), `Lighthouse` online/taskbar visible/no findings, `Darkhouse` online with `hidden_by_fullscreen` warning (fullscreen Firefox video), no `service_down` or `new_failed_units` |
 | Rollback disk | `/dev/sdb3` Fedora 43 root/home remains untouched; `f45-node-parity.py` mounts it read-only only during `--apply` and unmounts it in `finally`; it holds ~280 GiB used vs 177 GiB free on `/dev/sda3`, so a wholesale copy does not fit |
 
@@ -62,12 +67,33 @@ fleet scope is read-only for peers).
 - `./docker/certs-init.sh` printed `ROTATED` with SANs `DNS:localhost,IP:100.119.125.16,IP:10.100.0.24,IP:127.0.0.1,IP:192.168.4.31`; after `docker compose -f docker/docker-compose.yml restart caddy`, live TLS on `127.0.0.1:443` presents the same SAN list.
 - `python3 scripts/maintenance/fleet-baseline.py --audit` reported `errors=0` at `2026-12-20T18:52:54-05:00`: `Lighthouse` online/taskbar visible/no findings, `Darkhouse` online with `hidden_by_fullscreen` warning, `ws24` online/taskbar visible with only expected panel/autostart drift warnings and OS/package/kernel drift info.
 - `systemctl is-active ws24-kernel-capture.service` reported `active`; `/mnt/nvme/ws24-logs/kernel-console.log` is now root-owned and updated (7,887,606 bytes at 18:52).
+- `sudo python3 scripts/maintenance/f45-user-parity.py --apply` returned `result: PASS`: it restored `~/.n8n` and `~/.local/node_modules` from the Fedora 43 rollback home and verified `n8n_binary=/home/owner/.local/bin/n8n`, `n8n_home=True`, `n8n_database=True`, `home_node_modules=True`, `home_hoisted_modules=True`.
+- `/home/owner/.local/bin/n8n --version` returned `1.95.3`; `n8n-plugins.py --status` showed `@nonagenticai/n8n-nodes-observability` 0.2.3 installed and `service_active=true`.
+- `python3 scripts/maintenance/n8n-observability.py --up` returned `result: PASS`: n8n health/readiness/metrics `200`, Prometheus target `up` (`127.0.0.1:5678/metrics`), Grafana database `ok` with 15 dashboards, and loopback listeners on `5678`, `19090`, `3001`.
+- `python3 scripts/maintenance/migrate-observability-storage.py --apply` linked `data/observability/lifecycle.db` and `desktop-forensics.db` to `/mnt/nvme/observability-data` (`linked_existing_target`), with no active timers to stop.
+- `./scripts/web-install.sh --no-linger` wrote and enabled `opencode-web.service` and `opencode-web-health.timer`; after adding SELinux `:z` labels and attaching `caddy` to `litellm_default`, `systemctl --user restart opencode-web.service` returned 0, `opencode-deepseek-web` became healthy, and `web-health.sh` reported OK for `127.0.0.1`, `100.119.125.16`, `10.100.0.24`, and `192.168.4.31`.
+- `n8n-editor-proxy.service` is active and logs `listening [('172.28.0.1', 5679)] allow=172.28.0.2,172.28.0.3`; `caddy` is attached to `litellm_default` as `172.28.0.3` and receives HTTP 401 from the proxy without auth (expected allowlist behavior).
+- `docker compose -f docker/docker-compose.yml config --quiet` returned 0; `systemctl --user --failed` is empty; all listed user services/timers are active and `ss -ltn` shows `5678`, `5679`, `19090`, `3001`, `443`, `4096`, `5099`.
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 
 ## What changed
 
 Modified files:
 
+- `scripts/maintenance/f45-user-parity.py` (new)
+  - Idempotent `--plan`/`--apply`/`--self-test` user-level restore helper that
+    mounts `/dev/sdb3` read-only, restores `~/.n8n` and the n8n 1.95.3 local
+    prefix (`~/.local/node_modules`) from the Fedora 43 rollback home with
+    symlink preservation, owner modes, and `.f45-orig-<ts>` backups.
+  - Uses `rsync -a` with 3-second heartbeat output for large trees, progress
+    lines for Python sync, resolves rollback symlink targets, and never touches
+    the ws24 recovery units.
+- `docker/docker-compose.override.yml`
+  - Added SELinux `:z` labels to the host bind mounts (notably
+    `/home/owner/.config/opencode:rw,z`, which previously denied the container
+    write access to `plugins` and caused `opencode-deepseek-web` to restart),
+    and attached `caddy` to the `litellm_default` network so the Caddy-only
+    allowlist (`172.28.0.2/.3`) admits its editor-proxy requests.
 - `scripts/maintenance/f45-node-parity.py` (new)
   - Idempotent `--plan`/`--apply`/`--self-test` tool that inventories missing
     Fedora 45 node components, mounts `/dev/sdb3` read-only during `--apply`,
@@ -116,8 +142,8 @@ Modified files:
   - Added a self-test for the same-date mtime tie.
 - `docs/HANDOFF-2026-12-20-f45-boot-recovery.md`
   - Added the schema-required sections, measured network/parity findings,
-    completed node-parity results, and updated the next unit to user-level
-    n8n/observability parity.
+    completed node-parity and user-level parity results, and updated the next
+    unit to the selective migration preflight.
 
 ### Evidence that the fixes work
 
@@ -159,12 +185,16 @@ Modified files:
 - **Do not expect full recovery on nodes without `systemd-run`:** the panel
   launch fix intentionally relies on a transient systemd unit; direct child
   spawning from a oneshot service will again be killed by systemd.
-- **Do not expect n8n/observability parity yet:** the user-level n8n binary and
-  `~/.n8n` configuration are absent on Fedora 45; `n8n-metrics.service`,
-  `n8n-editor-proxy.service`, and the observability user timers are not
-  installed/running. Data directories `/mnt/nvme/n8n-data` and
-  `/mnt/nvme/observability-data` exist, and only the base OpenCode web stack is
-  running in Docker.
+- **Do not remove the SELinux `:z` labels or the `litellm_default` network from
+  the compose override:** without `:z`, the container user cannot write
+  `/home/node/.config/opencode/plugins` (`config_home_t` denial) and
+  `opencode-deepseek-web` crash-loops; without the `172.28.0.0/16` network and
+  `caddy` attachment, `n8n-editor-proxy` cannot bind `172.28.0.1:5679` and
+  Caddy's proxy requests are rejected by the allowlist.
+- **Do not expect `opencode-web.service` to work without the runtime Docker
+  network:** `litellm_default` was recreated with `--subnet=172.28.0.0/16
+  --gateway=172.28.0.1`; if Docker state is reset, recreate that network before
+  starting the unit.
 - **Do not assume the fleet baseline is current:** it was captured on Fedora 43.
   Audit on Fedora 45 reports expected panel/autostart drift and OS/package/kernel
   info differences; capture a new baseline only after deliberate Fedora 45
@@ -188,43 +218,45 @@ two recovery scripts, the `handoff-validate.py` newest-selection fix, and this
 handoff; the extra auto-recovery timer cycle was observed cleanly at
 `2026-12-20T16:18:47-05:00`.
 
-Completed in this commit: added `scripts/maintenance/f45-node-parity.py`, restored
-and verified Fedora 45 node parity (`sshd`, `earlyoom`, `nebula`/`nebula0`,
-`tailscaled`/`tailscale0`, `rustdesk`/tcp/21120, owner SSH keys, root kernel
-capture, firewall zones), rotated the TLS certificate, and cleared the fleet
-audit `errors=2` to `errors=0`.
+Completed in commit `5d99831`: added `scripts/maintenance/f45-node-parity.py`,
+restored and verified Fedora 45 node parity (`sshd`, `earlyoom`,
+`nebula`/`nebula0`, `tailscaled`/`tailscale0`, `rustdesk`/tcp/21120, owner SSH
+keys, root kernel capture, firewall zones), rotated the TLS certificate, and
+cleared the fleet audit `errors=2` to `errors=0`.
 
-1. **Restore user-level n8n/observability parity:** install or restore the
-   `n8n` binary and `~/.n8n` configuration on Fedora 45, link the existing
-   `/mnt/nvme/n8n-data/database.sqlite` and observability hot databases if
-   needed, then use `migrate-observability-storage.py --plan/--apply`,
-   `n8n-observability.py --up`, `n8n-editor-proxy.py --install-service`,
-   `observability-cycle.py --install-service`,
-   `observability-extras.py --install-user-timer`, and `n8n-plugins.py --status`
-   as appropriate; verify the status JSON and loopback services.
-2. **Prepare Option A selective migration (root required):**
+Completed in this commit: added `scripts/maintenance/f45-user-parity.py`,
+restored the n8n 1.95.3 local prefix and `~/.n8n`, linked the observability hot
+databases, installed and verified n8n/Prometheus/Grafana, the n8n editor proxy,
+observability timers, web-health/recovery-panel watchdogs, host-autoheal, and
+`opencode-web.service`; fixed SELinux `:z` labels and the `litellm_default`
+network in the compose override.
+
+1. **Prepare Option A selective migration (root required):**
    mount `/dev/sdb3` read-only, measure `/home/owner` and candidate data paths,
    back up `/mnt/f45-home` and configuration, merge only needed files/config,
    keep the USB Fedora 43 volume and boot entries intact, then validate mounts,
    symlink, containers, services, and rollback.
-3. **Recapture the fleet baseline only after the intentional Fedora 45 state is
+2. **Recapture the fleet baseline only after the intentional Fedora 45 state is
    settled**, then run `--audit` and update the repository readme (`README.md`)
    and `docs/HANDOFF-2026-12-20-ws24-root-home-migration.md` (the existing
    handoff header still describes the earlier Fedora 43 reboot state).
-4. **Host-side `Darkhouse` warning:** exit fullscreen on the Firefox video on
+3. **Host-side `Darkhouse` warning:** exit fullscreen on the Firefox video on
    that peer (or accept `hidden_by_fullscreen`); do not automate remote
    remediation.
+4. **Optional operator check:** `loginctl show-user owner -p Linger` reports
+   `Linger=no`; enable linger with `sudo loginctl enable-linger owner` if user
+   units must start at boot before login.
 
 ## Next unit
 
-**Unit: Fedora 45 user-level n8n/observability parity restore.** Inventory the
-missing `n8n` binary, `~/.n8n` configuration, `n8n-metrics.service`,
-`n8n-editor-proxy.service`, `observability-cycle.timer`,
-`observability-extras.timer`, and host/recovery user timers; restore or
-reinstall them without sudo where possible; verify `python3
-scripts/maintenance/n8n-observability.py --status` shows loopback n8n,
-Prometheus, and Grafana listening, and `systemctl --user list-timers` shows the
-expected observability/recovery timers active.
+**Unit: Fedora 45 selective migration preflight (root checkpoint, non-destructive).**
+Mount `/dev/sdb3` read-only, measure `/home/owner`, `/etc`, and candidate data
+paths against the ~177 GiB free on `/dev/sda3`, inventory only the remaining
+differences (custom `/etc` configs, user units not covered by repo installers,
+autostart/panel layout choices), and produce a reviewed copy/merge plan with an
+explicit rollback. Do not copy, delete, or modify the rollback disk; verify with
+`findmnt /mnt/f45-ro` showing `ro` and a timestamped
+measurement report under `/mnt/nvme/ws24-logs/`.
 
 ## Rollback
 
@@ -232,9 +264,16 @@ expected observability/recovery timers active.
   remain untouched on `/dev/sdb3`; boot that entry to roll back. Restore the
   Fedora 45 configuration backup at
   `/mnt/nvme/ws24-logs/fstab-f45.bak-20261220T181754Z` if `fstab` changes fail.
-- **Code/docs:** revert the two commits (`05dbaa0` and the follow-up commit) with
-  `git revert <commit>`; no production data is in git. Stop user recovery with
-  `systemctl --user disable --now ws24-autorecover.timer` if needed.
+- **Code/docs:** revert the three commits (`05dbaa0`, `5d99831`, and this
+  commit) with `git revert <commit>`; no production data is in git. Stop user
+  recovery with `systemctl --user disable --now ws24-autorecover.timer` if
+  needed. Disable the restored user stack with `systemctl --user disable --now`
+  on the n8n/observability/watchdog units if rolling back.
+- **User-level parity changes:** restored `~/.n8n` and `~/.local/node_modules`
+  keep differing Fedora 45 originals as `*.f45-orig-<ts>`; `litellm_default`
+  was created at `172.28.0.0/16` (`--gateway=172.28.0.1`); revert
+  `docker/docker-compose.override.yml` if the SELinux labels or caddy network
+  attachment must be undone.
 - **Node-parity changes:** differing Fedora 45 originals are preserved as
   `*.f45-orig-<timestamp>` alongside restored `/etc/nebula`, `/etc/default/earlyoom`,
   `/var/lib/tailscale`, `/root/.config/rustdesk`, `/home/owner/.config/rustdesk`,
@@ -256,9 +295,10 @@ expected observability/recovery timers active.
   OS/package/kernel info differences are expected until the intentional Fedora 45
   state is recaptured. `Darkhouse` has a host-side fullscreen Firefox video
   covering its taskbar; fleet scope remains read-only for peers.
-- n8n and observability user services are still absent on Fedora 45; data
-  directories exist under `/mnt/nvme`, and the restoration scripts are available
-  in `scripts/maintenance/`.
+- User-level n8n/observability parity is restored and active; `Linger=no` means
+  those user units start at login unless linger is enabled. The observability
+  hot databases are symlinked to `/mnt/nvme/observability-data` and n8n uses
+  `/mnt/nvme/n8n-data/database.sqlite`.
 - The chat-database audit is read-only and bounded to recent sessions; it does
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration
@@ -267,7 +307,9 @@ expected observability/recovery timers active.
 ## Key files and commands
 
 - Modified code/docs:
+  - `scripts/maintenance/f45-user-parity.py` (new)
   - `scripts/maintenance/f45-node-parity.py` (new)
+  - `docker/docker-compose.override.yml`
   - `scripts/maintenance/xfce-tray-dedupe.py`
   - `scripts/maintenance/issue-autorecover.py`
   - `scripts/handoff-validate.py`
@@ -276,6 +318,21 @@ expected observability/recovery timers active.
   - `python3 scripts/maintenance/f45-node-parity.py --plan`
   - `sudo python3 scripts/maintenance/f45-node-parity.py --apply`
   - `python3 scripts/maintenance/f45-node-parity.py --self-test`
+  - `python3 scripts/maintenance/f45-user-parity.py --plan`
+  - `sudo python3 scripts/maintenance/f45-user-parity.py --apply`
+  - `python3 scripts/maintenance/f45-user-parity.py --self-test`
+  - `python3 scripts/maintenance/migrate-observability-storage.py --plan/--apply`
+  - `python3 scripts/maintenance/n8n-observability.py --status`
+  - `python3 scripts/maintenance/n8n-observability.py --up`
+  - `python3 scripts/maintenance/n8n-editor-proxy.py --install-service`
+  - `python3 scripts/maintenance/n8n-plugins.py --status`
+  - `python3 scripts/maintenance/observability-cycle.py --install-service`
+  - `python3 scripts/maintenance/observability-extras.py --install-user-timer`
+  - `python3 scripts/maintenance/host-autoheal.py --install-service`
+  - `bash scripts/install-recovery-watchdogs.sh --apply`
+  - `bash scripts/install-opencode-tui-watchdog-timer.sh --apply`
+  - `./scripts/web-install.sh --no-linger`
+  - `bash scripts/web-health.sh`
   - `python3 scripts/maintenance/repo-sync-activate.py --plan`
   - `python3 scripts/maintenance/repo-sync-activate.py --apply`
   - `python3 scripts/maintenance/github-auth-sync.py --status`
@@ -283,7 +340,6 @@ expected observability/recovery timers active.
   - `sudo python3 scripts/maintenance/mesh-firewall.py --plan`
   - `sudo python3 scripts/maintenance/mesh-firewall.py --apply`
   - `./docker/certs-init.sh`
-  - `python3 scripts/maintenance/n8n-observability.py --status`
   - `python3 scripts/maintenance/issue-autorecover.py --status`
   - `python3 scripts/maintenance/issue-autorecover.py --self-test`
   - `python3 scripts/maintenance/xfce-tray-dedupe.py --self-test`
@@ -291,6 +347,7 @@ expected observability/recovery timers active.
   - `python3 scripts/handoff-validate.py --check`
 - Runtime evidence:
   - `/mnt/nvme/syswatch/f45-node-parity.json`
+  - `/mnt/nvme/syswatch/f45-user-parity.json`
   - `/mnt/nvme/syswatch/mesh-firewall.json`
   - `/mnt/nvme/syswatch/remediation.db`
   - `/mnt/nvme/syswatch/remediation.json`
@@ -301,7 +358,10 @@ expected observability/recovery timers active.
   - `/mnt/nvme/syswatch/fleet-baseline-audit.json`
 - System units:
   - user: `ws24-autorecover.timer`, `ws24-kernel-capture.service`,
-    `ws24-xfce4-panel.service`
+    `ws24-xfce4-panel.service`, `opencode-web.service`, `n8n-metrics.service`,
+    `n8n-editor-proxy.service`, `observability-cycle.timer`,
+    `observability-extras.timer`, `recovery-panel.timer`, `host-autoheal.timer`,
+    `opencode-web-health.timer`, `opencode-tui-watchdog.timer`
   - system: `docker`, `containerd`, `firewalld`, `sshd`, `earlyoom`, `nebula`,
     `tailscaled`, `rustdesk`, `ws24-kernel-capture.service`
 - Storage:

@@ -1,35 +1,40 @@
 services:
   opencode-web:
     volumes:
-      - ..:/workspace
-      - ../data/opencode:/home/node/.local/share/opencode
-      - /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/notes:/workspace/notes:ro
-      - /home/owner/Documents/c014e170dbcae936/repo/subvox-android:/subvox:rw
-      - /home/owner/Documents/c014e170dbcae936/notes:/subvox-notes:ro
-      - /home/owner/.config/opencode:/home/node/.config/opencode:rw
-      - /home/owner/Documents/2282af3557819803/repo/production-local-rag:/rag:ro
-      - /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839:/audit:rw
+      - ..:/workspace:z
+      - ../data/opencode:/home/node/.local/share/opencode:z
+      - /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/notes:/workspace/notes:ro,z
+      - /home/owner/Documents/c014e170dbcae936/repo/subvox-android:/subvox:rw,z
+      - /home/owner/Documents/c014e170dbcae936/notes:/subvox-notes:ro,z
+      - /home/owner/.config/opencode:/home/node/.config/opencode:rw,z
+      - /home/owner/Documents/2282af3557819803/repo/production-local-rag:/rag:ro,z
+      - /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839:/audit:rw,z
       - /mnt/nvme/syswatch:/mnt/nvme/syswatch:ro,z
       - /dev/null:/workspace/.env.local:ro
       - /dev/null:/workspace/docker/litellm-db.env:ro
-      - /home/owner/.config/opencode/empty-certs:/workspace/docker/certs:ro
+      - /home/owner/.config/opencode/empty-certs:/workspace/docker/certs:ro,z
+    networks:
+      - default
+      - litellm_default
+
+  caddy:
     networks:
       - default
       - litellm_default
 
   opencode:
     volumes:
-      - ..:/workspace
-      - ../data/opencode:/home/node/.local/share/opencode
-      - /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/notes:/workspace/notes:ro
-      - /home/owner/Documents/c014e170dbcae936/repo/subvox-android:/subvox:rw
-      - /home/owner/Documents/c014e170dbcae936/notes:/subvox-notes:ro
-      - /home/owner/.config/opencode:/home/node/.config/opencode:rw
-      - /home/owner/Documents/2282af3557819803/repo/production-local-rag:/rag:ro
-      - /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839:/audit:rw
+      - ..:/workspace:z
+      - ../data/opencode:/home/node/.local/share/opencode:z
+      - /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/notes:/workspace/notes:ro,z
+      - /home/owner/Documents/c014e170dbcae936/repo/subvox-android:/subvox:rw,z
+      - /home/owner/Documents/c014e170dbcae936/notes:/subvox-notes:ro,z
+      - /home/owner/.config/opencode:/home/node/.config/opencode:rw,z
+      - /home/owner/Documents/2282af3557819803/repo/production-local-rag:/rag:ro,z
+      - /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839:/audit:rw,z
       - /dev/null:/workspace/.env.local:ro
       - /dev/null:/workspace/docker/litellm-db.env:ro
-      - /home/owner/.config/opencode/empty-certs:/workspace/docker/certs:ro
+      - /home/owner/.config/opencode/empty-certs:/workspace/docker/certs:ro,z
 
 networks:
   litellm_default:
