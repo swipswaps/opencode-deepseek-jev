@@ -39,6 +39,18 @@ TARGETS = [
     "/mnt/f43-ro/var/lib/docker",
 ]
 DOCKER_VOLUMES = "/mnt/f43-ro/var/lib/docker/volumes"
+DEEP_TARGETS = [
+    HOME_BASE + "/Documents/69f7bcc6-1f68-83ea-b9b2-95a4db8629ac/notes",
+    HOME_BASE + "/Documents/69f7bcc6-1f68-83ea-b9b2-95a4db8629ac/parachute-cfd-game_0074",
+    HOME_BASE + "/Documents/69f7bcc6-1f68-83ea-b9b2-95a4db8629ac/parachute-cfd-game",
+    HOME_BASE + "/Documents/058b61d871e126f2/parachute-cfd-game_0074",
+    HOME_BASE + "/Documents/058b61d871e126f2/repo",
+    HOME_BASE + "/Documents/058b61d871e126f2/repo.bak.20260903_122806",
+    HOME_BASE + "/Documents/jose/nvme_firefox_backup",
+    HOME_BASE + "/backups/m2-20261208",
+    "/mnt/f43-ro/var/lib/docker/volumes/repo_postgres_data",
+    "/mnt/f43-ro/var/lib/docker/volumes/receipts-ocr_postgres_data",
+]
 
 
 def say(msg):
@@ -125,14 +137,16 @@ def inventory():
     }
 
 
-def print_plan():
+def print_plan(deep=False):
     print("[plan] %s" % inventory())
     print("[plan] targets: %s" % ", ".join(TARGETS))
-    print("[plan] apply command: sudo python3 scripts/maintenance/f45-migration-review.py --apply")
+    if deep:
+        print("[plan] deep targets: %s" % ", ".join(DEEP_TARGETS))
+    print("[plan] apply command: sudo python3 scripts/maintenance/f45-migration-review.py --apply%s" % (" --deep" if deep else ""))
     return 0
 
 
-def apply():
+def apply(deep=False):
     if os.geteuid() != 0:
         print("BLOCKER=sudo_password_required")
         print("run this in your terminal on ws24: sudo python3 scripts/maintenance/f45-migration-review.py --apply")
@@ -149,12 +163,18 @@ def apply():
             if not Path(target).exists():
                 results.append({"label": "absent " + target, "cmd": [], "rc": 0, "out": "(absent)", "err": ""})
                 continue
-            results.append(measure("du " + target, ["du", "-x", "-k", "--max-depth=1", target], timeout=1800))
+            results.append(measure("du " + target, ["du", "-x", "-k", "-a", "--max-depth=1", target], timeout=1800))
             if target == "/mnt/f43-ro/var/lib/docker" and Path(DOCKER_VOLUMES).is_dir():
                 results.append(measure("du " + DOCKER_VOLUMES,
-                                       ["du", "-x", "-k", "--max-depth=1", DOCKER_VOLUMES], timeout=600))
+                                       ["du", "-x", "-k", "-a", "--max-depth=1", DOCKER_VOLUMES], timeout=600))
+        if deep:
+            for target in DEEP_TARGETS:
+                if not Path(target).exists():
+                    results.append({"label": "absent " + target, "cmd": [], "rc": 0, "out": "(absent)", "err": ""})
+                    continue
+                results.append(measure("du " + target, ["du", "-x", "-k", "-a", "--max-depth=1", target], timeout=1800))
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        report = LOG_DIR / ("f45-migration-review-%s.md" % ts)
+        report = LOG_DIR / ("f45-migration-review%s-%s.md" % ("-deep" if deep else "", ts))
         lines = [
             "# Fedora 43 -> 45 large-folder review (%s)" % ts,
             "",
@@ -206,6 +226,9 @@ def self_test():
     check("targets include Downloads/.cache/backups/docker", all(any(x in t for t in TARGETS) for x in (
         "/Downloads", "/.cache", "/backups", "/var/lib/docker")))
     check("docker volumes target present", "volumes" in DOCKER_VOLUMES)
+    check("deep targets include notes/parachute/repo/browser backup",
+          all(any(x in t for t in DEEP_TARGETS) for x in (
+              "/notes", "parachute-cfd-game_0074", "/repo", "nvme_firefox_backup")))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -214,13 +237,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--deep", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
     if args.apply:
-        return apply()
-    return print_plan()
+        return apply(deep=args.deep)
+    return print_plan(deep=args.deep)
 
 
 if __name__ == "__main__":
