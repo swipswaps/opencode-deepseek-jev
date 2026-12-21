@@ -157,7 +157,11 @@ PY
     curl -s "http://$HOST:$PORT/app/" > "$work/app.html"
     app_asset=$(grep -m1 -o 'assets/index-[A-Za-z0-9_-]*\.js' "$work/app.html")
     if [ -n "$app_asset" ] && curl -s "http://$HOST:$PORT/app/$app_asset" > "$work/app.js"; then
-        if has 'pending host apply' "$work/app.js" && has 'Run the guided test' "$work/app.js"; then
+        : > "$work/app-all.js"
+        for asset in $(grep -ho 'assets/[A-Za-z0-9_-]*\.js' "$work/app.html" "$work/app.js" | sort -u); do
+            curl -s "http://$HOST:$PORT/app/$asset" >> "$work/app-all.js"
+        done
+        if has 'pending host apply' "$work/app-all.js" && has 'Run the guided test' "$work/app-all.js"; then
             ok 'app bundle has settings + usability views'
         else
             bad 'app bundle stale (run: cd web && npm run build)'
