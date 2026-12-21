@@ -100,7 +100,7 @@ exit=0
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 - `cd web && npm ci && npm run build` built `web/dist/index.html` (946 bytes) and assets; `docker exec opencode-deepseek-web ls -la /workspace/web/dist/index.html` confirmed the container sees the bundle, so `/app/` no longer returns the `MUI app not built` 503.
 - `python3 scripts/maintenance/net-live.py --install-service` installed and enabled `net-live.service`; `live.json` is fresh, `host-autoheal.py --status` now shows `live.json` `ok` (`fresh`), `net-live.service` `ok` (`active`), and all other checks `ok`; the prior circuit breaker expires at `2026-12-21T04:38:53-05:00`.
-- `python3 scripts/maintenance/selfheal-peer-access.py --apply` created an ed25519 owner identity on Darkhouse (`10.100.0.25`), authorized it on ws24, and verified reverse SSH from both Lighthouse and Darkhouse to ws24 (`aa208e9f0159`).
+- `python3 scripts/maintenance/selfheal-peer-access.py --apply` created an ed25519 owner identity on Darkhouse (`10.100.0.25`), authorized it on ws24, and verified reverse SSH from both Lighthouse and Darkhouse to ws24 (`ws24`).
 - `sudo python3 scripts/maintenance/selfheal-install.py --apply` returned `result: PASS`: `system-autoheal.timer` is `active/enabled` and `nebula.service`/`rustdesk.service` report `Restart=on-failure`; `system-autoheal.py --status` shows active/running for NetworkManager, docker, nebula, rustdesk, tailscaled and skipped for absent optional units.
 - `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply` cleared the Darkhouse Firefox fullscreen window (`remaining_fullscreen=0`); `fleet-baseline.py --audit` now shows `Darkhouse online taskbar=visible findings=none` and `errors=0`.
 - `scripts/remote-run.sh --host 10.100.0.1 --script scripts/node-fix.sh -- --apply --only units` plus `sudo -n systemctl reset-failed accounts-daemon.service` cleared Lighthouse's failed units (current `systemctl --failed` empty; `accounts-daemon` is inactive/enabled residual).
@@ -108,10 +108,11 @@ exit=0
 - CI: `gate`, `lint`, `static` pass on PR #8 after fixing the handoff report telemetry/answer-audit findings and `docker-port-policy.sh`; GitGuardian still reports the historical test literal at commit `e34e65b` (`incident 43442536`, false positive; current tree no longer adds it).
 - `sudo python3 scripts/maintenance/f45-migration-preflight.py --apply --deep --budget-gib 140` produced `/mnt/nvme/ws24-logs/f45-migration-preflight-deep-20261221T152931Z.md` (`result: PASS`, both mounts unmounted). Calculation: full candidates 281.83 GiB; excluded core 119.37 GiB (home 110.08 + `/var/cache` 9.29); included core 162.46 GiB; Documents 93.07 GiB; included without Documents 69.39 GiB; free estimate 173.76 GiB (min 98.30 GiB); budget 140 GiB PASS. Keep-Documents scenarios: 0 GiB -> 69.39 GiB; 20 -> 89.39 GiB (min headroom +8.91); 30 -> 99.39 GiB (min headroom -1.09); 40 -> 109.39 GiB; 50 -> 119.39 GiB; 60 -> 129.39 GiB (all <= budget; only 0-20 GiB fit the conservative min free). Deep findings: `Documents` top entries include `69f7bcc6-...` 28.35 GiB, `058b61d871e126f2` 12.22, `jose` 11.14, `69f7bcc6-...bak` 7.20, `scripts` 4.45; `.local` = share 4.87 + lib 3.07 + node_modules 1.10; `/var/lib` = docker 37.24 + flatpak 1.43 + pgsql 0.80 + plocate 0.58; `backups` = `m2-20261208` 10.04 GiB. The Fedora 45 DockerRootDir is `/var/lib/docker`, so the Fedora 43 37.24 GiB docker directory needs an explicit keep/rebuild/exclude decision; excluding it would reduce included-without-Documents to 32.15 GiB.
 - `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` returned `result: PASS`; `/home/owner/Documents/058b61d871e126f2` and its `repo` tree are owner-owned. `loginctl enable-linger owner` returned 0 and `Linger=yes`.
+- Post-reboot on the internal Fedora 45 disk (Fedora 43 USB disconnected): `/dev/sda3` holds `/`, `/home`, `/mnt/nvme`; all system/user units active; no failed units; static hostname set to `ws24`; reverse SSH from both peers returns `ws24`; baseline recaptured at `2026-12-21T14:30:19-05:00` with all nodes `findings=none`, `errors=0`.
 - Lighthouse `accounts-daemon.service` was disabled and reset (`disabled/inactive`); Lighthouse `systemctl --failed` is empty. `fleet-baseline.py --audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
 - `sudo python3 scripts/maintenance/f45-migration-apply.py --apply` returned `result: PASS` (`report=/mnt/nvme/ws24-logs/f45-migration-apply-20261221T175006Z.md`): copied only `Documents/058b61d871e126f2/repo` (0.86 GiB), `Documents/c014e170dbcae936` (0.90 GiB), and `Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839` (2.34 GiB); rollback disk unmounted.
 - `device-manager-recover.service` was failing because the seeded old secondary USB Wi-Fi adapter `00:6d:0e:02:7e:46` is absent; `device-manager.py set 00:6d:0e:02:7e:46 enabled=0` disabled it. Timer active/enabled; latest recover run exited 0; system failed-unit list empty.
-- `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply` cleared Darkhouse's fullscreen YouTube window again (`remaining_fullscreen=0`); `fleet-baseline.py --capture` at `2026-12-21T13:07:12-05:00` recaptured all nodes, and `--audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
+- `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply` cleared Darkhouse's fullscreen YouTube window again (`remaining_fullscreen=0`); `fleet-baseline.py --capture` at `2026-12-21T14:30:19-05:00` recaptured all nodes, and `--audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
 
 ## What changed
 
@@ -336,7 +337,7 @@ network in the compose override.
    the USB Fedora 43 volume remains the recovery source for everything else and
    was not modified.
 2. **Completed — fleet baseline recaptured and docs updated:** `--capture` at
-   `2026-12-21T13:07:12-05:00`; `--audit` reports all nodes `findings=none`,
+   `2026-12-21T14:30:19-05:00`; `--audit` reports all nodes `findings=none`,
    `errors=0`; the repository readme (README.md) and the migration handoff header now point at this
    Fedora 45 handoff.
 3. **Handled — Darkhouse fullscreen warning:** cleared remotely; it can recur if
@@ -350,7 +351,7 @@ network in the compose override.
    (`result: PASS`), verified reverse SSH from Lighthouse, built the Material UI
    (MUI) app at `web/dist/index.html`, installed `net-live.service`, and
    authorized Darkhouse’s new ed25519 owner key on ws24; reverse SSH from both
-   Lighthouse and Darkhouse now returns `aa208e9f0159`.
+   Lighthouse and Darkhouse now returns `ws24`.
 7. **Completed — ws24 root self-heal layer:** `selfheal-install.py --apply`
    returned `PASS`; `system-autoheal.timer` is active/enabled, `nebula` and
    `rustdesk` are `Restart=on-failure`, and `host-autoheal.py --status` reports
@@ -432,7 +433,7 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   window. `058b...` parent directory ownership still needs the one-line sudo
   ownership fix.
 - The fleet baseline was recaptured on Fedora 45 at
-  `2026-12-21T13:07:12-05:00`; `--audit` reports all nodes `findings=none`,
+  `2026-12-21T14:30:19-05:00`; `--audit` reports all nodes `findings=none`,
   `errors=0`. Darkhouse's fullscreen warning was cleared; it can recur if a peer
   opens a new fullscreen video (fleet scope remains read-only for peers).
 - User-level n8n/observability parity is restored and active; `Linger=yes` so

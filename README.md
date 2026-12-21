@@ -26,7 +26,7 @@ untouched recovery source. Node parity, n8n/observability, web UI (`web/dist`),
 self-heal timers, SSH host keys, TLS certificate trust, and the minimal needed
 data set (`Documents/058b.../repo`, `Documents/c014e...`, `Documents/6af8...`,
 ~4.1 GiB) are restored. `fleet-baseline.py --audit` reports all nodes
-`findings=none`, `errors=0` (baseline recaptured 2026-12-21T13:07:12-05:00).
+`findings=none`, `errors=0` (baseline recaptured 2026-12-21T14:30:19-05:00).
 
 ### Verified state (2026-12-20 08:41–09:45 EST)
 

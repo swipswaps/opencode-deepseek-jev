@@ -125,7 +125,7 @@ def authorize_local(pub_line):
 def verify_reverse(host):
     rc, out, err = ssh_remote(host, "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes owner@10.100.0.24 hostname", timeout=20)
     value = (out or err).strip().splitlines()[-1] if (out or err).strip() else ""
-    ok = rc == 0 and value == "aa208e9f0159"
+    ok = rc == 0 and value == os.uname().nodename
     say("reverse SSH %s -> ws24: %s (%s)" % (host, "OK" if ok else "FAIL", value[:120]))
     return ok
 
