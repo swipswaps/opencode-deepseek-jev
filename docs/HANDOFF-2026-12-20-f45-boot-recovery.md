@@ -379,7 +379,7 @@ Using `/mnt/nvme/ws24-logs/f45-migration-preflight-deep-20261221T152931Z.md`,
 choose an explicit `Documents` keep-list (top entries: `69f7bcc6-...` 28.35
 GiB, `058b61d871e126f2` 12.22, `jose` 11.14, `...bak` 7.20, `scripts` 4.45;
 current repo `9e3e0363-...` 1.77) and decide `/var/lib/docker` (37.24 GiB;
-F45 DockerRootDir is `/var/lib/docker`): rebuild/exclude or migrate selected
+Fedora 45 DockerRootDir is `/var/lib/docker`): rebuild/exclude or migrate selected
 state. Target <=140 GiB budget and preferably <=20 GiB of Documents if honoring
 the conservative 98.30 GiB min free. Document exact include/exclude paths and a
 rollback test; do not copy or modify `/dev/sdb3`.
