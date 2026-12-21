@@ -1239,6 +1239,8 @@ export default function Network() {
   const windowHours = data?.window?.from_ms && data?.window?.to_ms
     ? (data.window.to_ms - data.window.from_ms) / 3600000 : null;
   const dbMissing = data && !data.available;
+  const bcRun = backchannel?.latest_run || {};
+  const bcHasRun = Boolean(bcRun.start_ts || bcRun.end_ts);
 
   return (
     <Box>
@@ -1263,12 +1265,12 @@ export default function Network() {
             Refresh
           </Button>
           <Button size="small" variant="outlined"
-            color={backchannel ? (backchannel.latest_run?.pass ? "success" : "error") : "primary"}
+            color={backchannel ? (bcHasRun ? (bcRun.pass ? "success" : "error") : "default") : "primary"}
             aria-label="Jump to recorded backchannel status"
             title="Jump to the recorded backchannel run status"
             onClick={() => document.getElementById("backchannel-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
           >
-            {backchannel ? `Backchannel ${backchannel.latest_run?.pass ? "PASS" : "FAIL"}` : "Backchannel"}
+            {backchannel ? (bcHasRun ? `Backchannel ${bcRun.pass ? "PASS" : "FAIL"}` : "Backchannel no run") : "Backchannel"}
           </Button>
         </Stack>
       </Stack>

@@ -232,6 +232,7 @@ async function main() {
   sandbox.fetch = () => Promise.reject(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
   try {
     await sandbox.doSearch();
+    await new Promise((r) => setTimeout(r, 100));
   } catch (e) {
     sandbox.fetch = liveFetch;
     fail("F3: doSearch threw on a timeout: " + e.message);
