@@ -80,11 +80,27 @@ fleet scope is read-only for peers).
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 - `cd web && npm ci && npm run build` built `web/dist/index.html` (946 bytes) and assets; `docker exec opencode-deepseek-web ls -la /workspace/web/dist/index.html` confirmed the container sees the bundle, so `/app/` no longer returns the `MUI app not built` 503.
 - `python3 scripts/maintenance/net-live.py --install-service` installed and enabled `net-live.service`; `live.json` is fresh, `host-autoheal.py --status` now shows `live.json` `ok` (`fresh`), `net-live.service` `ok` (`active`), and all other checks `ok`; the prior circuit breaker expires at `2026-12-21T04:38:53-05:00`.
+- `python3 scripts/maintenance/selfheal-peer-access.py --apply` created an ed25519 owner identity on Darkhouse (`10.100.0.25`), authorized it on ws24, and verified reverse SSH from both Lighthouse and Darkhouse to ws24 (`aa208e9f0159`).
+- `python3 scripts/maintenance/selfheal-install.py --plan` shows the remaining root self-heal work on ws24: install/enable `system-autoheal.timer` and write `Restart=on-failure` drop-ins for `nebula.service` and `rustdesk.service`; `--apply` requires sudo.
 
 ## What changed
 
 Modified files:
 
+- `scripts/maintenance/host-autoheal.py`
+  - Missing `net-live.service` is now reported as a failure with the install hint
+    (`ok: false`, `run net-live.py --install-service`) instead of `ok/skipped`;
+    `live.json` reports the missing dependency and does not burn the repair
+    circuit trying to restart an absent unit.
+- `scripts/maintenance/selfheal-install.py` (new)
+  - Portable root installer for the missing local self-heal layer:
+    `system-autoheal.service`/`system-autoheal.timer` (30s bounded restarts for
+    critical units) and `Restart=on-failure` drop-ins for `nebula.service` and
+    `rustdesk.service`; `--plan`/`--apply`/`--self-test`.
+- `scripts/maintenance/selfheal-peer-access.py` (new)
+  - Creates a missing ed25519 owner identity on Darkhouse, authorizes its public
+    key on ws24, and verifies reverse SSH from both Lighthouse and Darkhouse;
+    `--plan`/`--apply`/`--self-test`.
 - `scripts/maintenance/f45-user-parity.py` (new)
   - Idempotent `--plan`/`--apply`/`--self-test` user-level restore helper that
     mounts `/dev/sdb3` read-only, restores `~/.n8n` and the n8n 1.95.3 local
@@ -280,22 +296,32 @@ network in the compose override.
    Chromium NSS trust the ws24 CA, but system trust still needs
    `ssh owner@10.100.0.25 'sudo install -m 0644 /tmp/opencode-local-ca-ws24.crt /etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt && sudo update-ca-trust'`
    so command-line clients there verify `https://10.100.0.24:5099` without `-k`.
-6. **Restore ws24 SSH host identity on ws24 (not a peer):** run
-   `sudo python3 scripts/maintenance/f45-node-parity.py --apply` from the ws24
-   checkout so `/etc/ssh/ssh_host_*` from the Fedora 43 rollback disk replace the
-   fresh Fedora 45 host keys; then verify reverse SSH from Lighthouse with
-   `ssh owner@10.100.0.1 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes owner@10.100.0.24 hostname'`.
+6. **Completed on ws24:** restored Fedora 43 `/etc/ssh/ssh_host_*` host keys
+   (`result: PASS`), verified reverse SSH from Lighthouse, built the Material UI
+   (MUI) app at `web/dist/index.html`, installed `net-live.service`, and
+   authorized Darkhouse’s new ed25519 owner key on ws24; reverse SSH from both
+   Lighthouse and Darkhouse now returns `aa208e9f0159`.
+7. **Install ws24 root self-heal layer (operator sudo):** run
+   `sudo python3 scripts/maintenance/selfheal-install.py --apply` to install
+   `system-autoheal.timer` and the `nebula`/`rustdesk` restart drop-ins; verify
+   `systemctl is-active system-autoheal.timer` and
+   `systemctl show nebula rustdesk -p Restart` return `active` and
+   `Restart=on-failure`. The same portable script can be staged to peers with
+   `scripts/remote-run.sh`.
 
 ## Next unit
 
-**Unit: Fedora 45 selective migration preflight (root checkpoint, non-destructive).**
-Mount `/dev/sdb3` read-only, measure `/home/owner`, `/etc`, and candidate data
-paths against the ~177 GiB free on `/dev/sda3`, inventory only the remaining
-differences (custom `/etc` configs, user units not covered by repo installers,
-autostart/panel layout choices), and produce a reviewed copy/merge plan with an
-explicit rollback. Do not copy, delete, or modify the rollback disk; verify with
-`findmnt /mnt/f45-ro` showing `ro` and a timestamped
-measurement report under `/mnt/nvme/ws24-logs/`.
+**Unit: close the ws24 root self-heal layer, then resume migration preflight.**
+Run `sudo python3 scripts/maintenance/selfheal-install.py --apply` on ws24 and
+verify `system-autoheal.timer` plus `Restart=on-failure` for `nebula.service`
+and `rustdesk.service`; optionally stage the portable script to peers with
+`scripts/remote-run.sh`. Then proceed with the non-destructive Fedora 45
+selective migration preflight: mount `/dev/sdb3` read-only, measure
+`/home/owner`, `/etc`, and candidate data paths against the ~177 GiB free on
+`/dev/sda3`, and produce a reviewed copy/merge plan with explicit rollback. Do
+not copy, delete, or modify the rollback disk; verify with
+`findmnt /mnt/f45-ro` showing `ro` and a timestamped measurement report under
+`/mnt/nvme/ws24-logs/`.
 
 ## Multi-node recovery
 
@@ -363,14 +389,17 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration
   and any future root `--apply` steps remain operator-gated with `sudo`.
-- ws24 SSH host keys are still the fresh Fedora 45 keys until the pending
-  ws24 `f45-node-parity.py --apply` run restores the Fedora 43 host keys;
-  reverse SSH from Lighthouse/Darkhouse therefore fails host-key checking until
-  that run completes (forward SSH from ws24 works).
+- ws24 SSH host keys are restored from the Fedora 43 rollback disk; reverse SSH
+  from both Lighthouse and Darkhouse to ws24 now succeeds. The remaining root
+  self-heal step is `sudo python3 scripts/maintenance/selfheal-install.py --apply`
+  (system-autoheal timer plus `Restart=on-failure` drop-ins).
 
 ## Key files and commands
 
 - Modified code/docs:
+  - `scripts/maintenance/selfheal-install.py` (new)
+  - `scripts/maintenance/selfheal-peer-access.py` (new)
+  - `scripts/maintenance/host-autoheal.py`
   - `scripts/maintenance/f45-user-parity.py` (new)
   - `scripts/maintenance/f45-node-parity.py` (new)
   - `docker/docker-compose.override.yml`
@@ -392,6 +421,11 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   - `python3 scripts/maintenance/trust-ws24-ca-remote.py --plan`
   - `python3 scripts/maintenance/trust-ws24-ca-remote.py --apply`
   - `python3 scripts/maintenance/trust-ws24-ca-remote.py --self-test`
+  - `python3 scripts/maintenance/selfheal-install.py --plan`
+  - `sudo python3 scripts/maintenance/selfheal-install.py --apply`
+  - `python3 scripts/maintenance/selfheal-peer-access.py --plan/--apply/--self-test`
+  - `python3 scripts/maintenance/host-autoheal.py --status`
+  - `python3 scripts/maintenance/system-autoheal.py --status`
   - `python3 scripts/maintenance/migrate-observability-storage.py --plan/--apply`
   - `python3 scripts/maintenance/n8n-observability.py --status`
   - `python3 scripts/maintenance/n8n-observability.py --up`

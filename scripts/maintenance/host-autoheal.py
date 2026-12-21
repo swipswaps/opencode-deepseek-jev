@@ -244,13 +244,19 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
     handle("nm-applet", running, "running" if running else "process absent",
            start_nm_applet)
 
-    if unit_loaded("user", "net-live.service"):
+    net_live_loaded = unit_loaded("user", "net-live.service")
+    if net_live_loaded:
         active = service_active("user", "net-live.service")
         handle("net-live.service", active, "active" if active else "inactive",
                lambda: service_restart("user", "net-live.service"))
     else:
-        checks["net-live.service"] = {"ok": True, "detail": "not installed (skipped)",
-                                      "performed": "", "circuit_until": 0, "recent_actions": 0}
+        checks["net-live.service"] = {
+            "ok": False,
+            "detail": "not installed (run net-live.py --install-service)",
+            "performed": "",
+            "circuit_until": 0,
+            "recent_actions": 0,
+        }
 
     fresh = False
     age = None
@@ -260,10 +266,19 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
         fresh = age <= 15.0
     except OSError:
         age = None
-    live_ok = fresh and service_active("user", "net-live.service")
-    handle("live.json", live_ok,
-           ("fresh %.1fs" % age) if fresh else ("stale" if age is not None else "missing"),
-           lambda: service_restart("user", "net-live.service"))
+    live_detail = ("fresh %.1fs" % age) if fresh else ("stale" if age is not None else "missing")
+    if net_live_loaded:
+        live_ok = fresh and service_active("user", "net-live.service")
+        handle("live.json", live_ok, live_detail,
+               lambda: service_restart("user", "net-live.service"))
+    else:
+        checks["live.json"] = {
+            "ok": False,
+            "detail": live_detail + "; net-live.service not installed",
+            "performed": "",
+            "circuit_until": 0,
+            "recent_actions": 0,
+        }
 
     if unit_loaded("user", "syswatch.timer"):
         syswatch_active = service_active("user", "syswatch.timer")
