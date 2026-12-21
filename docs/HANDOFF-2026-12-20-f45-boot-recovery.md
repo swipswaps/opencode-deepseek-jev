@@ -75,6 +75,8 @@ fleet scope is read-only for peers).
 - `n8n-editor-proxy.service` is active and logs `listening [('172.28.0.1', 5679)] allow=172.28.0.2,172.28.0.3`; `caddy` is attached to `litellm_default` as `172.28.0.3` and receives HTTP 401 from the proxy without auth (expected allowlist behavior).
 - `docker compose -f docker/docker-compose.yml config --quiet` returned 0; `systemctl --user --failed` is empty; all listed user services/timers are active and `ss -ltn` shows `5678`, `5679`, `19090`, `3001`, `443`, `4096`, `5099`.
 - TLS verification with the local certificate authority (CA) passes (`openssl verify -CAfile docker/certs/ca.crt docker/certs/opencode.crt` -> `OK`; `openssl s_client -verify_ip 10.100.0.24` -> `Verify return code: 0`; `curl --cacert docker/certs/ca.crt https://10.100.0.24:5099/api/health` -> HTTP 401 with verify 0). The system anchor fingerprint matches `docker/certs/ca.crt`, and `opencode-local-ca` is now trusted in both Firefox profiles under the Cross-Desktop Group (XDG) path `~/.config/mozilla/firefox/` (`certutil -L` shows `opencode-local-ca C,,`).
+- `docker/certs-init.sh --rotate` reissued the leaf with Subject Key Identifier (SKI) and Authority Key Identifier (AKI) matching the CA (serial `...807`); Caddy restarted, `openssl verify` passed, and a fresh-profile headless Firefox screenshot of `https://10.100.0.24:5099/app/` reached the expected `authentication required` page with no TLS error.
+- `python3 scripts/maintenance/trust-ws24-ca-remote.py --apply`: Lighthouse (`10.100.0.1`) installed `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt`, trusted the ws24 CA in 5 Firefox profiles plus Chromium Network Security Services (NSS), and strict `curl` to `https://10.100.0.24:5099/api/health` returned `401 verify=0`. Darkhouse (`10.100.0.25`) trusted the ws24 CA in its Firefox profile (`6f0xm3xs.default-release`) and Chromium NSS; its system anchor needs the operator password (`strict_curl` remains `verify=20`).
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 
 ## What changed
@@ -99,6 +101,17 @@ Modified files:
   - Now search both the legacy `~/.mozilla/firefox` and the Fedora 45 XDG
     `~/.config/mozilla/firefox` profile locations when installing
     `opencode-local-ca` into browser Network Security Services (NSS) databases.
+- `docker/certs-init.sh`
+  - Server leaf certificates now include SKI and AKI extensions so browsers can
+    select the right issuer when another node has a same-subject common name
+    (CN) `opencode-local-ca` anchor; the ws24 leaf was rotated in place (same CA)
+    and Caddy restarted.
+- `scripts/maintenance/trust-ws24-ca-remote.py` (new)
+  - Idempotent `--plan`/`--apply`/`--self-test` helper that uploads the ws24 CA
+    to `10.100.0.1` and `10.100.0.25` under unique anchor/nickname
+    `opencode-local-ca-ws24`, installs system trust when passwordless `sudo` is
+    available, imports it into Firefox profiles and Chromium NSS, and verifies
+    with strict `curl`.
 - `scripts/maintenance/f45-node-parity.py` (new)
   - Idempotent `--plan`/`--apply`/`--self-test` tool that inventories missing
     Fedora 45 node components, mounts `/dev/sdb3` read-only during `--apply`,
@@ -212,6 +225,11 @@ Modified files:
 - **Do not remediate `Darkhouse` automatically:** the fleet scope is read-only
   for `Lighthouse`/`Darkhouse`; its taskbar is hidden by a fullscreen Firefox
   video on that host (exit fullscreen on the peer or accept the warning).
+- **Do not assume another node's `opencode-local-ca` trusts this host:** each
+  node historically minted its own CA with the same subject
+  `CN=opencode-local-ca` but a different key. Use the AKI-bearing ws24 leaf and
+  `trust-ws24-ca-remote.py` to install the ws24 CA under the unique nickname
+  `opencode-local-ca-ws24` on peers; never overwrite a peer's own CA anchor.
 - **Do not run `mesh-firewall.py --rollback` unless recovering a failed apply:**
   the successful 2026-12-20 apply created `mesh`, `home`, and `tailnet` zones;
   rollback backup is `/var/backups/mesh-firewall-20261220T234555Z`.
@@ -251,6 +269,10 @@ network in the compose override.
 4. **Optional operator check:** `loginctl show-user owner -p Linger` reports
    `Linger=no`; enable linger with `sudo loginctl enable-linger owner` if user
    units must start at boot before login.
+5. **Darkhouse system CA anchor (operator password):** its Firefox profile and
+   Chromium NSS trust the ws24 CA, but system trust still needs
+   `ssh owner@10.100.0.25 'sudo install -m 0644 /tmp/opencode-local-ca-ws24.crt /etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt && sudo update-ca-trust'`
+   so command-line clients there verify `https://10.100.0.24:5099` without `-k`.
 
 ## Next unit
 
@@ -304,6 +326,10 @@ measurement report under `/mnt/nvme/ws24-logs/`.
   those user units start at login unless linger is enabled. The observability
   hot databases are symlinked to `/mnt/nvme/observability-data` and n8n uses
   `/mnt/nvme/n8n-data/database.sqlite`.
+- The dashboard and OpenCode web stack run on ws24 (`10.100.0.24`); Lighthouse
+  (`10.100.0.1`) and Darkhouse (`10.100.0.25`) serve no web ports (`443`,
+  `4096`, `5099` are closed there). Peers can open the ws24 dashboard at
+  `https://10.100.0.24:5099/` once they trust the ws24 CA.
 - The chat-database audit is read-only and bounded to recent sessions; it does
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration
@@ -316,7 +342,9 @@ measurement report under `/mnt/nvme/ws24-logs/`.
   - `scripts/maintenance/f45-node-parity.py` (new)
   - `docker/docker-compose.override.yml`
   - `docker/certs-trust.sh`
+  - `docker/certs-init.sh`
   - `scripts/trust-ca-client.sh`
+  - `scripts/maintenance/trust-ws24-ca-remote.py` (new)
   - `scripts/maintenance/xfce-tray-dedupe.py`
   - `scripts/maintenance/issue-autorecover.py`
   - `scripts/handoff-validate.py`
@@ -328,6 +356,9 @@ measurement report under `/mnt/nvme/ws24-logs/`.
   - `python3 scripts/maintenance/f45-user-parity.py --plan`
   - `sudo python3 scripts/maintenance/f45-user-parity.py --apply`
   - `python3 scripts/maintenance/f45-user-parity.py --self-test`
+  - `python3 scripts/maintenance/trust-ws24-ca-remote.py --plan`
+  - `python3 scripts/maintenance/trust-ws24-ca-remote.py --apply`
+  - `python3 scripts/maintenance/trust-ws24-ca-remote.py --self-test`
   - `python3 scripts/maintenance/migrate-observability-storage.py --plan/--apply`
   - `python3 scripts/maintenance/n8n-observability.py --status`
   - `python3 scripts/maintenance/n8n-observability.py --up`
