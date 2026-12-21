@@ -107,15 +107,17 @@ install_nss() {
         log "[dry-run] certutil -A for Firefox profiles and ~/.pki/nssdb"
         return 0
     fi
-    local prof n=0
-    for prof in "$HOME"/.mozilla/firefox/*.default*; do
-        [ -d "$prof" ] || continue
-        if certutil -A -d "sql:$prof" -t "C,," -n opencode-local-ca -i "$CA_OUT"; then
-            log "firefox: trusted $(basename "$prof")"
-            n=$((n + 1))
-        fi
+    local prof n=0 base
+    for base in "$HOME/.mozilla/firefox" "$HOME/.config/mozilla/firefox"; do
+        for prof in "$base"/*.default*; do
+            [ -d "$prof" ] || continue
+            if certutil -A -d "sql:$prof" -t "C,," -n opencode-local-ca -i "$CA_OUT"; then
+                log "firefox: trusted $prof"
+                n=$((n + 1))
+            fi
+        done
     done
-    [ "$n" -gt 0 ] || log "firefox: no profiles found under $HOME/.mozilla/firefox"
+    [ "$n" -gt 0 ] || log "firefox: no profiles found under ~/.mozilla/firefox or ~/.config/mozilla/firefox"
     local nssdb="$HOME/.pki/nssdb"
     mkdir -p "$nssdb" || return 1
     if [ ! -f "$nssdb/cert9.db" ]; then

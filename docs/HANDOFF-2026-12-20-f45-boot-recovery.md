@@ -74,6 +74,7 @@ fleet scope is read-only for peers).
 - `./scripts/web-install.sh --no-linger` wrote and enabled `opencode-web.service` and `opencode-web-health.timer`; after adding SELinux `:z` labels and attaching `caddy` to `litellm_default`, `systemctl --user restart opencode-web.service` returned 0, `opencode-deepseek-web` became healthy, and `web-health.sh` reported OK for `127.0.0.1`, `100.119.125.16`, `10.100.0.24`, and `192.168.4.31`.
 - `n8n-editor-proxy.service` is active and logs `listening [('172.28.0.1', 5679)] allow=172.28.0.2,172.28.0.3`; `caddy` is attached to `litellm_default` as `172.28.0.3` and receives HTTP 401 from the proxy without auth (expected allowlist behavior).
 - `docker compose -f docker/docker-compose.yml config --quiet` returned 0; `systemctl --user --failed` is empty; all listed user services/timers are active and `ss -ltn` shows `5678`, `5679`, `19090`, `3001`, `443`, `4096`, `5099`.
+- TLS verification with the local certificate authority (CA) passes (`openssl verify -CAfile docker/certs/ca.crt docker/certs/opencode.crt` -> `OK`; `openssl s_client -verify_ip 10.100.0.24` -> `Verify return code: 0`; `curl --cacert docker/certs/ca.crt https://10.100.0.24:5099/api/health` -> HTTP 401 with verify 0). The system anchor fingerprint matches `docker/certs/ca.crt`, and `opencode-local-ca` is now trusted in both Firefox profiles under the Cross-Desktop Group (XDG) path `~/.config/mozilla/firefox/` (`certutil -L` shows `opencode-local-ca C,,`).
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 
 ## What changed
@@ -94,6 +95,10 @@ Modified files:
     write access to `plugins` and caused `opencode-deepseek-web` to restart),
     and attached `caddy` to the `litellm_default` network so the Caddy-only
     allowlist (`172.28.0.2/.3`) admits its editor-proxy requests.
+- `docker/certs-trust.sh` and `scripts/trust-ca-client.sh`
+  - Now search both the legacy `~/.mozilla/firefox` and the Fedora 45 XDG
+    `~/.config/mozilla/firefox` profile locations when installing
+    `opencode-local-ca` into browser Network Security Services (NSS) databases.
 - `scripts/maintenance/f45-node-parity.py` (new)
   - Idempotent `--plan`/`--apply`/`--self-test` tool that inventories missing
     Fedora 45 node components, mounts `/dev/sdb3` read-only during `--apply`,
@@ -310,6 +315,8 @@ measurement report under `/mnt/nvme/ws24-logs/`.
   - `scripts/maintenance/f45-user-parity.py` (new)
   - `scripts/maintenance/f45-node-parity.py` (new)
   - `docker/docker-compose.override.yml`
+  - `docker/certs-trust.sh`
+  - `scripts/trust-ca-client.sh`
   - `scripts/maintenance/xfce-tray-dedupe.py`
   - `scripts/maintenance/issue-autorecover.py`
   - `scripts/handoff-validate.py`
