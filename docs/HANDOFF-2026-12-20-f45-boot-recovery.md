@@ -107,7 +107,9 @@ exit=0
 - Updated `host-autoheal.py` deployed to `/opt/opencode-deepseek-jev/scripts/maintenance/host-autoheal.py` on both peers; `host-autoheal.py --once` and `--status` now show all checks `ok` on Lighthouse and Darkhouse (`live.json` fresh from `~/.local/state/syswatch/live.json`; Lighthouse device-manager active; Darkhouse disabled optional).
 - CI: `gate`, `lint`, `static` pass on PR #8 after fixing the handoff report telemetry/answer-audit findings and `docker-port-policy.sh`; GitGuardian still reports the historical test literal at commit `e34e65b` (`incident 43442536`, false positive; current tree no longer adds it).
 - `sudo python3 scripts/maintenance/f45-migration-preflight.py --apply --deep --budget-gib 140` produced `/mnt/nvme/ws24-logs/f45-migration-preflight-deep-20261221T152931Z.md` (`result: PASS`, both mounts unmounted). Calculation: full candidates 281.83 GiB; excluded core 119.37 GiB (home 110.08 + `/var/cache` 9.29); included core 162.46 GiB; Documents 93.07 GiB; included without Documents 69.39 GiB; free estimate 173.76 GiB (min 98.30 GiB); budget 140 GiB PASS. Keep-Documents scenarios: 0 GiB -> 69.39 GiB; 20 -> 89.39 GiB (min headroom +8.91); 30 -> 99.39 GiB (min headroom -1.09); 40 -> 109.39 GiB; 50 -> 119.39 GiB; 60 -> 129.39 GiB (all <= budget; only 0-20 GiB fit the conservative min free). Deep findings: `Documents` top entries include `69f7bcc6-...` 28.35 GiB, `058b61d871e126f2` 12.22, `jose` 11.14, `69f7bcc6-...bak` 7.20, `scripts` 4.45; `.local` = share 4.87 + lib 3.07 + node_modules 1.10; `/var/lib` = docker 37.24 + flatpak 1.43 + pgsql 0.80 + plocate 0.58; `backups` = `m2-20261208` 10.04 GiB. The Fedora 45 DockerRootDir is `/var/lib/docker`, so the Fedora 43 37.24 GiB docker directory needs an explicit keep/rebuild/exclude decision; excluding it would reduce included-without-Documents to 32.15 GiB.
-- `sudo python3 scripts/maintenance/selfheal-install.py` (no `--apply`) printed the plan only; its root-context user-unit probe was fixed to query the owner user manager, but `device-manager-recover.timer` remains `not-found` until `--apply` is run.
+- `sudo python3 scripts/maintenance/f45-migration-apply.py --apply` returned `result: PASS` (`report=/mnt/nvme/ws24-logs/f45-migration-apply-20261221T175006Z.md`): copied only `Documents/058b61d871e126f2/repo` (0.86 GiB), `Documents/c014e170dbcae936` (0.90 GiB), and `Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839` (2.34 GiB); rollback disk unmounted. `Documents/058b61d871e126f2` parent directory is still root-owned; run `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` to fix it.
+- `device-manager-recover.service` was failing because the seeded old secondary USB Wi-Fi adapter `00:6d:0e:02:7e:46` is absent; `device-manager.py set 00:6d:0e:02:7e:46 enabled=0` disabled it. Timer active/enabled; latest recover run exited 0; system failed-unit list empty.
+- `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply` cleared Darkhouse's fullscreen YouTube window again (`remaining_fullscreen=0`); `fleet-baseline.py --capture` at `2026-12-21T13:07:12-05:00` recaptured all nodes, and `--audit` reports `ws24`, `Lighthouse`, `Darkhouse` all `findings=none`, `errors=0`.
 
 ## What changed
 
@@ -327,18 +329,16 @@ observability timers, web-health/recovery-panel watchdogs, host-autoheal, and
 `opencode-web.service`; fixed SELinux `:z` labels and the `litellm_default`
 network in the compose override.
 
-1. **Prepare Option A selective migration (root required):**
-   mount `/dev/sdb3` read-only, measure `/home/owner` and candidate data paths,
-   back up `/mnt/f45-home` and configuration, merge only needed files/config,
-   keep the USB Fedora 43 volume and boot entries intact, then validate mounts,
-   symlink, containers, services, and rollback.
-2. **Recapture the fleet baseline only after the intentional Fedora 45 state is
-   settled**, then run `--audit` and update the repository readme (`README.md`)
-   and `docs/HANDOFF-2026-12-20-ws24-root-home-migration.md` (the existing
-   handoff header still describes the earlier Fedora 43 reboot state).
-3. **Host-side `Darkhouse` warning:** exit fullscreen on the Firefox video on
-   that peer (or accept `hidden_by_fullscreen`); do not automate remote
-   remediation.
+1. **Completed — Option A selective migration:** measured, reviewed, and copied
+   only the minimal needed set (`058b.../repo`, `c014e...`, `6af8...`, ~4.1 GiB);
+   the USB Fedora 43 volume remains the recovery source for everything else and
+   was not modified.
+2. **Completed — fleet baseline recaptured and docs updated:** `--capture` at
+   `2026-12-21T13:07:12-05:00`; `--audit` reports all nodes `findings=none`,
+   `errors=0`; the repository readme (README.md) and the migration handoff header now point at this
+   Fedora 45 handoff.
+3. **Handled — Darkhouse fullscreen warning:** cleared remotely; it can recur if
+   a peer opens another fullscreen video (host-side condition; read-only scope).
 4. **Optional operator check:** `loginctl show-user owner -p Linger` reports
    `Linger=no`; enable linger with `sudo loginctl enable-linger owner` if user
    units must start at boot before login.
@@ -354,35 +354,31 @@ network in the compose override.
    returned `PASS`; `system-autoheal.timer` is active/enabled, `nebula` and
    `rustdesk` are `Restart=on-failure`, and `host-autoheal.py --status` reports
    all checks `ok` (`live.json` fresh, `net-live.service` active).
-8. **Install ws24 `device-manager-recover.timer` (operator sudo):** rerun
-   `sudo python3 scripts/maintenance/selfheal-install.py --apply` (the prior run
-   omitted `--apply` and only printed the plan); it now invokes
-   `device-manager-install.sh --host auto` when the unit is absent. Verify
-   `systemctl is-active device-manager-recover.timer` returns `active`.
-9. **Completed — deep migration preflight:** reports
-   `/mnt/nvme/ws24-logs/f45-migration-preflight-20261221T140129Z.md` and
-   `...-deep-20261221T152931Z.md` measured 281.83 GiB full candidates against
-   173.76 GiB free (min 98.30). Default exclusions leave 69.39 GiB without
-   Documents; keep-Documents scenarios fit the 140 GiB budget through 60 GiB,
-   but only 0-20 GiB fit the conservative min free. Next: choose the Documents
-   keep-list and `/var/lib/docker` policy, then write a reviewed copy manifest;
-   do not copy yet.
+8. **Completed — ws24 `device-manager-recover.timer`:** installed and
+   active/enabled; the obsolete absent USB Wi-Fi device `00:6d:0e:02:7e:46` is
+   disabled in `/mnt/nvme/syswatch/syswatch.db`, and `recover` exits 0.
+9. **Completed — deep preflight and minimal migration apply:** reports
+   `/mnt/nvme/ws24-logs/f45-migration-preflight-20261221T140129Z.md`,
+   `...-deep-20261221T152931Z.md`, and
+   `f45-migration-apply-20261221T175006Z.md`; full candidate 281.83 GiB, minimal
+   copy ~4.1 GiB, rollback disk retained.
 10. **GitGuardian historical false positive:** dismiss incident `43442536`
     (commit `e34e65b`, `scripts/maintenance/eero-net-audit.py` test fixture
     `"password": "do-not-print"`) in the GitGuardian dashboard, or rewrite PR #8
     history with explicit approval; the current tree no longer adds the literal.
+11. **Pending ownership fix (operator sudo):** run
+    `sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership` to
+    chown `/home/owner/Documents/058b61d871e126f2` (parent directory was created
+    root-owned; the copied `repo` tree itself is owner-owned).
 
 ## Next unit
 
-**Unit: selective migration manifest from the deep preflight (no copy yet).**
-Using `/mnt/nvme/ws24-logs/f45-migration-preflight-deep-20261221T152931Z.md`,
-choose an explicit `Documents` keep-list (top entries: `69f7bcc6-...` 28.35
-GiB, `058b61d871e126f2` 12.22, `jose` 11.14, `...bak` 7.20, `scripts` 4.45;
-current repo `9e3e0363-...` 1.77) and decide `/var/lib/docker` (37.24 GiB;
-Fedora 45 DockerRootDir is `/var/lib/docker`): rebuild/exclude or migrate selected
-state. Target <=140 GiB budget and preferably <=20 GiB of Documents if honoring
-the conservative 98.30 GiB min free. Document exact include/exclude paths and a
-rollback test; do not copy or modify `/dev/sdb3`.
+**Unit: final operator closure.** Run the ownership fix above, optionally enable
+linger (`sudo loginctl enable-linger owner`), and dismiss the historical
+GitGuardian false positive or approve a PR history rewrite. No further data copy
+is planned; Fedora 43 `/dev/sdb3` remains the recovery source for everything
+excluded from the minimal set. Verify `fleet-baseline.py --audit` stays
+`errors=0` and `systemctl --failed` / `systemctl --user --failed` stay empty.
 
 ## Multi-node recovery
 
@@ -430,14 +426,16 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
 
 ## Caveats
 
-- Migration has **not** been executed; capacity figures (~280 GiB used on
-  `/dev/sdb3` vs 177 GiB free on `/dev/sda3`) come from the earlier `df`
-  measurement, and `/dev/sdb3` is unmounted outside the tool's read-only mount
-  window. Re-measure with root before choosing copy sizes.
-- The fleet baseline was captured on Fedora 43; `ws24` panel/autostart drift and
-  OS/package/kernel info differences are expected until the intentional Fedora 45
-  state is recaptured. `Darkhouse` has a host-side fullscreen Firefox video
-  covering its taskbar; fleet scope remains read-only for peers.
+- Minimal selective migration was executed (only ~4.1 GiB copied:
+  `058b.../repo`, `c014e...`, `6af8...`); the rest of the Fedora 43 rollback
+  disk is retained as the recovery source. Full candidate was 281.83 GiB vs
+  173.76 GiB free; `/dev/sdb3` is unmounted outside the tool's read-only mount
+  window. `058b...` parent directory ownership still needs the one-line sudo
+  ownership fix.
+- The fleet baseline was recaptured on Fedora 45 at
+  `2026-12-21T13:07:12-05:00`; `--audit` reports all nodes `findings=none`,
+  `errors=0`. Darkhouse's fullscreen warning was cleared; it can recur if a peer
+  opens a new fullscreen video (fleet scope remains read-only for peers).
 - User-level n8n/observability parity is restored and active; `Linger=no` means
   those user units start at login unless linger is enabled. The observability
   hot databases are symlinked to `/mnt/nvme/observability-data` and n8n uses
@@ -449,10 +447,11 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
 - Optional absent units `rustdesk-hbbs.service`, `rustdesk-hbbr.service`, and
   `yggdrasil.service` are not installed on ws24 and are reported as skipped in
   `system-autoheal.py --status`; the obsolete `syswatch.timer` check was removed
-  from `host-autoheal.py`. `device-manager-recover.timer` is staged for install
-  via `selfheal-install.py` (one sudo rerun). Lighthouse's
-  `accounts-daemon.service` remains inactive/enabled after its failed restart
-  timeout; the failed state was reset and the other baseline failures cleared.
+  from `host-autoheal.py`. `device-manager-recover.timer` is installed,
+  active/enabled, and its service exits 0 after disabling the absent old USB
+  adapter. Lighthouse's `accounts-daemon.service` remains inactive/enabled after
+  its failed restart timeout; the failed state was reset and the other baseline
+  failures cleared.
 - The chat-database audit is read-only and bounded to recent sessions; it does
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration

@@ -151,6 +151,21 @@ def chown_owner(path):
                 pass
 
 
+def fix_ownership():
+    if os.geteuid() != 0:
+        print("BLOCKER=sudo_password_required")
+        print("run this in your terminal on ws24: sudo python3 scripts/maintenance/f45-migration-apply.py --fix-ownership")
+        return 2
+    for _, dst in MANIFEST:
+        parent = Path(dst).parent
+        if parent != Path("/home/owner/Documents"):
+            chown_owner(parent)
+        chown_owner(dst)
+    say("ownership fixed for minimal migration destinations")
+    print("result: PASS")
+    return 0
+
+
 def apply():
     if os.geteuid() != 0:
         print("BLOCKER=sudo_password_required")
@@ -170,6 +185,9 @@ def apply():
             result = copy_entry(src, dst, backup_dir, ts)
             results.append(result)
             if result["rc"] == 0:
+                parent = Path(dst).parent
+                if parent != Path("/home/owner/Documents"):
+                    chown_owner(parent)
                 chown_owner(dst)
         report = LOG_DIR / ("f45-migration-apply-%s.md" % ts)
         lines = [
@@ -231,10 +249,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--fix-ownership", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
+    if args.fix_ownership:
+        return fix_ownership()
     if args.apply:
         return apply()
     return print_plan()

@@ -1,7 +1,12 @@
 # HANDOFF — ws24 USB-root recovery, evidence automation, and root/home SSD migration (2026-12-20)
 
-Durable state record for resuming the ws24 control host. This is not a transcript.
-Current measured state is after the controlled reboot at 08:41 EST, 2026-12-20.
+> **Superseded:** ws24 now boots Fedora 45 from the internal SATA SSD
+> (`/dev/sda3`); the minimal selective migration was applied 2026-12-21 and the
+> USB Fedora 43 volume `/dev/sdb3` remains the recovery source. Current durable
+> handoff: [`docs/HANDOFF-2026-12-20-f45-boot-recovery.md`](HANDOFF-2026-12-20-f45-boot-recovery.md).
+
+Historical state record for resuming the ws24 control host. This is not a transcript.
+Historical measured state is after the controlled reboot at 08:41 EST, 2026-12-20 (Fedora 43 USB boot).
 
 ## TL;DR
 
