@@ -14,7 +14,10 @@ configuration, and service state for the mesh/remote-access layer:
   * root kernel capture unit (missing; user capture is active)
   * owner ~/.ssh keys/config (missing; fleet audit SSH to peers fails)
 
---plan is read-only and prints the current inventory plus planned actions.
+--apply is ws24-only: it requires the /dev/sdb3 rollback disk. For peer nodes
+use scripts/remote-run.sh --host HOST --script PATH (and node-diag.sh/node-fix.sh
+on Lighthouse). --plan is read-only and prints the current inventory plus
+planned actions.
 --apply requires root, mounts /dev/sdb3 read-only, installs/restores only what
 is missing, enables/starts services, and verifies. It is idempotent: correct
 components are skipped. The rollback disk is never modified.
@@ -373,6 +376,52 @@ def owner_ssh_key_present():
     return False
 
 
+def restore_ssh_host_keys(rollback_root, ts):
+    src_dir = Path(rollback_root) / "etc/ssh"
+    if not src_dir.is_dir():
+        say("rollback /etc/ssh missing: %s" % src_dir)
+        return 0
+    changed = 0
+    restored = []
+    for src in sorted(src_dir.glob("ssh_host_*_key*")):
+        if not src.is_file():
+            continue
+        dst = Path("/etc/ssh") / src.name
+        try:
+            if dst.is_file() and dst.read_bytes() == src.read_bytes():
+                continue
+        except OSError:
+            pass
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            backup = dst.with_name(dst.name + ".f45-orig-" + ts)
+            if not backup.exists():
+                try:
+                    shutil.copy2(dst, backup)
+                except OSError:
+                    pass
+        shutil.copy2(src, dst)
+        os.chown(dst, 0, 0)
+        os.chmod(dst, 0o644 if src.name.endswith(".pub") else 0o600)
+        changed += 1
+        restored.append(str(dst))
+        if src.name.endswith(".pub"):
+            rc, out, _ = run(["ssh-keygen", "-lf", str(dst)], timeout=8)
+            if rc == 0 and out.strip():
+                say("host key fingerprint: %s" % out.strip())
+    if changed:
+        restorecon = shutil.which("restorecon")
+        if restorecon:
+            run([restorecon, "-F"] + restored, timeout=15)
+        rc, out, err = run(["systemctl", "reload", "sshd.service"], timeout=20)
+        if rc != 0:
+            rc, out, err = run(["systemctl", "restart", "sshd.service"], timeout=20)
+        say("restored %d sshd host key file(s); sshd reload/restart rc=%s" % (changed, rc))
+    else:
+        say("sshd host keys already match rollback disk")
+    return changed
+
+
 def restore_owner_ssh(rollback_home, ts):
     src = Path(rollback_home) / "owner/.ssh"
     if not src.is_dir():
@@ -556,6 +605,11 @@ def apply():
         print("BLOCKER=sudo_password_required")
         print("run this in your terminal on this node: sudo python3 scripts/maintenance/f45-node-parity.py --apply")
         return 2
+    if not ROLLBACK_DEV.exists():
+        print("BLOCKER=wrong_host")
+        print("this script restores ws24 from /dev/sdb3; run it on ws24, not Lighthouse or Darkhouse")
+        print("for peer work use: scripts/remote-run.sh --host HOST --script PATH -- --plan")
+        return 2
     mounted_root, mounted_home = mount_rollback()
     try:
         restored_root = ROLLBACK_ROOT if is_mounted(ROLLBACK_ROOT) else Path("/nonexistent")
@@ -601,6 +655,7 @@ def apply():
                 results[name] = {"enable_now_rc": None, "detail": "binary or unit unavailable"}
                 say("SKIP start %s: binary=%s unit=%s" % (name, have_bin, unit_load_state(spec["unit"])))
         results["owner_ssh_files"] = restore_owner_ssh(restored_home, ts)
+        results["ssh_host_key_files"] = restore_ssh_host_keys(restored_root, ts)
         if not CAPTURE_UNIT.exists():
             capture = REPO / "scripts/maintenance/kernel-console-capture.py"
             if capture.is_file():
@@ -627,6 +682,7 @@ def apply():
             inv["other"]["rustdesk_21120"]))
         print("[verify] firewall_zones=%s owner_ssh_key=%s" % (
             ",".join(inv["other"]["firewall_zones"]), inv["other"]["owner_ssh_key"]))
+        print("[verify] ssh_host_key_files_restored=%s" % results.get("ssh_host_key_files"))
         print("result: %s" % ("PASS" if ok else "PARTIAL"))
         return 0 if ok else 1
     finally:

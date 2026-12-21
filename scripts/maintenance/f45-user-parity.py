@@ -494,6 +494,11 @@ def apply():
         print("BLOCKER=sudo_password_required")
         print("run this in your terminal on this node: sudo python3 scripts/maintenance/f45-user-parity.py --apply")
         return 2
+    if not ROLLBACK_DEV.exists():
+        print("BLOCKER=wrong_host")
+        print("this script restores ws24 user state from /dev/sdb3; run it on ws24, not Lighthouse or Darkhouse")
+        print("for peer work use: scripts/remote-run.sh --host HOST --script PATH -- --plan")
+        return 2
     mounted_root, mounted_home = mount_rollback()
     try:
         restored_root = ROLLBACK_ROOT if is_mounted(ROLLBACK_ROOT) else Path("/nonexistent")

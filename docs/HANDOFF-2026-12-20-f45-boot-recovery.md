@@ -123,9 +123,14 @@ Modified files:
     mask the restored Fedora 43 `config.yml`; it also fixes the Nebula unit's
     directory `-config` argument with a drop-in pointing at
     `/etc/nebula/config.yml`, tests the config with `nebula -test`, restores
-    owner SSH keys with 700/600 modes, installs the root capture unit, applies
-    RustDesk mesh direct-access config, and verifies `nebula0`/`tailscale0`/
-    tcp/21120/owner SSH key.
+    owner SSH keys with 700/600 modes, restores `/etc/ssh/ssh_host_*` host keys
+    from the rollback disk (backing up Fedora 45 originals, fixing modes/contexts,
+    reloading sshd, printing fingerprints), installs the root capture unit,
+    applies RustDesk mesh direct-access config, and verifies
+    `nebula0`/`tailscale0`/tcp/21120/owner SSH key.
+  - `--apply` is ws24-only and refuses other hosts with `BLOCKER=wrong_host`
+    because `/dev/sdb3` is ws24's rollback disk; peer work uses
+    `scripts/remote-run.sh` and the peer scripts.
   - Added self-test coverage for component classification, port/config parsing,
     package-default overwrite/backup idempotency, and sync helpers.
 - `scripts/maintenance/xfce-tray-dedupe.py`
@@ -273,6 +278,11 @@ network in the compose override.
    Chromium NSS trust the ws24 CA, but system trust still needs
    `ssh owner@10.100.0.25 'sudo install -m 0644 /tmp/opencode-local-ca-ws24.crt /etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt && sudo update-ca-trust'`
    so command-line clients there verify `https://10.100.0.24:5099` without `-k`.
+6. **Restore ws24 SSH host identity on ws24 (not a peer):** run
+   `sudo python3 scripts/maintenance/f45-node-parity.py --apply` from the ws24
+   checkout so `/etc/ssh/ssh_host_*` from the Fedora 43 rollback disk replace the
+   fresh Fedora 45 host keys; then verify reverse SSH from Lighthouse with
+   `ssh owner@10.100.0.1 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes owner@10.100.0.24 hostname'`.
 
 ## Next unit
 
@@ -284,6 +294,23 @@ autostart/panel layout choices), and produce a reviewed copy/merge plan with an
 explicit rollback. Do not copy, delete, or modify the rollback disk; verify with
 `findmnt /mnt/f45-ro` showing `ro` and a timestamped
 measurement report under `/mnt/nvme/ws24-logs/`.
+
+## Multi-node recovery
+
+No Ansible or Terraform layer is added. Terraform provisions infrastructure,
+not host operating-system packages/services; Ansible is host configuration but
+requires an extra controller/inventory dependency and still needs SSH/root (the
+repo already rejected both in `docs/HANDOFF-2026-11-25-guard-fenced-remediation.md`
+and `docs/todo-archive-2026.md`). The existing reusable pattern is:
+
+- `scripts/remote-run.sh --host <host> --script PATH [-- --plan]` stages a script
+  over SSH, runs it, and logs under `data/observability/remote/`.
+- `scripts/maintenance/fleet-baseline.py` inventories/audits peers over SSH.
+- `scripts/node-diag.sh` and `scripts/node-fix.sh` handle Lighthouse diagnostics
+  and fixes; `scripts/onboard-client.py` handles provisioning.
+- ws24-only restore scripts are idempotent (`--plan`/`--apply`/`--self-test`)
+  and now refuse wrong hosts with `BLOCKER=wrong_host`; peer topology lives in
+  `/mnt/nvme/syswatch/topology-peers.json`.
 
 ## Rollback
 
@@ -334,6 +361,10 @@ measurement report under `/mnt/nvme/ws24-logs/`.
   not read credentials and does not print message bodies.
 - Root parity and root kernel capture are now installed; the selective migration
   and any future root `--apply` steps remain operator-gated with `sudo`.
+- ws24 SSH host keys are still the fresh Fedora 45 keys until the pending
+  ws24 `f45-node-parity.py --apply` run restores the Fedora 43 host keys;
+  reverse SSH from Lighthouse/Darkhouse therefore fails host-key checking until
+  that run completes (forward SSH from ws24 works).
 
 ## Key files and commands
 
