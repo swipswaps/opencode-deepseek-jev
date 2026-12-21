@@ -13,106 +13,158 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Current state — 2026-12-21 (Fedora 45 internal SSD)
+## Where we are — 2026-12-21 (Fedora 45 internal SSD)
 
-> **Canonical starting point.** The latest durable handoff is
+> **Canonical starting point.** Latest durable handoff:
+> [`docs/HANDOFF-2026-12-21-f45-operational.md`](docs/HANDOFF-2026-12-21-f45-operational.md).
+> Detailed boot-recovery history:
 > [`docs/HANDOFF-2026-12-20-f45-boot-recovery.md`](docs/HANDOFF-2026-12-20-f45-boot-recovery.md).
-> The 2026-12-20 Fedora 43 / USB-root migration notes below are retained as
-> historical detail.
+> Sections below 2026-12-21 are retained as historical detail.
 
-ws24 now boots Fedora 45 from the internal SATA SSD (`/dev/sda3`, `root00`/
-`home00`/`@opencode`); the USB Fedora 43 volume `/dev/sdb3` remains the
-untouched recovery source. Node parity, n8n/observability, web UI (`web/dist`),
-self-heal timers, SSH host keys, TLS certificate trust, and the minimal needed
-data set (`Documents/058b.../repo`, `Documents/c014e...`, `Documents/6af8...`,
-~4.1 GiB) are restored. `fleet-baseline.py --audit` reports all nodes
-`findings=none`, `errors=0` (baseline recaptured 2026-12-21T14:30:19-05:00).
+### System map
 
-### Verified state (2026-12-20 08:41–09:45 EST)
+- **ws24 control host:** `10.100.0.24` on the Nebula mesh, `100.119.125.16`
+  on Tailscale, LAN `192.168.4.21` (DHCP). Fedora 45 Xfce, kernel
+  `7.3.8-300.fc45.x86_64`, static hostname `ws24`. It boots from internal Serial ATA (SATA)
+  solid-state drive (SSD) `/dev/sda3` (`root00`/`home00`/`@opencode`); `/boot`
+  is `/dev/sda2`, Extensible Firmware Interface (EFI) System Partition (ESP)
+  `/dev/sda1`. The Fedora 43 Universal Serial Bus (USB) disk `/dev/sdb3` is
+  **disconnected** and retained as the recovery source; reconnect it only while
+  powered off.
+- **Fleet:** `Lighthouse` `10.100.0.1` (Fedora 43 KDE, mesh lighthouse),
+  `Darkhouse` `10.100.0.25` (Fedora 45 Xfce), `Laptop-new2` `10.100.0.26`
+  planned/offline.
+- **Data locations:** repository at
+  `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo`; OpenCode
+  database `/mnt/nvme/opencode-data/opencode.db` (linked through
+  `data/opencode`); n8n data `/mnt/nvme/n8n-data`; observability data
+  `/mnt/nvme/observability-data`; logs `/mnt/nvme/ws24-logs`; self-heal state
+  `/mnt/nvme/syswatch`; DockerRootDir `/var/lib/docker`. Minimal migrated data:
+  `Documents/058b61d871e126f2/repo` (0.86 GiB), `Documents/c014e170dbcae936`
+  (0.90 GiB), `Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839` (2.34 GiB,
+  including `foil-cfd-site`) — about 4.1 GiB total.
+- **Active services:** `NetworkManager`, `docker`, `containerd`, `firewalld`,
+  `sshd`, `earlyoom`, `nebula`, `tailscaled`, `rustdesk`,
+  `system-autoheal.timer`, `device-manager-recover.timer`, and root
+  `ws24-kernel-capture.service`. User units: `ws24-autorecover.timer`,
+  `ws24-kernel-capture.service`, `opencode-web.service`, `net-live.service`,
+  `n8n-metrics.service`, `n8n-editor-proxy.service`, `observability-cycle.timer`,
+  `observability-extras.timer`, `recovery-panel.timer`, `host-autoheal.timer`,
+  `opencode-web-health.timer`, `opencode-tui-watchdog.timer`. Failed system and
+  user unit lists are empty; `Linger=yes`.
+- **Web and APIs:** dashboard at `https://10.100.0.24:5099/` (also
+  `https://192.168.4.21:5099/` and `https://100.119.125.16:5099/`); auth
+  password lives in `.env.local` and is never printed. n8n `127.0.0.1:5678`,
+  Prometheus `127.0.0.1:19090`, Grafana `127.0.0.1:3001`; n8n editor proxy
+  `172.28.0.1:5679`. Local Certificate Authority (CA) trusted on ws24/Lighthouse/Darkhouse; strict
+  `curl` to `https://10.100.0.24:5099/api/health` returns `401 verify=0`.
+  Reverse SSH from Lighthouse and Darkhouse to ws24 returns `ws24`.
+- **Fleet audit:** `python3 scripts/maintenance/fleet-baseline.py --audit`
+  reports `ws24`, `Lighthouse`, and `Darkhouse` all online with
+  `findings=none`; `errors=0`. Baseline captured `2026-12-21T14:30:19-05:00`.
+- **Known residuals:** GitGuardian historical false positive (incident
+  `43442536`, PR #8; `gate`, `lint`, and `static` pass); optional units
+  `rustdesk-hbbs.service`, `rustdesk-hbbr.service`, `yggdrasil.service` skipped
+  on ws24; Lighthouse `accounts-daemon.service` disabled after repeated Network Security Services (NSS)/utmp
+  timeout crashes (not a core service); Darkhouse fullscreen warning recurs when
+  a video is put fullscreen; two omitted Fedora 43 worktrees
+  (`Documents/98ea97de-ba0a-4f10-bc3e-d8ef5372b007/repo` and
+  `Documents/d565411ff353dd7f/repo/proxmox-dual-plane-mesh`) remain on the
+  disconnected rollback disk.
 
-- **Boot/storage:** ws24 is up on the controlled reboot (08:41). Kernel args
-  contain `usb-storage.quirks=152d:0578:u,152d:0583:u` and
-  `modprobe.blacklist=radeon,wl`; JMS578 is bound to `usb-storage` (UAS ignored)
-  with no `sdb`/`sdc`/Btrfs errors. Root/home remain on external USB HDD
-  `/dev/sdb3`; internal SATA SSD `/dev/sda3` holds Fedora 45
-  `root00`/`home00`/`@opencode`.
-- **Read-only Fedora 45 access:** `/mnt/f45-root` and `/mnt/f45-home` are
-  mounted `ro,nosuid,nodev,noexec,noatime`; `ws24-f45-readonly.service` enforces
-  `remount,bind,ro` after boot. The F45 root/home/Documents views are available
-  without booting it; no writes are made.
-- **Services/units:** `firewalld`, `containerd`, `docker`, `ws24-f45-readonly`,
-  `ws24-kernel-capture`, `n8n-metrics`, `n8n-editor-proxy`, auto-recovery timer
-  and observability timers are active; **system and user failed-unit lists are
-  empty**. `opencode-boot-recover.service` completed successfully at 08:47 after
-  the Docker/firewalld ordering fix. `opencode-caddy` and
-  `opencode-deepseek-web` are healthy; `:443`, `:4096`, `:5099` return expected
-  401 unauthenticated.
-- **Evidence/automation:** root capture writes
-  `/mnt/nvme/ws24-logs/kernel-console.log` (~4 MB; error file contains only USB
-  disconnect history). Auto-recovery v3 runs every 60s (probe classification
-  distinguishes definitive no-task errors from timeouts; root-required actions
-  are flagged, not auto-sudo); ledger
-  `/mnt/nvme/syswatch/remediation.db` has **16 solution methods, 5 auto-safe,
-  14 verified**, active issues **0**, recurring **0**. DuckDB-WASM error index:
-  **707 actionable clusters / 32 solutions / 7,084 occurrences** and 1,008
-  timeline buckets; `/app/#system` and `/app/#evidence` are live with
-  Playwright desktop/mobile tests passing.
-- **Fleet baseline:** `scripts/maintenance/fleet-baseline.py --audit` says ws24,
-  Lighthouse, and Darkhouse all **taskbar visible, findings none**; Laptop-new2
-  (`10.100.0.26`) is planned/offline. Baseline/audit files:
-  `/mnt/nvme/syswatch/fleet-baseline{,-audit}.json` and repo copies.
-- **Current telemetry (09:11):** `/api/system` errors **0**, warnings 15
-  historical; current resource flags none (load 6.55/4 CPU, IO full 26%, D-state
-  2, swap 3.16 GB, available RAM 2.86 GB). Historical 24h peaks and slow-start
-  warnings remain until their window ages out.
-- **Chat database audit:** canonical OpenCode store (`./scripts/db-path.sh`,
-  2.4 GiB): 209 sessions, 34,187 messages, 139,085 parts; recent-40 keyword
-  audit confirms operator intent around verification/commits/UX/no-timeout
-  evidence and migration. Aggregate evidence:
-  `docs/evidence/chat-db-audit-2026-12-20.json`,
-  `docs/evidence/chat-issue-audit-2026-12-20.json` (bounded
-  `issue-solutions.py`: 325 errors, 325 paired fixes, 18 signatures).
+### How we got here
 
-### Outstanding / next unit
+1. **Nov–Dec 2026:** built the Nebula mesh, RustDesk remote access, dashboard,
+   observability, guard/gates, and foil.cfd project work. The chat database
+   holds 210 sessions / 34,776 messages / 141,826 parts; foil.cfd has nine
+   sessions from 2026-11-15 through 2026-12-06.
+2. **2026-12-18/19:** added USB-root recovery, kernel console capture, DuckDB
+   error evidence, fleet baseline, and the auto-recovery ledger.
+3. **2026-12-20:** booted Fedora 45 from the internal SSD; restored node parity
+   (`sshd`, `earlyoom`, `nebula`, `tailscaled`, `rustdesk`, SSH host keys, root
+   capture), n8n/observability, web UI build, firewall zones, CA trust, and
+   self-heal layers; ran deep migration preflight/review; copied the minimal
+   needed data set; recaptured the baseline; updated docs.
+4. **2026-12-21:** verified a Fedora 45-only reboot with the Fedora 43 disk
+   disconnected; set static hostname `ws24`; cleared recurring peer fullscreen
+   warnings; recaptured the baseline; fixed PR `lint` and `gate` failures.
+   `foil-cfd-site` is present and clean at `origin/main` commit `6ccbc5b`.
 
-- **Root/home migration to internal SSD is the remaining structural risk.**
-  `/dev/sdb3` is 930 GiB Btrfs with **280 GiB used / 644 GiB free**; `/dev/sda3`
-  is 221 GiB Btrfs with **42 GiB used / 176 GiB free**. A wholesale clone does
-  **not fit**; do not raw-`dd` or blindly send/receive. Recommended staged path
-  (full details, evidence, rollback in the handoff): backup/inventory first,
-  root-level size measurement, then either use the already-installed internal
-  **Fedora 45** as target with selective data migration (favored over EOL
-  Fedora 43), or Btrfs-native send/receive into new subvolumes with `/boot`/ESP,
-  fstab, initramfs, GRUB, and UEFI validation. Keep the USB disk and old
-  subvolumes untouched as rollback.
-- **Other backlog:** schedule DuckDB index rebuild/solution-outcome feedback,
-  fleet-wide audit/recovery hardening, reduce USB boot latency (Docker startup
-  was still slow; 6 Caddy startup 502s occurred before ready, 0 after), and
-  validate or explicitly accept pstore disabled. Auto-recovery is local to ws24;
-  Lighthouse/Darkhouse have baseline audit only.
-- **Handoff documents:** latest is
-  [`docs/HANDOFF-2026-12-20-ws24-root-home-migration.md`](docs/HANDOFF-2026-12-20-ws24-root-home-migration.md);
-  current verified measurements, both senses of “outstanding” (residual defects
-  and queued work), migration options, rollback, and references are recorded
-  there.
+### How to use — end to end
 
-### Root/home migration references (researched 2026-12-20)
+Run commands from the repository root:
 
-- Btrfs official docs: [Subvolumes](https://btrfs.readthedocs.io/en/latest/Subvolumes.html),
-  [btrfs-send](https://btrfs.readthedocs.io/en/latest/btrfs-send.html),
-  [mount options](https://btrfs.readthedocs.io/en/latest/ch-mount-options.html).
-- systemd: [systemd.mount](https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html),
-  [systemd-fstab-generator](https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html).
-- Fedora Discussion: [relocating root/boot to NVMe and GRUB/initramfs update](https://discussion.fedoraproject.org/t/system-wont-boot-after-new-kernel-installed-previously-relocated-to-new-disc/105080),
-  [cloning drive to SSD](https://discussion.fedoraproject.org/t/cloning-drive-to-new-ssd/87729),
-  [migrating Btrfs /home to a dedicated drive](https://discussion.fedoraproject.org/t/upgrading-btrfs-home-mount-with-dedicated-drive/70749).
-- Popular community code: [layout-scripts/btrfs-layout-script](https://github.com/layout-scripts/btrfs-layout-script)
-  (space checks, fstab validation, GRUB default-subvolume pitfalls, confirmation
-  gates) and [Btrfs Assistant](https://github.com/garuda-linux/btrfs-assistant)
-  / [GitLab](https://gitlab.com/btrfs-assistant/btrfs-assistant) (subvolume and
-  snapshot restore/rollback).
+```bash
+cd /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+```
 
-## State — 2026-12-18 (historical detail)
+1. **Open the dashboard.** Browse `https://10.100.0.24:5099/`; obtain the
+   password from `.env.local` without printing it. If a browser reports an
+   untrusted certificate, run `./docker/certs-trust.sh` (local CA import) and
+   restart Caddy with `docker compose -f docker/docker-compose.yml restart caddy`.
+2. **Check the whole system (read-only):**
+
+```bash
+python3 scripts/maintenance/fleet-baseline.py --audit
+python3 scripts/maintenance/issue-autorecover.py --status
+python3 scripts/maintenance/host-autoheal.py --status
+python3 scripts/maintenance/system-autoheal.py --status
+bash scripts/web-health.sh
+python3 scripts/maintenance/n8n-observability.py --status
+systemctl --failed
+systemctl --user --failed
+```
+
+3. **Daily operations:**
+   - Web rebuild/restart: `cd web && npm ci && npm run build`, then
+     `systemctl --user restart opencode-web.service`; or
+     `docker compose -f docker/docker-compose.yml restart caddy`.
+   - n8n/observability: `python3 scripts/maintenance/n8n-observability.py --up`
+     or `--status`; loopback only, never publish `5678`/`19090`/`3001`.
+   - Self-heal: `sudo python3 scripts/maintenance/selfheal-install.py --apply`;
+     `python3 scripts/maintenance/selfheal-peer-access.py --plan`;
+     `python3 scripts/maintenance/x11-unfullscreen.py --display :0 --plan`
+     (add `--apply` to clear a fullscreen window).
+   - Mesh/firewall/trust: `sudo python3 scripts/maintenance/mesh-firewall.py --plan`
+     then `--apply`; `./docker/certs-init.sh`; `./docker/certs-trust.sh`;
+     `python3 scripts/maintenance/trust-ws24-ca-remote.py --plan` then `--apply`.
+   - Fleet observation/remote action:
+     `python3 scripts/maintenance/fleet-baseline.py --capture|--audit|--show`;
+     `scripts/remote-run.sh --host 10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --plan`.
+   - Recovery from the disconnected Fedora 43 disk: reconnect it only while
+     powered off; then run read-only
+     `sudo python3 scripts/maintenance/f45-migration-preflight.py --apply --deep --budget-gib 140`
+     or `sudo python3 scripts/maintenance/f45-migration-review.py --apply --deep`;
+     use `f45-migration-apply.py --plan`/`--apply` for the reviewed minimal
+     manifest and `--fix-ownership` if needed. Never write to `/dev/sdb3`.
+4. **Before declaring work complete:** run `bash scripts/lint.sh`,
+   `python3 scripts/handoff-validate.py --check`,
+   `python3 scripts/acronym-lint.py <file>`,
+   `python3 scripts/answer-audit.py --text <file> --strict --require-telemetry`,
+   and `./scripts/secret-scan.sh --paths <file> --quiet`.
+
+### Troubleshooting chart
+
+| Symptom | Check | Fix | Verify |
+|---|---|---|---|
+| Dashboard says "not secure" or certificate error | `openssl s_client -connect 10.100.0.24:5099 -verify_ip 10.100.0.24 -CAfile docker/certs/ca.crt` | `./docker/certs-trust.sh`; `./docker/certs-init.sh`; restart Caddy | `curl --cacert docker/certs/ca.crt https://10.100.0.24:5099/api/health` -> `401 verify=0` |
+| Web page says "Material UI (MUI) app not built" | `ls -l web/dist/index.html` | `cd web && npm ci && npm run build` | `bash scripts/web-health.sh` shows OK |
+| Web 502 or port missing | `bash scripts/web-health.sh`; `docker ps` | `systemctl --user restart opencode-web.service` or `./scripts/web.sh` | `ss -ltn` shows `443`, `4096`, `5099` |
+| `10.100.0.24` missing | `systemctl is-active nebula`; `ip -4 -brief addr show nebula0`; `/etc/nebula/config.yml`; drop-in `/etc/systemd/system/nebula.service.d/10-config-file.conf` | `sudo systemctl restart nebula`; `sudo python3 scripts/maintenance/f45-node-parity.py --apply` | `ping -c3 10.100.0.1` succeeds; `nebula0` has `10.100.0.24/24` |
+| Lighthouse/Darkhouse unreachable | `ssh owner@10.100.0.1 hostname`; `tailscale status`; `fleet-baseline.py --audit` | Check `nebula`/`tailscaled`/`sshd`/peer CA trust; run `trust-ws24-ca-remote.py --apply` | `fleet-baseline.py --audit` reports `errors=0` |
+| RustDesk port `21120` missing | `ss -ltn | grep ':21120 '`; `systemctl is-active rustdesk` | `python3 scripts/maintenance/rustdesk-mesh.py --apply --also-root --port 21120 --mesh-cidr 10.100.0.0/24`; restart `rustdesk` | listener on `*:21120` |
+| Taskbar hidden by a fullscreen video | `x11-unfullscreen.py --display :0 --plan` | `x11-unfullscreen.py --display :0 --apply` (or exit fullscreen on the peer) | `fleet-baseline.py --audit` shows `taskbar=visible` |
+| Panel hash drift after reboot | `fleet-baseline.py --audit`; compare `panel_geometry_or_plugin_drift` | `python3 scripts/maintenance/fleet-baseline.py --capture` | audit `findings=none` |
+| `live.json` stale / autoheal circuit open | `python3 scripts/maintenance/host-autoheal.py --status` | `python3 scripts/maintenance/net-live.py --install-service` | checks show `live.json fresh`, `net-live.service active` |
+| `device-manager-recover.service` failed | `systemctl status device-manager-recover.service --no-pager -l` | Disable the absent adapter in `/mnt/nvme/syswatch/syswatch.db` via `device-manager.py --db /mnt/nvme/syswatch/syswatch.db set 00:6d:0e:02:7e:46 enabled=0`; `sudo systemctl reset-failed device-manager-recover.service` | timer active; `systemctl --failed` empty |
+| Hostname changes after reboot | `hostnamectl --static`; `hostname` | `hostnamectl set-hostname ws24` | `ssh owner@10.100.0.1 'ssh -o BatchMode=yes owner@10.100.0.24 hostname'` -> `ws24` |
+| n8n/Grafana not responding | `python3 scripts/maintenance/n8n-observability.py --status`; `docker ps` | `python3 scripts/maintenance/n8n-observability.py --up` | loopback `5678`, `19090`, `3001` healthy |
+| Fedora 43 disk not visible / recovery needed | `lsblk`; `findmnt /dev/sdb3` | Power off; reconnect `/dev/sdb`; use read-only `f45-migration-preflight.py`/`f45-migration-review.py`/`f45-migration-apply.py` | report under `/mnt/nvme/ws24-logs/`; mounts `ro` |
+| PR check fails | `gh pr checks 8`; inspect failed job | Fix lint/gate in code/docs; for GitGuardian incident `43442536` dismiss false positive in dashboard or get explicit history-rewrite approval | `gate`, `lint`, `static` pass |
+| Failed system unit | `systemctl --failed`; `journalctl -u accounts-daemon.service -n 50` | Fix/reset the unit; Lighthouse `accounts-daemon` stays disabled after its NSS/utmp timeout | failed list empty |
+
+## Historical state — 2026-12-18 and earlier
+
 
 > **New here?** Use [Current state — How to use](#how-to-use) below for the canonical read-only start path, bounded backchannel procedure, and n8n monitoring guide. Older "How to use" sections are historical snapshots.
 
