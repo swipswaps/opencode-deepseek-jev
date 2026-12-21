@@ -299,9 +299,6 @@ def perform(state_file=None, req_file=None, now=None, force_all=False):
         syswatch_active = service_active("user", "syswatch.timer")
         handle("syswatch.timer", syswatch_active, "active" if syswatch_active else "inactive",
                lambda: service_restart("user", "syswatch.timer"))
-    else:
-        checks["syswatch.timer"] = {"ok": True, "detail": "not installed (skipped)",
-                                    "performed": "", "circuit_until": 0, "recent_actions": 0}
 
     nm_ok = service_active("system", "NetworkManager.service") if unit_loaded("system", "NetworkManager.service") else True
     checks["NetworkManager.service"] = {

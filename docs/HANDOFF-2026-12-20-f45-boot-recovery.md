@@ -437,10 +437,11 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
   (`10.100.0.1`) and Darkhouse (`10.100.0.25`) serve no web ports (`443`,
   `4096`, `5099` are closed there). Peers can open the ws24 dashboard at
   `https://10.100.0.24:5099/` once they trust the ws24 CA.
-- Optional absent units `syswatch.timer`, `rustdesk-hbbs.service`,
-  `rustdesk-hbbr.service`, and `yggdrasil.service` are not installed on ws24 and
-  are reported as skipped/optional; `device-manager-recover.timer` is staged for
-  install via `selfheal-install.py` (one sudo rerun). Lighthouse's
+- Optional absent units `rustdesk-hbbs.service`, `rustdesk-hbbr.service`, and
+  `yggdrasil.service` are not installed on ws24 and are reported as skipped in
+  `system-autoheal.py --status`; the obsolete `syswatch.timer` check was removed
+  from `host-autoheal.py`. `device-manager-recover.timer` is staged for install
+  via `selfheal-install.py` (one sudo rerun). Lighthouse's
   `accounts-daemon.service` remains inactive/enabled after its failed restart
   timeout; the failed state was reset and the other baseline failures cleared.
 - The chat-database audit is read-only and bounded to recent sessions; it does
