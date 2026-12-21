@@ -76,12 +76,12 @@ fleet scope is read-only for peers).
 - `docker compose -f docker/docker-compose.yml config --quiet` returned 0; `systemctl --user --failed` is empty; all listed user services/timers are active and `ss -ltn` shows `5678`, `5679`, `19090`, `3001`, `443`, `4096`, `5099`.
 - TLS verification with the local certificate authority (CA) passes (`openssl verify -CAfile docker/certs/ca.crt docker/certs/opencode.crt` -> `OK`; `openssl s_client -verify_ip 10.100.0.24` -> `Verify return code: 0`; `curl --cacert docker/certs/ca.crt https://10.100.0.24:5099/api/health` -> HTTP 401 with verify 0). The system anchor fingerprint matches `docker/certs/ca.crt`, and `opencode-local-ca` is now trusted in both Firefox profiles under the Cross-Desktop Group (XDG) path `~/.config/mozilla/firefox/` (`certutil -L` shows `opencode-local-ca C,,`).
 - `docker/certs-init.sh --rotate` reissued the leaf with Subject Key Identifier (SKI) and Authority Key Identifier (AKI) matching the CA (serial `...807`); Caddy restarted, `openssl verify` passed, and a fresh-profile headless Firefox screenshot of `https://10.100.0.24:5099/app/` reached the expected `authentication required` page with no TLS error.
-- `python3 scripts/maintenance/trust-ws24-ca-remote.py --apply`: Lighthouse (`10.100.0.1`) installed `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt`, trusted the ws24 CA in 5 Firefox profiles plus Chromium Network Security Services (NSS), and strict `curl` to `https://10.100.0.24:5099/api/health` returned `401 verify=0`. Darkhouse (`10.100.0.25`) trusted the ws24 CA in its Firefox profile (`6f0xm3xs.default-release`) and Chromium NSS; its system anchor needs the operator password (`strict_curl` remains `verify=20`).
+- `python3 scripts/maintenance/trust-ws24-ca-remote.py --apply`: Lighthouse (`10.100.0.1`) installed `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt`, trusted the ws24 CA in 5 Firefox profiles plus Chromium Network Security Services (NSS), and strict `curl` to `https://10.100.0.24:5099/api/health` returned `401 verify=0`. Darkhouse (`10.100.0.25`) trusted the ws24 CA in its Firefox profile (`6f0xm3xs.default-release`) and Chromium NSS; the operator then installed its system anchor `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt` (1436 bytes), and strict `curl` there now also returns `401 verify=0`.
 - `python3 scripts/acronym-lint.py docs/HANDOFF-2026-12-20-f45-boot-recovery.md` reported `clean`.
 - `cd web && npm ci && npm run build` built `web/dist/index.html` (946 bytes) and assets; `docker exec opencode-deepseek-web ls -la /workspace/web/dist/index.html` confirmed the container sees the bundle, so `/app/` no longer returns the `MUI app not built` 503.
 - `python3 scripts/maintenance/net-live.py --install-service` installed and enabled `net-live.service`; `live.json` is fresh, `host-autoheal.py --status` now shows `live.json` `ok` (`fresh`), `net-live.service` `ok` (`active`), and all other checks `ok`; the prior circuit breaker expires at `2026-12-21T04:38:53-05:00`.
 - `python3 scripts/maintenance/selfheal-peer-access.py --apply` created an ed25519 owner identity on Darkhouse (`10.100.0.25`), authorized it on ws24, and verified reverse SSH from both Lighthouse and Darkhouse to ws24 (`aa208e9f0159`).
-- `python3 scripts/maintenance/selfheal-install.py --plan` shows the remaining root self-heal work on ws24: install/enable `system-autoheal.timer` and write `Restart=on-failure` drop-ins for `nebula.service` and `rustdesk.service`; `--apply` requires sudo.
+- `sudo python3 scripts/maintenance/selfheal-install.py --apply` returned `result: PASS`: `system-autoheal.timer` is `active/enabled` and `nebula.service`/`rustdesk.service` report `Restart=on-failure`; `system-autoheal.py --status` shows active/running for NetworkManager, docker, nebula, rustdesk, tailscaled and skipped for absent optional units.
 
 ## What changed
 
@@ -292,36 +292,27 @@ network in the compose override.
 4. **Optional operator check:** `loginctl show-user owner -p Linger` reports
    `Linger=no`; enable linger with `sudo loginctl enable-linger owner` if user
    units must start at boot before login.
-5. **Darkhouse system CA anchor (operator password):** its Firefox profile and
-   Chromium NSS trust the ws24 CA, but system trust still needs
-   `ssh owner@10.100.0.25 'sudo install -m 0644 /tmp/opencode-local-ca-ws24.crt /etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt && sudo update-ca-trust'`
-   so command-line clients there verify `https://10.100.0.24:5099` without `-k`.
+5. **Completed — Darkhouse system CA anchor:** installed
+   `/etc/pki/ca-trust/source/anchors/opencode-local-ca-ws24.crt` and ran
+   `update-ca-trust`; strict `curl` from Darkhouse to ws24 returns `401 verify=0`.
 6. **Completed on ws24:** restored Fedora 43 `/etc/ssh/ssh_host_*` host keys
    (`result: PASS`), verified reverse SSH from Lighthouse, built the Material UI
    (MUI) app at `web/dist/index.html`, installed `net-live.service`, and
    authorized Darkhouse’s new ed25519 owner key on ws24; reverse SSH from both
    Lighthouse and Darkhouse now returns `aa208e9f0159`.
-7. **Install ws24 root self-heal layer (operator sudo):** run
-   `sudo python3 scripts/maintenance/selfheal-install.py --apply` to install
-   `system-autoheal.timer` and the `nebula`/`rustdesk` restart drop-ins; verify
-   `systemctl is-active system-autoheal.timer` and
-   `systemctl show nebula rustdesk -p Restart` return `active` and
-   `Restart=on-failure`. The same portable script can be staged to peers with
-   `scripts/remote-run.sh`.
+7. **Completed — ws24 root self-heal layer:** `selfheal-install.py --apply`
+   returned `PASS`; `system-autoheal.timer` is active/enabled, `nebula` and
+   `rustdesk` are `Restart=on-failure`, and `host-autoheal.py --status` reports
+   all checks `ok` (`live.json` fresh, `net-live.service` active).
 
 ## Next unit
 
-**Unit: close the ws24 root self-heal layer, then resume migration preflight.**
-Run `sudo python3 scripts/maintenance/selfheal-install.py --apply` on ws24 and
-verify `system-autoheal.timer` plus `Restart=on-failure` for `nebula.service`
-and `rustdesk.service`; optionally stage the portable script to peers with
-`scripts/remote-run.sh`. Then proceed with the non-destructive Fedora 45
-selective migration preflight: mount `/dev/sdb3` read-only, measure
-`/home/owner`, `/etc`, and candidate data paths against the ~177 GiB free on
-`/dev/sda3`, and produce a reviewed copy/merge plan with explicit rollback. Do
-not copy, delete, or modify the rollback disk; verify with
-`findmnt /mnt/f45-ro` showing `ro` and a timestamped measurement report under
-`/mnt/nvme/ws24-logs/`.
+**Unit: Fedora 45 selective migration preflight (root checkpoint, non-destructive).**
+Mount `/dev/sdb3` read-only, measure `/home/owner`, `/etc`, and candidate data
+paths against the ~177 GiB free on `/dev/sda3`, and produce a reviewed
+copy/merge plan with explicit rollback. Do not copy, delete, or modify the
+rollback disk; verify with `findmnt /mnt/f45-ro` showing `ro` and a timestamped
+measurement report under `/mnt/nvme/ws24-logs/`.
 
 ## Multi-node recovery
 
@@ -390,9 +381,10 @@ and `docs/todo-archive-2026.md`). The existing reusable pattern is:
 - Root parity and root kernel capture are now installed; the selective migration
   and any future root `--apply` steps remain operator-gated with `sudo`.
 - ws24 SSH host keys are restored from the Fedora 43 rollback disk; reverse SSH
-  from both Lighthouse and Darkhouse to ws24 now succeeds. The remaining root
-  self-heal step is `sudo python3 scripts/maintenance/selfheal-install.py --apply`
-  (system-autoheal timer plus `Restart=on-failure` drop-ins).
+  from both Lighthouse and Darkhouse to ws24 succeeds. The ws24 root self-heal
+  layer is installed (`system-autoheal.timer` active/enabled, `Restart=on-failure`
+  for `nebula`/`rustdesk`), and `host-autoheal.py --status` reports all checks
+  `ok`.
 
 ## Key files and commands
 
