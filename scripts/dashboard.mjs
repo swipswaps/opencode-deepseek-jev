@@ -20,8 +20,9 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync, appendFileSync, chmodSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { join as joinPath } from "node:path";
 import { Worker } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks, applyLiveAdjudication, liveStatus } from "./session-health.mjs";
 import { annotateReport, modelLedger } from "./quirks.mjs";
@@ -30,6 +31,7 @@ import { apiSignalsFresh as signalsFresh, apiPatternsFresh as patternsFresh, api
          loadJsonCache, saveJsonCache } from "./query-lib.mjs";
 import { buildLineage, lineageRev } from "./lineage.mjs";
 import { redact } from "./redact.mjs";
+import { cleanupHtml, apiCleanup, apiCleanupPlan } from "./cleanup-page.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -133,7 +135,7 @@ const CMDK_CSS =
   ".cmdk-empty{padding:12px 10px;color:#8b949e;font-size:13px}";
 const NAV_ITEMS = [["/", "dashboard"], ["/recovery", "recovery"], ["/usability", "usability"], ["/graph", "graph"], ["/explore", "explore"], ["/app/", "app"], ["/models", "models"],
                    ["/settings", "settings"], ["/runbooks", "runbooks"], ["/manage", "manage"], ["/docs", "docs"],
-                   ["/api/export", "csv"]];
+                   ["/cleanup", "cleanup"], ["/api/export", "csv"]];
 
 // Design tokens (DESIGN.md): one accent, 8px grid, Material elevation. Injected
 // on every page via nav(); overrides page CSS on equal specificity because it
@@ -182,6 +184,7 @@ function nav(active) {
   h += "function items(){var it=[";
   h += "{label:'dashboard',hint:'home · stats · sessions',href:'/'},";
   h += "{label:'explore',hint:'sessions · charts · signals',href:'/explore'},";
+  h += "{label:'cleanup',hint:'docker reclaim · snapshot · plan',href:'/cleanup'},";
   h += "{label:'models',hint:'catalog · policy',href:'/models'},";
   h += "{label:'settings',hint:'providers · pause/resume',href:'/settings'},";
   h += "{label:'runbooks',hint:'procedures · filter',href:'/runbooks'},";
@@ -266,6 +269,10 @@ function apiProviders() {
 // has .env.local masked) and recreates the container.
 // ---------------------------------------------------------------------------
 const SETTINGS_STATE_PATH = fileURLToPath(new URL("../data/observability/settings-state.json", import.meta.url));
+const RUM_PATH = fileURLToPath(new URL("../data/observability/rum.jsonl", import.meta.url));
+const AUTOHEAL_PATH = process.env.HOST_AUTOHEAL_STATE || "/mnt/nvme/syswatch/autoheal.json";
+const AUTOHEAL_REQUEST_PATH = fileURLToPath(new URL("../data/observability/autoheal-request.json", import.meta.url));
+const TOPOLOGY_PATH = process.env.SYSWATCH_TOPOLOGY || "/mnt/nvme/syswatch/topology.json";
 const KNOWN_PROVIDER_ENV = {
   anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", gemini: "GEMINI_API_KEY",
   subq: "SUBQ_API_KEY", jev: "JEV_API_KEY", litellm: "LITELLM_MASTER_KEY",
@@ -281,6 +288,76 @@ function writeJsonAtomicAbs(path, obj, mode = 0o644) {
   const tmp = path + ".tmp." + process.pid;
   writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", { mode });
   renameSync(tmp, path);
+}
+
+// ---------------------------------------------------------------------------
+// Network controls: the dashboard validates an allowlisted action and writes
+// a request file; a host-side user path unit forwards it to the root request
+// agent (ws24-priv-agent), which executes it and appends a ledger row. The
+// dashboard never runs commands itself and never sees a password.
+// ---------------------------------------------------------------------------
+const NETWORK_REQUEST_DIR = process.env.NETWORK_REQUEST_DIR
+  || fileURLToPath(new URL("../data/observability", import.meta.url));
+const NETWORK_REQUEST_PATH = joinPath(NETWORK_REQUEST_DIR, "network-request.json");
+const NETWORK_RESULT_PATH = joinPath(NETWORK_REQUEST_DIR, "network-request-result.json");
+const NETWORK_REQUEST_STALE_S = 900;
+const NETWORK_ACTIONS = JSON.parse(
+  readFileSync(new URL("./network-actions.json", import.meta.url), "utf8"),
+);
+const NETWORK_ARG_PATTERNS = {
+  iface: /^[A-Za-z0-9_.-]{1,32}$/,
+  profile: /^[A-Za-z0-9_. -]{0,64}$/,
+};
+
+function fileAgeS(path) {
+  try {
+    return Math.max(0, Math.round((Date.now() - statSync(path).mtimeMs) / 1000));
+  } catch {
+    return null;
+  }
+}
+
+function networkRequestState() {
+  const request = readJsonAbsSafe(NETWORK_REQUEST_PATH, null);
+  const result = readJsonAbsSafe(NETWORK_RESULT_PATH, null);
+  const requestAgeS = fileAgeS(NETWORK_REQUEST_PATH);
+  const resultAgeS = fileAgeS(NETWORK_RESULT_PATH);
+  const pending = Boolean(request && requestAgeS != null && requestAgeS < NETWORK_REQUEST_STALE_S);
+  return {
+    available: true,
+    request,
+    result,
+    pending,
+    request_age_s: requestAgeS,
+    result_age_s: resultAgeS,
+    actions: NETWORK_ACTIONS,
+    request_path: NETWORK_REQUEST_PATH,
+    result_path: NETWORK_RESULT_PATH,
+  };
+}
+
+function validateNetworkRequest(doc) {
+  const action = NETWORK_ACTIONS.find((a) => a.id === doc.action);
+  if (!action) return { error: "action is not allowlisted" };
+  if (String(doc.confirm || "") !== action.id) {
+    return { error: `typed confirmation required: type ${action.id}` };
+  }
+  const raw = doc.args && typeof doc.args === "object" && !Array.isArray(doc.args) ? doc.args : {};
+  for (const key of Object.keys(raw)) {
+    if (!(key in action.args)) return { error: `unknown argument: ${key}` };
+  }
+  const args = {};
+  for (const [key, spec] of Object.entries(action.args)) {
+    const value = raw[key] == null ? "" : String(raw[key]).trim();
+    if (!value) {
+      if (spec.required) return { error: `missing required argument: ${key}` };
+      continue;
+    }
+    const pattern = NETWORK_ARG_PATTERNS[spec.kind];
+    if (!pattern || !pattern.test(value)) return { error: `invalid ${key}` };
+    args[key] = value;
+  }
+  return { action, args };
 }
 
 function authProviderNames() {
@@ -522,7 +599,9 @@ const API_ROUTES = [
   "/api/integrations", "/api/ab", "/api/ocr", "/api/duplicates", "/api/signals", "/api/guard",
   "/api/health", "/api/ops", "/api/patterns", "/api/solutions", "/api/code", "/api/board", "/api/lineage",
   "/api/models", "/api/tools", "/api/runbooks", "/api/providers", "/api/benchmark",
-  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph",
+  "/api/choices", "/api/pulse", "/api/recovery", "/api/graph", "/api/network", "/api/network/live",
+  "/api/backchannel", "/api/n8n", "/api/f45/status", "/api/f45/mount", "/api/f45/unmount",
+  "/api/incidents", "/api/incident-timeline", "/api/remediation",
 ];
 const API_TABLE = {
   "/api/sessions": "session", "/api/session": "session", "/api/cost": "session", "/api/overview": "session",
@@ -2274,30 +2353,42 @@ async function doSearch(){
   var el=document.getElementById('searchres');
   if(!q){el.innerHTML='';return;}
   el.innerHTML='<span class="muted" data-loading>searching…</span>';
-  var h='',why='';
-  var r=await jr('/api/semantic?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-  if(r.ok&&r.data&&r.data.mode==='fts'){
-    var d=r.data;
+  var qEnc=encodeURIComponent(q), shown=false, why='';
+  function paint(h){if(h){el.innerHTML=h;shown=true;}}
+  function fastHtml(fd){
+    var h='';
+    if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
+      h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
+    if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
+      h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
+    return h;
+  }
+  function semHtml(d){
+    var h='';
     if(d.sessions&&d.sessions.length){h+='<div class="muted" style="font-size:11px">sessions</div>';
       for(var i=0;i<d.sessions.length;i++){var s=d.sessions[i];
         h+='<div class="item" data-go="'+esc(s.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(s.title)+' <span class="muted">$'+(+s.cost).toFixed(4)+'</span></div>';}}
     if(d.results&&d.results.length){h+='<div class="muted" style="font-size:11px">ranked matches</div>';
       for(var k=0;k<d.results.length;k++){var x=d.results[k];
         h+='<div class="item"'+(x.ocr?'':' data-go="'+esc(x.session)+'" style="cursor:pointer"')+'><span class="tag STEP">'+esc(x.ocr?'screenshot':(x.type||'part'))+'</span><span class="muted">'+esc(x.title||x.session)+'</span> — '+esc(x.snippet||'')+'</div>';}}
-  } else {
-    if(!r.ok){why=r.err||('http '+(r.status||'?'));}
-    var f=await jr('/api/search?q='+encodeURIComponent(q)+'&limit=20',SEARCH_DEADLINE_MS);
-    if(f.ok&&f.data){
-      var fd=f.data;
-      if(fd.sessions){for(var a=0;a<fd.sessions.length;a++){var ss=fd.sessions[a];
-        h+='<div class="item" data-go="'+esc(ss.id)+'" style="cursor:pointer"><span class="tag STEP">session</span>'+esc(ss.title)+'</div>';}}
-      if(fd.hits){for(var b=0;b<fd.hits.length;b++){var y=fd.hits[b];
-        h+='<div class="item" data-go="'+esc(y.session)+'" style="cursor:pointer"><span class="tag STEP">'+esc(y.type)+'</span>'+esc(y.snippet)+'</div>';}}
-    } else if(!f.ok){why=why||f.err||('http '+(f.status||'?'));}
+    return h;
   }
-  if(h){el.innerHTML=h;}
-  else if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
-  else {el.innerHTML='<span class="muted">no matches</span>';}
+  // Paint the fast keyword result first; the FTS/semantic worker upgrades it
+  // when it finishes. Waiting for a cold worker build made a successful search
+  // take 16 s (time_home failed at >10 s) even though /api/search answers in ms.
+  var fastP=jr('/api/search?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  var semP=jr('/api/semantic?q='+qEnc+'&limit=20',SEARCH_DEADLINE_MS);
+  fastP.then(function(r){
+    if(r.ok&&r.data){paint(fastHtml(r.data));}
+    else{why=r.err||('http '+(r.status||'?'));}
+  });
+  semP.then(function(r){
+    if(r.ok&&r.data&&r.data.mode==='fts'){paint(semHtml(r.data));}
+    else if(!r.ok){why=why||r.err||('http '+(r.status||'?'));}
+    if(shown)return;
+    if(why){el.innerHTML='<span class="muted" data-error>search degraded ('+esc(why)+') — server busy, retry in a moment</span>';}
+    else{el.innerHTML='<span class="muted">no matches</span>';}
+  });
 }
 document.getElementById('q').addEventListener('keydown',function(ev){if(ev.key==='Enter'){doSearch();}});
 document.getElementById('searchres').addEventListener('click',function(ev){
@@ -4252,6 +4343,47 @@ function sameOriginMutation(req) {
   }
 }
 
+// Fedora 45 read-only storage helper runs as an unprivileged owner user
+// service on the Docker bridge gateway; only fixed mount/unmount actions and
+// status cross this boundary. Root password is forwarded only in the POST body
+// to the helper, which pipes it to sudo -S stdin (never argv/env/logs).
+const F45_HELPER_URL = process.env.F45_HELPER_URL || "http://172.28.0.1:5680";
+async function f45HelperCall(path, method = "GET", payload = null) {
+  const headers = { accept: "application/json" };
+  if (DASH_PASSWORD) {
+    headers.authorization = "Basic " + Buffer.from("opencode:" + DASH_PASSWORD).toString("base64");
+  }
+  let body;
+  if (payload) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(payload);
+  }
+  try {
+    const r = await fetch(F45_HELPER_URL + path, {
+      method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(50000),
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch {
+      data = { ok: false, error: (text.slice(0, 160) || ("HTTP " + r.status)) };
+    }
+    return { status: r.status, body: data };
+  } catch (e) {
+    return {
+      status: 503,
+      body: {
+        ok: false,
+        available: false,
+        error: "Fedora 45 storage helper unavailable",
+        detail: String((e && e.message) || e).slice(0, 160),
+      },
+    };
+  }
+}
+
 function send(res, code, body, type) {
   const isHtml = String(type || "").startsWith("text/html");
   // Per-response nonce: the dashboard is built from inline <script> blocks, so
@@ -4415,12 +4547,288 @@ function recoveryPage() {
       body += "</ul>";
     }
   }
+  const nn = readJsonRel("../data/observability/node-networks.json");
+  const ee = readJsonRel("../data/observability/eero-network.json");
+  const wm = readJsonRel("../data/observability/wan-mtu.json");
+  const soak = readJsonRel("../data/observability/mesh-soak-report.json");
+  let netHtml = "";
+  if (soak && soak.totals) {
+    netHtml += "<p class=\"muted\">Soak " + e((soak.window || {}).samples || 0) + " samples / " + e((soak.window || {}).duration_s || 0) +
+      "s &middot; incidents=" + e(soak.totals.incidents || 0) + " recoveries ok/fail=" + e(soak.totals.recoveries_ok || 0) + "/" + e(soak.totals.recoveries_fail || 0) +
+      " &middot; degraded=" + e((soak.totals.nodes_degraded || []).join(",") || "none") +
+      ((soak.alerts && soak.alerts.length) ? " &middot; <b>alerts:</b> " + e(soak.alerts.map(a => a.detail).join("; ")) : "") + "</p>";
+  }
+  if (wm && Array.isArray(wm.nodes)) {
+    netHtml += "<h2>Gateway / WAN MTU audit</h2><p class=\"muted\">" + e(wm.ts || "?") + " &middot; " +
+      (wm.ok ? "all paths 1500" : e((wm.issues || []).join("; "))) + "</p><ul>";
+    for (const n of wm.nodes) {
+      const gw = n.gateway || {}, wn = n.wan || {};
+      netHtml += "<li>" + e(n.name || n.host || n.mesh_ip) + ": if=" + e(n.iface || "-") + " if_mtu=" + e(n.interface_mtu ?? "?") +
+        " gateway=" + e(gw.mtu ?? "?") + (gw.ok ? "" : " (blocked/fail)") +
+        " wan=" + e(wn.mtu ?? "?") + (wn.ok ? "" : " (blocked/fail)") + "</li>";
+    }
+    netHtml += "</ul>";
+  }
+  if (ee && ee.assessment) {
+    const ea = ee.assessment;
+    const er = (ee.utilization || []).find(r => r.band === "band_2_4GHz") || {};
+    netHtml += "<h2>Eero RF audit (read-only)</h2><p class=\"muted\">" + e(ee.ts || "?") + " &middot; action=" + e(ea.action || "?") +
+      " &middot; 2.4GHz channel " + e(er.channel || "?") + " " + e(er.channel_bandwidth || "") + " avg " + e(er.average_utilization ?? "?") +
+      "% max " + e(er.max_utilization ?? "?") + "% over_busy_min " + e(er.minutes_over_busy_threshold ?? "?") +
+      " &middot; channel/MTU writers: none in eero-api</p><ul>";
+    for (const s of (ea.signals || [])) netHtml += "<li>" + e(s) + "</li>";
+    for (const n of (ea.notes || [])) netHtml += "<li class=\"muted\">" + e(n) + "</li>";
+    netHtml += "</ul>";
+  }
+  if (nn && Array.isArray(nn.nodes)) {
+    netHtml += "<h2>Node network truth</h2><p class=\"muted\">fleet snapshot " + e(nn.ts || "?") + " &middot; causal evidence from each node's node-network-events.jsonl</p>";
+    netHtml += "<table><thead><tr><th>node</th><th>online</th><th>mode</th><th>overall</th><th>primary</th><th>why</th></tr></thead><tbody>";
+    for (const n of nn.nodes) {
+      const why = (n.why || []).join("; ");
+      netHtml += "<tr><td>" + e(n.name || n.mesh_ip) + "<br><span class=\"muted\">" + e(n.mesh_ip || "") + "</span></td>" +
+        "<td>" + e(n.online ? "yes" : "no") + "</td><td>" + e(n.mode || "") + (n.recovery_enabled ? " / auto" : " / observe") + "</td><td>" + e(n.overall || "unknown") + "</td>" +
+        "<td>" + e(n.primary_if || "-") + (n.mtu_probe && n.mtu_probe.ok ? " mtu=" + e(n.mtu_probe.mtu) : "") + "</td><td>" + e(why) + (n.error ? " <b>error:</b> " + e(n.error) : "") + "</td></tr>";
+      const inc = n.last_incident;
+      if (inc) {
+        netHtml += "<tr><td colspan=\"6\" class=\"muted\">last incident " + e(inc.ts || "?") + " &middot; " + e(inc.overall || "?") +
+          " &middot; recovered " + e(inc.recovered ? "yes" : "no") + " &middot; " + e((inc.why || []).join("; ")) + "</td></tr>";
+      }
+      const evs = (n.events_tail || []).slice(-3);
+      for (const ev of evs) {
+        const evWhy = ev.type === "recovery" && ev.attempt ? (ev.attempt.detail || ev.attempt.command || "") : (ev.why || []).join("; ");
+        netHtml += "<tr><td colspan=\"6\" class=\"muted\">event " + e(ev.ts || "?") + " &middot; " + e(ev.type || "?") + " &middot; " + e(evWhy || "") + "</td></tr>";
+      }
+    }
+    netHtml += "</tbody></table>";
+  }
   const css = "<style>body{font-family:system-ui,monospace;background:#0d1117;color:#e6edf3;margin:0;padding:20px}" +
     "main{max-width:1100px}table{border-collapse:collapse;width:100%;font-size:12px}" +
     "th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #21262d}th{color:#8b949e}" +
     "pre{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px;overflow-x:auto}" +
     ":focus-visible{outline:2px solid #1f6feb;outline-offset:1px}</style>";
-  return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>recovery</title>" + css + "</head><body>" + nav("recovery") + "<main id=\"main\" tabindex=\"-1\">" + body + "</main></body></html>";
+  return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"5\"><title>recovery</title>" + css + "</head><body>" + nav("recovery") + "<main id=\"main\" tabindex=\"-1\">" + body + netHtml + "</main></body></html>";
+}
+
+const SYSWATCH_DB_PATH = process.env.SYSWATCH_DB || "/mnt/nvme/syswatch/syswatch.db";
+const NET_LIVE_PATH = process.env.NET_LIVE_PATH || "/mnt/nvme/syswatch/live.json";
+
+function apiNetworkLive() {
+  const out = {
+    available: false,
+    source: "live.json",
+    path: NET_LIVE_PATH,
+    generated_at: new Date().toISOString(),
+    stale: true,
+    age_ms: null,
+    interval_ms: 1000,
+    ts: null,
+    ts_ms: null,
+    host: null,
+    ifaces: {},
+    mesh: null,
+    host_metrics: {},
+  };
+  try {
+    const st = statSync(NET_LIVE_PATH);
+    const doc = JSON.parse(readFileSync(NET_LIVE_PATH, "utf8"));
+    const tsMs = Number(doc.ts_ms);
+    const interval = Number(doc.interval_ms) || 1000;
+    const age = Number.isFinite(tsMs) ? Math.max(0, Date.now() - tsMs) : Math.max(0, Date.now() - st.mtimeMs);
+    out.available = true;
+    out.stale = age > Math.max(3000, interval * 3);
+    out.age_ms = age;
+    out.mtime_ms = st.mtimeMs;
+    out.interval_ms = interval;
+    out.ts = doc.ts || null;
+    out.ts_ms = Number.isFinite(tsMs) ? tsMs : st.mtimeMs;
+    out.host = doc.host || null;
+    out.ifaces = doc.ifaces || {};
+    out.host_metrics = doc.host_metrics || {};
+    out.mesh = doc.mesh && typeof doc.mesh === "object" ? doc.mesh : null;
+    return out;
+  } catch (e) {
+    out.error = String((e && e.message) || e);
+    return out;
+  }
+}
+
+function netNum(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function netEnrichSample(r) {
+  const ts = String((r && r.ts) || "");
+  const ms = Date.parse(ts);
+  const wifi = String((r && r.wifi) || "");
+  const gw = String((r && r.gw_ping) || "");
+  return {
+    ts,
+    ts_ms: Number.isFinite(ms) ? ms : null,
+    iface: (r && r.iface) || "",
+    wifi,
+    connected: /\(connected\)/i.test(wifi),
+    ssid: (r && r.ssid) || "",
+    signal: (r && r.signal) || "",
+    power_save: (r && r.power_save) || "",
+    io_full: netNum(r && r.io_full),
+    load1: netNum(r && r.load1),
+    mem_avail_kb: netNum(r && r.mem_avail_kb),
+    swap_used_kb: netNum(r && r.swap_used_kb),
+    dstate: netNum(r && r.dstate),
+    dstate_gui: netNum(r && r.dstate_gui),
+    route: (r && r.route) || "",
+    gw_ping: gw,
+    gw_up: gw.toLowerCase() === "up",
+  };
+}
+
+function apiNetwork(limit = 300) {
+  const perIface = Math.max(20, Math.min(2000, Number(limit) || 300));
+  const out = {
+    available: false,
+    source: "syswatch.db",
+    db: SYSWATCH_DB_PATH,
+    generated_at: new Date().toISOString(),
+    interfaces: [],
+    latest: [],
+    series: {},
+    device: [],
+    events: [],
+    event_counts: [],
+    event_groups: {},
+    settings: [],
+    devices: [],
+    topology: null,
+    summary: {},
+    window: {},
+  };
+  if (!existsSync(SYSWATCH_DB_PATH)) {
+    out.error = "database not found";
+    return out;
+  }
+  let db;
+  try {
+    db = new DatabaseSync(SYSWATCH_DB_PATH, { readOnly: true });
+    try { db.exec("PRAGMA busy_timeout = 8000"); } catch { /* old sqlite */ }
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
+    if (!tables.has("samples") || !tables.has("events") || !tables.has("settings")) {
+      out.error = "missing tables (samples/events/settings)";
+      return out;
+    }
+    const settings = db.prepare("SELECT key, value FROM settings ORDER BY key").all()
+      .map((r) => ({ key: r.key, value: r.value }));
+    let devices = [];
+    if (tables.has("devices")) {
+      try {
+        devices = db.prepare("SELECT permanent_mac, host, iface, kind, driver, profile, ssid, role, metric, rate_max_mbps, txpower_mbm, powersave, band, bssid, autoconnect, enabled, recover_methods, last_state, last_action, last_error, last_seen FROM devices ORDER BY metric ASC, permanent_mac ASC").all();
+      } catch { devices = []; }
+    }
+    const ifaceMeta = db.prepare("SELECT iface, MAX(rowid) AS last_rowid, COUNT(*) AS total_samples, MAX(ts) AS last_ts FROM samples GROUP BY iface ORDER BY iface").all();
+    const series = {};
+    const deviceMap = new Map();
+    for (const meta of ifaceMeta) {
+      const rows = db.prepare("SELECT ts, iface, wifi, ssid, signal, power_save, io_full, load1, mem_avail_kb, swap_used_kb, dstate, dstate_gui, route, gw_ping FROM samples WHERE iface = ? ORDER BY rowid DESC LIMIT ?").all(meta.iface, perIface);
+      rows.reverse();
+      const enriched = rows.map(netEnrichSample);
+      series[meta.iface] = enriched;
+      for (const row of enriched) {
+        if (!deviceMap.has(row.ts)) {
+          deviceMap.set(row.ts, {
+            ts: row.ts,
+            ts_ms: row.ts_ms,
+            io_full: row.io_full,
+            load1: row.load1,
+            mem_avail_kb: row.mem_avail_kb,
+            swap_used_kb: row.swap_used_kb,
+            dstate: row.dstate,
+            dstate_gui: row.dstate_gui,
+          });
+        }
+      }
+    }
+    const latestRows = db.prepare("SELECT s.ts, s.iface, s.wifi, s.ssid, s.signal, s.power_save, s.io_full, s.load1, s.mem_avail_kb, s.swap_used_kb, s.dstate, s.dstate_gui, s.route, s.gw_ping FROM samples s JOIN (SELECT iface, MAX(rowid) AS mid FROM samples GROUP BY iface) m ON s.rowid = m.mid ORDER BY s.iface").all();
+    const latest = latestRows.map(netEnrichSample);
+    const device = [...deviceMap.values()].sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
+    const eventRow = (r) => {
+      const ms = Date.parse(String(r.ts || ""));
+      return { ...r, ts_ms: Number.isFinite(ms) ? ms : null };
+    };
+    const events = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events ORDER BY rowid DESC LIMIT 80").all().map(eventRow);
+    const eventGroups = {};
+    for (const kind of ["wifi-down", "io-stall", "powersave-drift"]) {
+      eventGroups[kind] = db.prepare("SELECT rowid AS id, ts, kind, detail, action, result FROM events WHERE kind = ? ORDER BY rowid DESC LIMIT 50").all(kind).map(eventRow);
+    }
+    const eventCounts = db.prepare("SELECT kind, COUNT(*) AS count, MAX(ts) AS last_ts FROM events GROUP BY kind ORDER BY count DESC, kind").all();
+    const eventTotal = db.prepare("SELECT COUNT(*) AS c FROM events").get().c;
+    const allSamples = Object.values(series).flat().filter((r) => r.ts_ms != null);
+    const connected = allSamples.filter((r) => r.connected).length;
+    const gwUp = allSamples.filter((r) => r.gw_up).length;
+    const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+    const stat = (key, mode) => {
+      const vals = device.map((d) => d[key]).filter((v) => typeof v === "number" && Number.isFinite(v));
+      if (!vals.length) return null;
+      if (mode === "max") return Math.max(...vals);
+      if (mode === "min") return Math.min(...vals);
+      return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+    };
+    const interfaces = ifaceMeta.map((meta) => {
+      const rows = series[meta.iface] || [];
+      const c = rows.filter((r) => r.connected).length;
+      const g = rows.filter((r) => r.gw_up).length;
+      return {
+        iface: meta.iface,
+        total_samples: Number(meta.total_samples) || 0,
+        last_ts: meta.last_ts || null,
+        window_samples: rows.length,
+        connected_pct: pct(c, rows.length),
+        gw_up_pct: pct(g, rows.length),
+        latest: latest.find((r) => r.iface === meta.iface) || null,
+      };
+    });
+    const msList = allSamples.map((r) => r.ts_ms);
+    const fromMs = msList.length ? Math.min(...msList) : null;
+    const toMs = msList.length ? Math.max(...msList) : null;
+    out.available = true;
+    delete out.error;
+    out.settings = settings;
+    out.devices = devices;
+    out.interfaces = interfaces;
+    out.latest = latest;
+    out.series = series;
+    out.device = device;
+    out.events = events;
+    out.event_counts = eventCounts;
+    out.event_groups = eventGroups;
+    out.summary = {
+      interface_count: interfaces.length,
+      online_now: latest.filter((r) => r.connected && r.gw_up).length,
+      window_samples: allSamples.length,
+      connected_pct: pct(connected, allSamples.length),
+      gw_up_pct: pct(gwUp, allSamples.length),
+      io_full_max: stat("io_full", "max"),
+      io_full_avg: stat("io_full", "avg"),
+      load1_max: stat("load1", "max"),
+      load1_avg: stat("load1", "avg"),
+      mem_avail_min_kb: stat("mem_avail_kb", "min"),
+      swap_used_max_kb: stat("swap_used_kb", "max"),
+      dstate_max: stat("dstate", "max"),
+      events_total: Number(eventTotal) || 0,
+      events_shown: events.length,
+    };
+    out.window = { per_iface_limit: perIface, from_ms: fromMs, to_ms: toMs };
+    try {
+      const topo = JSON.parse(readFileSync(TOPOLOGY_PATH, "utf8"));
+      if (topo && Array.isArray(topo.nodes)) out.topology = topo;
+    } catch { out.topology = null; }
+    return out;
+  } catch (e) {
+    out.error = String((e && e.message) || e);
+    return out;
+  } finally {
+    try { if (db) db.close(); } catch { /* ignore close errors */ }
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -4448,7 +4856,51 @@ const server = http.createServer(async (req, res) => {
     res.end();
     return;
   }
-  if (req.method === "POST" && url === "/api/graph/edit") {
+  if (req.method === "POST" && url === "/api/rum") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 8192);
+      const doc = JSON.parse(raw || "{}");
+      const num = (key, max) => {
+        if (doc[key] == null || doc[key] === "") return null;
+        const value = Number(doc[key]);
+        return Number.isFinite(value) && value >= 0 && value <= max ? Math.round(value * 1000) / 1000 : null;
+      };
+      const str = (key, max = 160) => (typeof doc[key] === "string" ? doc[key].slice(0, max) : "");
+      const entry = {
+        ts: new Date().toISOString(),
+        schema: num("schema", 10) || 1,
+        route: String(doc.route || "").slice(0, 80),
+        lcp_ms: num("lcp_ms", 120000),
+        fcp_ms: num("fcp_ms", 120000),
+        cls: num("cls", 100),
+        inp_ms: num("inp_ms", 120000),
+        ttfb_ms: num("ttfb_ms", 120000),
+        lcp_rating: str("lcp_rating", 24) || null,
+        cls_rating: str("cls_rating", 24) || null,
+        inp_rating: str("inp_rating", 24) || null,
+        inp_target: str("inp_target", 180) || null,
+        inp_interaction_type: str("inp_interaction_type", 24) || null,
+        inp_input_delay_ms: num("inp_input_delay_ms", 120000),
+        inp_processing_ms: num("inp_processing_ms", 120000),
+        inp_presentation_ms: num("inp_presentation_ms", 120000),
+        inp_load_state: str("inp_load_state", 40) || null,
+        inp_longest_script_ms: num("inp_longest_script_ms", 120000),
+        inp_longest_script_subpart: str("inp_longest_script_subpart", 40) || null,
+        nav_type: str("nav_type", 40) || null,
+        loa_f_max_ms: num("loa_f_max_ms", 120000),
+        loa_f_count: num("loa_f_count", 10000),
+      };
+      try { mkdirSync(fileURLToPath(new URL("../data/observability", import.meta.url)), { recursive: true }); } catch {}
+      appendFileSync(RUM_PATH, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600 });
+      send(res, 200, JSON.stringify({ ok: true }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "POST" && url === "/api/graph/edit") {
     if (!sameOriginMutation(req)) {
       send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
       return;
@@ -4497,6 +4949,39 @@ const server = http.createServer(async (req, res) => {
       const doc = JSON.parse(raw || "{}");
       const result = apiSettingsKey(doc);
       send(res, result.ok ? 200 : 400, JSON.stringify(result), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "POST" && url === "/api/cleanup/plan") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req);
+      const doc = JSON.parse(raw || "{}");
+      const result = apiCleanupPlan(doc);
+      send(res, result.ok ? 200 : 400, JSON.stringify(result), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "POST" && (url === "/api/f45/mount" || url === "/api/f45/unmount")) {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 4096);
+      const doc = JSON.parse(raw || "{}");
+      let password = typeof doc.password === "string" ? doc.password : "";
+      if (!password || password.length > 1024) {
+        send(res, 400, JSON.stringify({ ok: false, error: "root password required" }), "application/json");
+        return;
+      }
+      const action = url === "/api/f45/mount" ? "mount" : "unmount";
+      const r = await f45HelperCall("/" + action, "POST", { password });
+      password = null;
+      send(res, r.status, JSON.stringify(r.body), "application/json");
     } catch (e) {
       send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
     }
@@ -4610,12 +5095,99 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, renderModelsHtml(), "text/html; charset=utf-8");
   } else if (url === "/settings") {
     send(res, 200, settingsHtml, "text/html; charset=utf-8");
+  } else if (url === "/cleanup") {
+    send(res, 200, cleanupHtml(nav("cleanup")), "text/html; charset=utf-8");
   } else if (url === "/api/models") {
     send(res, 200, JSON.stringify(apiModels()), "application/json");
   } else if (url === "/api/settings") {
     send(res, 200, JSON.stringify(apiSettings()), "application/json");
   } else if (url === "/api/solutions") {
     send(res, 200, JSON.stringify(apiSolutions()), "application/json");
+  } else if (req.method === "GET" && url === "/api/autoheal") {
+    let doc = null;
+    try { doc = JSON.parse(readFileSync(AUTOHEAL_PATH, "utf8")); } catch { doc = null; }
+    let queued = false;
+    try { queued = existsSync(AUTOHEAL_REQUEST_PATH); } catch {}
+    send(res, 200, JSON.stringify({ available: Boolean(doc), path: AUTOHEAL_PATH, queued, ...(doc || {}) }), "application/json");
+  } else if (req.method === "POST" && url === "/api/autoheal/run") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 2048);
+      const doc = raw ? JSON.parse(raw) : {};
+      const allowed = new Set(["check_all", "restart_nm_applet", "restart_net_live", "restart_syswatch_timer"]);
+      const action = allowed.has(doc.action) ? doc.action : "check_all";
+      const payload = { action, requested_at: new Date().toISOString(), request_id: Date.now() };
+      mkdirSync(fileURLToPath(new URL("../data/observability", import.meta.url)), { recursive: true });
+      writeFileSync(AUTOHEAL_REQUEST_PATH, JSON.stringify(payload) + "\n", { encoding: "utf8", mode: 0o600 });
+      send(res, 200, JSON.stringify({ ok: true, queued: true, action }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "POST" && url === "/api/network/request") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 4096);
+      let doc = {};
+      try { doc = raw ? JSON.parse(raw) : {}; } catch { doc = null; }
+      if (!doc || typeof doc !== "object") {
+        send(res, 400, JSON.stringify({ ok: false, error: "invalid JSON body" }), "application/json");
+        return;
+      }
+      const checked = validateNetworkRequest(doc);
+      if (checked.error) {
+        send(res, 400, JSON.stringify({ ok: false, error: checked.error }), "application/json");
+        return;
+      }
+      const current = networkRequestState();
+      if (current.pending) {
+        send(res, 409, JSON.stringify({ ok: false, error: "a network request is already pending",
+          request: current.request, request_age_s: current.request_age_s }), "application/json");
+        return;
+      }
+      const id = "net-" + Date.now().toString(36) + "-" + randomBytes(3).toString("hex");
+      const payload = {
+        id,
+        action: checked.action.id,
+        agent_action: checked.action.agent_action,
+        args: checked.args,
+        confirm: checked.action.id,
+        requested_by: "owner@dashboard",
+        requested_at: new Date().toISOString(),
+        source: "dashboard:/app/#network",
+      };
+      writeJsonAtomicAbs(NETWORK_REQUEST_PATH, payload, 0o600);
+      try { chmodSync(NETWORK_REQUEST_PATH, 0o600); } catch {}
+      send(res, 200, JSON.stringify({ ok: true, queued: true, request: payload }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
+  } else if (req.method === "GET" && url === "/api/rum") {
+    let entries = [];
+    try {
+      const text = readFileSync(RUM_PATH, "utf8").trim();
+      const lines = text ? text.split("\n") : [];
+      const limit = Math.max(1, Math.min(500, Number(params.limit) || 100));
+      entries = lines.slice(-limit).map((line) => {
+        try { return JSON.parse(line); } catch { return null; }
+      }).filter(Boolean);
+    } catch {}
+    send(res, 200, JSON.stringify({ available: entries.length > 0, entries }), "application/json");
+  } else if (req.method === "GET" && url === "/api/f45/status") {
+    const r = await f45HelperCall("/status", "GET");
+    send(res, r.status, JSON.stringify(r.body), "application/json");
+  } else if (url === "/api/network/live") {
+    res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(apiNetworkLive()));
+  } else if (req.method === "GET" && url === "/api/network/request") {
+    send(res, 200, JSON.stringify(networkRequestState()), "application/json");
+  } else if (url === "/api/network") {
+    send(res, 200, JSON.stringify(apiNetwork(Number(params.limit) || 300)), "application/json");
   } else if (url === "/api/doc") {
     const body = apiDoc(params.name);
     if (body == null) {
@@ -4736,6 +5308,18 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, JSON.stringify(doc), "application/json");
   } else if (url === "/api/recovery") {
     send(res, 200, JSON.stringify(readJsonRel("../data/observability/recovery.json") || { available: false }), "application/json");
+  } else if (url === "/api/backchannel") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/backchannel.json") || { available: false }), "application/json");
+  } else if (url === "/api/n8n") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/n8n.json") || { available: false }), "application/json");
+  } else if (url === "/api/system") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/system.json") || { available: false }), "application/json");
+  } else if (url === "/api/incidents") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/error-index.json") || { ok: false, available: false }), "application/json");
+  } else if (url === "/api/incident-timeline") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/incident-timeline.json") || { available: false }), "application/json");
+  } else if (url === "/api/remediation") {
+    send(res, 200, JSON.stringify(readJsonRel("../data/observability/remediation.json") || { ok: false, available: false }), "application/json");
   } else if (url === "/api/choices") {
     const cfg = readJsonRel("../scripts/choices.json") || { choices: [] };
     const st = readJsonRel("../data/observability/choices.json") || { choices: {} };
@@ -4749,6 +5333,8 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/export") {
     res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=opencode-sessions.csv" });
     res.end(apiExport());
+  } else if (url === "/api/cleanup") {
+    send(res, 200, JSON.stringify(apiCleanup()), "application/json");
   } else if (url === "/api/resources") {
     send(res, 200, JSON.stringify(apiResources()), "application/json");
   } else {

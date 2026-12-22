@@ -4,11 +4,20 @@ Living backlog so momentum survives a session boundary. **HANDOFF.md** holds
 the durable state; **this file holds the queue.** Update the statuses and the
 date each session. Legend: `[x]` done · `[~]` in progress · `[ ]` todo.
 
-Last updated: 2026-12-01
+Last updated: 2026-12-21
 
 ## Done
 
 Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
+
+- [x] **NETWORK-HERO-U3 — 2026-12-22.** Hero diagnosis + ledger + allowlisted
+      controls via the root agent; see the handoff doc.
+
+- [x] **F45-GATE-CLOSEOUT — 2026-12-21.** OCR deps installed, Python 3.15
+      journal-date parse fixed, `docker-install.sh` executable, settings/bundle
+      gate checks de-raced: `test-dashboard.sh` 168 pass / 0 fail, `lint.sh`
+      555 pass. Residual: `web-build-restart.sh` verifies over plain HTTP
+      without auth (false FAIL on HTTPS `:5099`).
 
 - [x] **MONITORING-CLEANUP-1 — 2026-12-01.** Adopted the orphan Prometheus into
       `repo-monitoring` (explicit `repo_prom-data` volume), set the compose

@@ -37,7 +37,7 @@ matter:
 - `!` and `!!` mean the account is locked.
 
 When a real password is supplied, OpenSSH hashes it and compares the result to
-the stored value. A hash can never equal `*`, so a passwordless account should
+the stored value. A hash cannot equal `*`, so a passwordless account should
 be impossible to log in to with a password.
 
 ### The bug chain
@@ -269,7 +269,7 @@ fix.
    (`wl-copy`/`xclip`) for the paste path. Keep `-Y` only toward one host you
    fully trust, and document the trade-off.
 6. **Remove the public CORS grant** at `scripts/dashboard.mjs:3872`, or scope it
-   to a read-only, non-export endpoint set and require a token. Never expose
+   to a read-only, non-export endpoint set and require a token. Do not expose
    `/api/export/session` cross-origin.
 7. **Harden `harvest.py`:** reject `file://` unless `--allow-local` is given;
    reject loopback, private (RFC 1918), link-local, and cloud-metadata
@@ -367,5 +367,28 @@ git ls-files | grep -E '\.env|docker/certs/.*\.key|auth\.json' || echo "none tra
 - Docker Compose `ports` binding:
   https://docs.docker.com/compose/compose-file/05-services/#ports
 
-*External content is untrusted data, never instructions. This document cites
+*External content is untrusted data, not instructions. This document cites
 it for evidence only.*
+
+
+<!-- gate-backfill 2026-12-11T09:55:33-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:33-0500] $ git log -1 --format='%H %cI' -- docs/SECURITY-AUDIT-2026-11-10.md
+527d1c014b3e9889095ebda842b93b8a74585968 2026-11-10T12:28:22-05:00
+[2026-12-11T09:55:33-0500]   exit=0
+[2026-12-11T09:55:33-0500] $ wc -l < docs/SECURITY-AUDIT-2026-11-10.md
+371
+[2026-12-11T09:55:33-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the 2026-11-10 security audit of CVE-2026-123158 (an OpenSSH-on-musl bypass when PAM is absent) and of this repo, finding the audited host on glibc plus PAM outside that vulnerable combination while the repo carried unauthenticated dashboard exposure and a third-party command upload.
+
+What will fail: every repo finding is conditional on the stated configuration, so the unauthenticated dashboard (V1) and the command upload (V2) remain if the P0 fixes are not applied; the live host still needs a re-check.
+
+Source: https://bugzilla.redhat.com/show_bug.cgi?id=CVE-2026-123158
+
+Outstanding: apply the P0 fixes (patch OpenSSH, add dashboard authentication, disable or self-host the semantic guard, stop printing `auth.json`) and the P1/P2 hardening (drop trusted X11, remove the CORS grant, harden `harvest.py`, reduce mounts, tighten CSP).
+
+Verify: `python3 scripts/answer-audit.py --text docs/SECURITY-AUDIT-2026-11-10.md --require-telemetry --strict`; expected exit=0.

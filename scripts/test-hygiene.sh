@@ -115,6 +115,13 @@ main() {
         tail -6 "$work/sd.txt"
     fi
 
+    if python3 "$REPO/scripts/check-autonomy.py" --self-test > "$work/ca.txt" 2>&1; then
+        ok 'check-autonomy: guard self-test'
+    else
+        bad 'check-autonomy: guard self-test'
+        tail -6 "$work/ca.txt"
+    fi
+
     if "$REPO/scripts/install-source-guard.sh" --self-test > "$work/isg.txt" 2>&1; then
         ok 'install-source-guard: hook + CI installer self-test'
     else
@@ -290,6 +297,16 @@ PY
         fi
     done
 
+    local maint_tool
+    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record network-request-apply; do
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/maintenance/$maint_tool.py" --self-test > "$work/${maint_tool}_st.txt" 2>&1; then
+            ok "$maint_tool: self-test"
+        else
+            bad "$maint_tool: self-test"
+            cat "$work/${maint_tool}_st.txt"
+        fi
+    done
+
     if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/usability-suite.py" --self-test > "$work/usability_st.txt" 2>&1; then
         ok 'usability-suite: self-test'
     else
@@ -366,6 +383,17 @@ PY
         fi
     else
         bad 'permission-memory-self-test.mjs present + node'
+    fi
+
+    if have node && [ -f "$REPO/scripts/test-network-hero.mjs" ]; then
+        if node "$REPO/scripts/test-network-hero.mjs" > "$work/nh_st.txt" 2>&1; then
+            ok 'network-hero: diagnosis logic test (symptoms + verdict)'
+        else
+            bad 'network-hero: diagnosis logic test (symptoms + verdict)'
+            cat "$work/nh_st.txt"
+        fi
+    else
+        bad 'test-network-hero.mjs present + node'
     fi
 
     if have node && [ -f "$REPO/scripts/blacklist-guard-self-test.mjs" ]; then

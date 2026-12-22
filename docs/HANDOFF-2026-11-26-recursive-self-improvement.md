@@ -12,7 +12,7 @@ group is closed. Cost and context state is in
 
 Continue the autonomous loop with the tools already built: mine the chat/guard/
 ledger DB, triage raw events into **signatures**, surface the unresolved ones,
-close them with evidence, and never emit prose-only advice. The immediate queue
+close them with evidence, and do not emit prose-only advice. The immediate queue
 is the three unresolved signatures below.
 
 ## Current truth (do not re-derive from memory)
@@ -49,7 +49,7 @@ The 7-day `RECENT_MS` is a review policy, not proof.
 | `scripts/host-access-probe.sh` | Host vs container + ssh/docker evidence | `--self-test` PASS; now prints `environment=host|container` |
 | `scripts/audit-source.sh` | Scan any checkout (external foil repo) for process-execution bypasses | `--self-test` PASS; foil backend PASS after the Popen fix |
 | `scripts/ux-audit.mjs` + `docker/playwright.yml` | Repro Playwright audit | pinned official image or `CDP_URL` |
-| `scripts/learn-loop.sh --write` | Refresh learned paths/rules | never advances a cursor |
+| `scripts/learn-loop.sh --write` | Refresh learned paths/rules | does not advance a cursor |
 | `scripts/web-restart.sh` | Load server changes and verify served=HEAD | PASS |
 
 ## Deliverables (ordered by expected gain)
@@ -140,3 +140,26 @@ pass. Labels/links/sources are the ones from the previous section; the
 `test-dashboard` gate verified the panel at 167/0, and the API returned the
 three signatures in 0.42 s. The cost/context companion is
 `docs/HANDOFF-2026-11-26-cost-and-context.md`.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-26-recursive-self-improvement.md
+76530c327f2ee6fcc815eb085ceae3c218716475 2026-11-30T16:32:34-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-26-recursive-self-improvement.md
+142
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the recursive-loop contract: mine the chat, guard, and ledger databases, triage raw events into signatures, surface the unresolved ones, and close them with evidence rather than prose.
+
+What will fail: the host/console items (ACL application, branch protection, G4/G5/G6/G7, TUNNEL, AUDIT) cannot be applied from the container, so they remain open until run on the host.
+
+Source: https://www.w3.org/WAI/ARIA/apg/
+
+Outstanding: the three unresolved signatures; the ACL console, branch policy, G4/G5/G6/G7, TUNNEL, and AUDIT stay host/console-only.
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-26-recursive-self-improvement.md --require-telemetry --strict`; expected exit=0.

@@ -164,6 +164,19 @@ main() {
         skip 'source-guard.py not available'
     fi
 
+    if [ -f "$REPO/scripts/check-autonomy.py" ] && have python3; then
+        ca_out=$(python3 "$REPO/scripts/check-autonomy.py" --check 2>&1)
+        ca_rc=$?
+        if [ "$ca_rc" -eq 0 ]; then
+            ok 'check-autonomy: no password prompts in autonomous paths'
+        else
+            bad 'check-autonomy: password prompt in an autonomous path'
+            printf '%s\n' "$ca_out" | head -12
+        fi
+    else
+        skip 'check-autonomy.py not available'
+    fi
+
     local v=""
     for f in "$REPO"/scripts/*.sh; do
         [ -f "$f" ] || continue

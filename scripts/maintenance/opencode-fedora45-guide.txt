@@ -1,0 +1,129 @@
+OPENCODE / OPENCODE-DEEPSEEK-JEV — FEDORA 45 ONE-SHOT INSTALL
+=============================================================
+
+The payload on this Crucial disk contains the same opencode binary, global
+config and plugin cache, the opencode-deepseek-jev repo, and the RAG tree.
+It links the existing OpenCode database at /mnt/nvme/opencode-data.
+Existing files are backed up by the installer.
+
+0. BEFORE BOOTING FEDORA 45
+   Shut down OpenCode on Fedora 43. Do not run Fedora 43 and Fedora 45
+   against the same opencode.db at the same time.
+   The Crucial drive is the firmware USB entry
+   "EFI USB Device (JMicron Tech)" (Boot0004). It is not in BootOrder;
+   press F12 at power-on and select it.
+
+1. BOOT FEDORA 45 AND MOUNT THE DATA SUBVOLUME
+   Open a terminal and run:
+
+     sudo mkdir -p /mnt/nvme
+     sudo mount -o subvol=@opencode \
+       /dev/disk/by-uuid/b481d3f6-a121-491b-a19e-fb6d31b78c9b /mnt/nvme
+     ls /mnt/nvme/opencode-data/opencode.db
+
+   If the database is listed, continue. If not, stop and check the mount.
+
+2. PREREQUISITES
+   git is optional: the installer uses repo.tar.gz when git is absent.
+   The installer tries to install nodejs if missing (sudo, needs network).
+   If dnf is unavailable, install it yourself:
+     sudo dnf install -y nodejs
+
+3. INSPECT AND INSTALL
+   Double-click "Install OpenCode (Fedora 45)" on this desktop. It runs
+   bootstrap-opencode-f45.sh, which installs, fixes ownership/PATH, and
+   prints the resolved opencode path, hash, data path, and session count.
+   If the launcher is missing:
+     bash /mnt/nvme/opencode-install/bootstrap-opencode-f45.sh
+
+   --apply mounts /mnt/nvme if needed, installs missing git/nodejs,
+   installs OpenCode, the plugin cache, the repo, and the RAG tree, and
+   links the existing database. Use --no-deps to skip the dnf step.
+
+   The installer:
+     - backs up existing config/cache/binary/repo/RAG/data link;
+     - installs ~/.opencode/bin/opencode (same binary as Fedora 43);
+     - installs ~/.config/opencode and ~/.cache/opencode (jev-guard 0.3.1);
+     - clones the repo at the same path, branch
+       chore/remove-opencodereview-fast-search;
+     - copies the RAG reference tree;
+     - links ~/.local/share/opencode to /mnt/nvme/opencode-data;
+     - copies this guide to the XDG desktop (usually
+       ~/Desktop/OPENCODE-INSTALL.txt). To place only the guide first:
+       bash /mnt/nvme/opencode-install/install-opencode-jev.sh --guide
+
+4. VERIFY
+     ls -l ~/.opencode/bin/opencode
+     test -f ~/.local/share/opencode/opencode.db
+     cd ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+     ~/.opencode/bin/opencode
+
+   The session list should be the same database as Fedora 43 (207 sessions).
+   Use /sessions or Ctrl+X then L; the command palette (Ctrl+P) shows
+   "Switch session". If it is missing, you are running a different opencode:
+     command -v opencode
+     sha256sum "$(command -v opencode)" ~/.opencode/bin/opencode
+     # copied binary: 77b2cfe4b97df6f15c3673b22100b9f79c711f25ecb9bf513bb82526b15d24fa
+     readlink -f ~/.local/share/opencode   # must be /mnt/nvme/opencode-data
+     sqlite3 /mnt/nvme/opencode-data/opencode.db 'select count(*) from session;'
+   Launch "OpenCode" on the desktop, or run `opencode` (the installer points
+   /usr/local/bin/opencode and ~/.local/bin/opencode at the copied binary).
+   "opencode-jev" remains an explicit alias. If `command -v opencode` still
+   shows the Fedora binary, use the full path ~/.opencode/bin/opencode.
+
+5. IF THE INSTALLER FAILS
+   - "database not found":
+       /mnt/nvme is not mounted; repeat step 1.
+   - "data owned by UID ...":
+       the data belongs to another user. Only if intended:
+       sudo chown -R $(id -u):$(id -g) /mnt/nvme/opencode-data
+   - "git not found":
+       sudo dnf install -y git
+   - "node is missing":
+       sudo dnf install -y nodejs
+   - "database is locked":
+       Fedora 43 OpenCode is still running; shut it down first.
+   - plugin/guard missing:
+       the cache is under ~/.cache/opencode; keep network access so
+       OpenCode can re-fetch jev-guard@0.3.1 if needed.
+   - permission denied despite correct ownership (SELinux):
+       sudo restorecon -Rv /mnt/nvme/opencode-data \
+         ~/.opencode ~/.config/opencode ~/.cache/opencode
+   - desktop launcher permission denied (root-owned from the placement script):
+       sudo chown -R "$(id -u):$(id -g)" ~/Desktop
+       bash /mnt/nvme/opencode-install/install-opencode-jev.sh --apply
+   - /mnt/nvme mounted read-only:
+       sudo mount -o remount,rw /mnt/nvme
+   - WiFi connected but no internet/default route:
+       nmcli connection modify "<profile>" ipv4.never-default no connection.autoconnect yes
+       nmcli connection up "<profile>"
+       The installer does this automatically when it finds no default route.
+   - no WiFi on Fedora 45:
+       this laptop uses the Realtek RTL8188EE, driver rtl8188ee (in the
+       kernel), firmware rtl8188efw.bin. The installer loads rtl8188ee,
+       copies the firmware if missing, and blacklists the unused wl module.
+       If rtl8188ee is missing, install kernel-modules/linux-firmware from
+       the Fedora 45 media. Do NOT install wl/broadcom-wl; it is the wrong
+       driver for this WiFi and can claim the device.
+   - git is missing but tar works:
+       the installer extracts repo.tar.gz; git history is not present.
+
+6. ROLLBACK
+   The installer wrote *.bak.<timestamp> next to each replaced path:
+     ~/.config/opencode
+     ~/.cache/opencode
+     ~/.opencode/bin/opencode
+     ~/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+     ~/Documents/2282af3557819803/repo/production-local-rag
+     ~/.local/share/opencode
+   Move them back to roll back. The shared database is not modified.
+
+7. NOTES
+   - The RAG .venv was built on Fedora 43. Rebuild it on Fedora 45 if you
+     use the local RAG engine.
+   - The payload is on the @opencode subvol of the same Crucial disk.
+   - This guide is at /mnt/nvme/opencode-install/GUIDE.txt and is copied
+     to the Fedora 45 desktop by the installer.
+   - From Fedora 43, place this guide and the launcher on the Fedora 45
+     desktop with:
+       sudo bash scripts/maintenance/put-guide-on-fedora45-desktop.sh --apply

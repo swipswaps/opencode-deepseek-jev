@@ -167,3 +167,26 @@ MUI `/app/`:
 4. Decide whether to make `/app/` the primary PWA `start_url` after the legacy
    page is retired; both manifests are currently installable separately.
 5. Keep the common `/api/*` contracts and the server's read-only posture.
+
+
+<!-- gate-backfill 2026-12-11T09:55:33-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:33-0500] $ git log -1 --format='%H %cI' -- docs/UX-MOBILE-AUDIT.md
+f6823a3e79b2cea98f6ae68e52f929fb8d1daab2 2026-11-05T09:02:57-05:00
+[2026-12-11T09:55:33-0500]   exit=0
+[2026-12-11T09:55:33-0500] $ wc -l < docs/UX-MOBILE-AUDIT.md
+169
+[2026-12-11T09:55:33-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the 2026-11-05 `:5099` change that merged the duplicate live-activity and diagnostic-timeline cards into one timeline (page width 390, activity card at y=647 instead of 7,243) and set up the separate MUI `/app/` build at ~571 kB minified / ~176 kB gzip.
+
+What will fail: the MUI bundle is heavy for low-end mobile (community caution), the legacy `/` and `/app/` manifests install separately, and MUI X Charts, code-splitting, and host-only axe/Lighthouse certification are still deferred.
+
+Source: https://mui.com/material-ui/getting-started/supported-platforms/
+
+Outstanding: decide the optional MUI X Charts, choose whether `/app/` becomes the primary PWA `start_url` after the legacy page retires, code-split the ~571 kB MUI bundle if the warning bites, and keep the shared `/api/*` contracts and read-only server posture.
+
+Verify: `python3 scripts/answer-audit.py --text docs/UX-MOBILE-AUDIT.md --require-telemetry --strict`; expected exit=0.

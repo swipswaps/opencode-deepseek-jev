@@ -198,7 +198,15 @@ async function main() {
     const h = (prov && prov._html) || "";
     if (!h) fail("settings: provider table did not render");
     if (h.indexOf("<table") < 0) fail("settings: no table in #prov");
-    if (h.indexOf("anthropic") < 0) fail("settings: expected an anthropic row, got " + h.slice(0, 200));
+    let settings = null;
+    try {
+      settings = await (await fetch(BASE + "/api/settings")).json();
+    } catch (e) {
+      fail("settings: /api/settings unreadable: " + e.message);
+    }
+    const ids = ((settings && settings.providers) || []).map((p) => p.id);
+    if (!ids.length) fail("settings: /api/settings returned no providers");
+    for (const id of ids) if (h.indexOf(id) < 0) fail("settings: provider " + id + " missing from table");
     if (!getEl("confirm") || !getEl("status")) fail("settings: confirmation controls missing");
     console.log("PASS settings: inline script executes and provider table renders");
     process.exit(0);
@@ -232,6 +240,7 @@ async function main() {
   sandbox.fetch = () => Promise.reject(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
   try {
     await sandbox.doSearch();
+    await new Promise((r) => setTimeout(r, 100));
   } catch (e) {
     sandbox.fetch = liveFetch;
     fail("F3: doSearch threw on a timeout: " + e.message);

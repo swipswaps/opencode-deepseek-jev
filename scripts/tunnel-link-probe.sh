@@ -336,8 +336,8 @@ for ln in lines:
     else:
         m = re.search(r"^([A-Z][a-z]{2}) +(\d+) (\d{2}:\d{2}:\d{2})", ln)
         if m:
-            t = datetime.datetime.strptime("%s %s %s" % (m.group(1), m.group(2), m.group(3)),
-                                           "%b %d %H:%M:%S").replace(year=datetime.date.today().year)
+            t = datetime.datetime.strptime("%d %s %s %s" % (datetime.date.today().year, m.group(1), m.group(2), m.group(3)),
+                                           "%Y %b %d %H:%M:%S")
     ep = cur or "?"
     if ep not in labels:
         labels[ep] = "E%d" % (len(labels) + 1)

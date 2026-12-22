@@ -13,8 +13,17 @@ This tool is heuristic and advisory by default. --strict makes findings fail
 
   python3 scripts/answer-audit.py --text draft.md
   python3 scripts/answer-audit.py --text draft.md --strict
+  python3 scripts/answer-audit.py --text draft.md --require-telemetry --strict
+  python3 scripts/answer-audit.py --text draft.md --require-deploy --strict
   python3 scripts/answer-audit.py --json < draft.md
   python3 scripts/answer-audit.py --self-test
+
+--require-telemetry fails a report that lacks a verbatim evidence block: a
+`$ <command>` line, an ISO timestamp, and an `exit=<code>` line together.
+
+--require-deploy fails a reply that hands a reachable action to the operator
+("you run …", "on your client", "run this on …") unless it also shows an
+ssh/remote-run.sh attempt or a stated blocker (sudo/password/physical/unreachable).
 
 Exit: 0 clean (or advisory findings), 1 findings under --strict, 2 usage.
 """
@@ -53,13 +62,43 @@ OUTSTANDING_RE = re.compile(
     re.IGNORECASE,
 )
 ABSOLUTE_RE = re.compile(r"\b(definitely|guaranteed|certainly|always|never)\b", re.IGNORECASE)
+V_CMD = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?\$\s+\S")
+V_TS = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+V_EXIT = re.compile(r"\b(?:exit|rc)\s*[=: ]\s*\d+\b", re.IGNORECASE)
+OFFLOAD_RE = re.compile(
+    r"\b(you (?:can |should |may )?(?:run|paste)|on your (?:client|host|machine)|"
+    r"run (?:this|the following|it) on|have you run|please run)\b",
+    re.IGNORECASE,
+)
+DEPLOY_EVIDENCE_RE = re.compile(
+    r"(remote-run\.sh|\bssh\b|\bscp\b|needs? (?:sudo|a password)|requires? (?:sudo|password)|"
+    r"physical|unreachable|session-local|no ssh key)",
+    re.IGNORECASE,
+)
+
+
+def verbatim_block_missing(text):
+    """Return '' if text has a `$ cmd` + timestamp + exit block, else the reason."""
+    if not any(V_CMD.match(line) for line in text.splitlines()):
+        return "no `$ command` line"
+    if not V_TS.search(text):
+        return "no timestamp (expected ISO like 2026-12-11T09:16:04-0500)"
+    if not V_EXIT.search(text):
+        return "no exit=<code> line"
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if V_CMD.match(line):
+            window = "\n".join(lines[max(0, i - 3):i + 61])
+            if V_TS.search(window) and V_EXIT.search(window):
+                return ""
+    return "command, timestamp, and exit are not within one block"
 
 
 def finding(line, kind, reason):
     return {"line": line, "kind": kind, "reason": reason}
 
 
-def audit(text):
+def audit(text, require_telemetry=False, require_deploy=False):
     findings = []
     audit_mode = bool(AUDIT_RE.search(text))
     lines = text.splitlines()
@@ -77,6 +116,14 @@ def audit(text):
     if not VERIFY_RE.search(text):
         findings.append(finding(0, "no_verification",
                                 "no verification line for the recommended action"))
+    if require_telemetry:
+        reason = verbatim_block_missing(text)
+        if reason:
+            findings.append(finding(0, "no_verbatim_telemetry",
+                                    "report lacks a '$ command' + timestamp + exit=<code> block: " + reason))
+    if require_deploy and OFFLOAD_RE.search(text) and not DEPLOY_EVIDENCE_RE.search(text):
+        findings.append(finding(0, "user_offload_no_attempt",
+                                "hands a reachable action to the operator without an ssh/remote-run attempt or a stated blocker"))
     if audit_mode:
         if not FAIL_RE.search(text):
             findings.append(finding(0, "no_failure",
@@ -137,6 +184,38 @@ def self_test():
         print("  FAIL plain draft produced findings: " + repr(r["findings"]))
         fails += 1
 
+    report_bad = "Result: PASS, everything is fine.\n"
+    report_good = (
+        "=== run 2026-12-11T09:16:04-0500 ===\n"
+        "[2026-12-11T09:16:04-0500] $ lsusb -t\n"
+        "  Port 1: uas, 5000M\n"
+        "[2026-12-11T09:16:07-0500]   exit=0\n"
+    )
+    r = audit(report_bad, require_telemetry=True)
+    if "no_verbatim_telemetry" not in {f["kind"] for f in r["findings"]}:
+        print("  FAIL report_bad missed no_verbatim_telemetry")
+        fails += 1
+    r = audit(report_good, require_telemetry=True)
+    if "no_verbatim_telemetry" in {f["kind"] for f in r["findings"]}:
+        print("  FAIL report_good flagged for missing telemetry")
+        fails += 1
+
+    offload_bad = "You can run `maint usb3` on the client.\n"
+    offload_ok = "I ran it with `scripts/remote-run.sh --host 10.100.0.1 --script x.sh`.\n"
+    offload_blocker = "You run this in the stuck terminal; it needs sudo.\n"
+    r = audit(offload_bad, require_deploy=True)
+    if "user_offload_no_attempt" not in {f["kind"] for f in r["findings"]}:
+        print("  FAIL offload_bad missed user_offload_no_attempt")
+        fails += 1
+    r = audit(offload_ok, require_deploy=True)
+    if "user_offload_no_attempt" in {f["kind"] for f in r["findings"]}:
+        print("  FAIL offload_ok falsely flagged")
+        fails += 1
+    r = audit(offload_blocker, require_deploy=True)
+    if "user_offload_no_attempt" in {f["kind"] for f in r["findings"]}:
+        print("  FAIL offload_blocker falsely flagged")
+        fails += 1
+
     print("answer-audit: self-test " + ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -145,6 +224,8 @@ def main(argv):
     text_path = ""
     as_json = False
     strict = False
+    require_telemetry = False
+    require_deploy = False
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -155,6 +236,12 @@ def main(argv):
             i += 1
         elif a == "--strict":
             strict = True
+            i += 1
+        elif a == "--require-telemetry":
+            require_telemetry = True
+            i += 1
+        elif a == "--require-deploy":
+            require_deploy = True
             i += 1
         elif a == "--text":
             text_path = argv[i + 1] if i + 1 < len(argv) else ""
@@ -175,7 +262,7 @@ def main(argv):
     else:
         text = sys.stdin.read()
 
-    result = audit(text)
+    result = audit(text, require_telemetry=require_telemetry, require_deploy=require_deploy)
     if as_json:
         print(json.dumps(result, indent=2))
     else:

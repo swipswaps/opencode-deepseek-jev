@@ -93,10 +93,10 @@ ensure_ca() {
 issue_server() {
     local sans="$1" cfg
     cfg="$(mktemp)" || return 1
-    printf '[req]\ndistinguished_name=dn\nreq_extensions=ext\n[dn]\n[ext]\nsubjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$sans" > "$cfg" || return 1
+    printf '[req]\ndistinguished_name=dn\nreq_extensions=ext\n[dn]\n[ext]\nsubjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\n' "$sans" > "$cfg" || return 1
     openssl req -newkey rsa:2048 -nodes -keyout "$KEY" -out "$cfg.csr" \
         -subj "/CN=opencode-local" -config "$cfg" 2>&1 || { rm -f "$cfg" "$cfg.csr"; return 1; }
-    printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$sans" > "$cfg.ext" || return 1
+    printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' "$sans" > "$cfg.ext" || return 1
     openssl x509 -req -in "$cfg.csr" -CA "$CA_CRT" -CAkey "$CA_KEY" \
         -CAcreateserial -days 825 -sha256 \
         -extfile "$cfg.ext" -out "$CRT" 2>&1 || { rm -f "$cfg" "$cfg.csr" "$cfg.ext"; return 1; }

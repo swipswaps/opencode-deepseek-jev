@@ -1,0 +1,152 @@
+{
+  "audited_at": "2026-12-20T09:42:36-05:00",
+  "db_path": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/data/opencode/opencode.db",
+  "db_size_bytes": 2475233280,
+  "keyword_all_text_hits": {
+    "auto-recover": 66,
+    "autorecover": 18,
+    "baseline": 515,
+    "commit": 2918,
+    "duckdb": 65,
+    "duckdns": 99,
+    "fedora 45": 228,
+    "handoff": 1514,
+    "internal ssd": 82,
+    "internal-ssd": 22,
+    "migrate": 303,
+    "migration": 327,
+    "noise": 171,
+    "playwright": 1278,
+    "push": 2016,
+    "reboot": 545,
+    "rollback": 567,
+    "root/home": 94,
+    "sdb3": 159,
+    "taskbar": 77,
+    "timeout": 2137,
+    "usb": 1386,
+    "ux": 1541,
+    "verify": 3507
+  },
+  "keyword_user_hits": {
+    "baseline": 19,
+    "commit": 98,
+    "duckdb": 1,
+    "duckdns": 7,
+    "fedora 45": 11,
+    "handoff": 61,
+    "internal ssd": 1,
+    "internal-ssd": 1,
+    "migrate": 15,
+    "migration": 9,
+    "noise": 4,
+    "playwright": 70,
+    "push": 108,
+    "reboot": 23,
+    "rollback": 20,
+    "root/home": 1,
+    "sdb3": 18,
+    "taskbar": 7,
+    "timeout": 86,
+    "usb": 67,
+    "ux": 116,
+    "verify": 101
+  },
+  "messages_total": 34187,
+  "parts_total": 139085,
+  "recent_messages": 10462,
+  "recent_part_types": {
+    "compaction": 11,
+    "file": 4,
+    "patch": 1239,
+    "reasoning": 8798,
+    "step-finish": 9540,
+    "step-start": 9582,
+    "text": 2648,
+    "tool": 13205
+  },
+  "recent_roles": {
+    "assistant": 9603,
+    "user": 859
+  },
+  "recent_sessions": [
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d8b482fbbffeODPNoDogu3EEKM",
+      "msgs": 2419,
+      "title": "Locating chat log databases (fork #1)"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d8d6863f9ffeRG7prE685egyOi",
+      "msgs": 154,
+      "title": "Locating chat log databases"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d931d542cffeP7rez6hl29dQaa",
+      "msgs": 572,
+      "title": "Autonomous audit response from handoff doc"
+    },
+    {
+      "directory": "/home/owner",
+      "id": "ses_da2644f1cffeJbQq3cSj103KIT",
+      "msgs": 8,
+      "title": "Recover missing recent chat sessions"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d9f7bc649ffeP3VG8Cey2M1LsA",
+      "msgs": 803,
+      "title": "Explaining WS24 USB3 recovery handoff doc"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d9a4a2126ffesZc4azn6Q3aAMV",
+      "msgs": 46,
+      "title": "Resolve contract batch B (@general subagent)"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d9a4a21a5ffecGfgMM0Mf5mnt5",
+      "msgs": 18,
+      "title": "Resolve contract batch A (@general subagent)"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_d9a4a20c0ffeLg3D1DNnQEsZCT",
+      "msgs": 19,
+      "title": "Resolve contract batch C (@general subagent)"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_da931aabfffezxpeKecXEW2WA9",
+      "msgs": 549,
+      "title": "Current working directory check"
+    },
+    {
+      "directory": "/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo",
+      "id": "ses_da8426dc6ffeFZgQPuHigFN26P",
+      "msgs": 22,
+      "title": "Map :5099 dashboard code (@explore subagent)"
+    },
+    {
+      "directory": "/home/node/.opencode",
+      "id": "ses_da9c6d7c3ffe1xZNGlOMVCIFOP",
+      "msgs": 2,
+      "title": "Checking current working directory"
+    },
+    {
+      "directory": "/home/node/.opencode",
+      "id": "ses_da9c6d47cffecqcTgynyq6t5jj",
+      "msgs": 2,
+      "title": "Printing current working directory"
+    }
+  ],
+  "recent_user_text_chars": 2852339,
+  "recent_user_text_parts": 850,
+  "recent_window_sessions": 40,
+  "sessions_newest_ms": 1797777719310,
+  "sessions_oldest_ms": 1790180203665,
+  "sessions_total": 209
+}

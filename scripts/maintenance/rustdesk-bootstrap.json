@@ -1,0 +1,9 @@
+{
+  "direct_access_port": 21120,
+  "key": "E0rKs5THaNf7PPTd3zwWYK0MiIZhSGq6Aj+Pptb+6eA=",
+  "relay_server": "10.100.0.24",
+  "rendezvous_server": "10.100.0.24:21116",
+  "server": "10.100.0.24",
+  "verification_method": "use-both-passwords",
+  "whitelist": "100.64.0.0/10,192.168.4.0/22,10.100.0.0/24"
+}

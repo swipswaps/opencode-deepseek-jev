@@ -15,8 +15,7 @@ the script that enforces it (an unenforced constraint is a wish).
 
 - Atomic commits, ~100 lines per change; spec before code on multi-file work.
 - Every push clears: `lint.sh` (165), `test-hygiene.sh` (39),
-  `test-patterns.sh` (6), plus `review-diff.sh` when the reviewer is
-  installed (SKIP otherwise — a missing optional tool never blocks).
+  `test-patterns.sh` (6).
 - Anti-rationalization: "I will add tests later", "this check is noise",
   and "green on retry without a fix" are rebutted — a retry without a fix
   is not evidence. `preflight.sh` fails closed on red gates.

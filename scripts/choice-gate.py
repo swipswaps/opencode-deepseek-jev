@@ -15,10 +15,16 @@ Usage:
   ./scripts/choice-gate.py                 # pending choices + buttons
   ./scripts/choice-gate.py --all           # include decided choices
   ./scripts/choice-gate.py --json
+  ./scripts/choice-gate.py --emit          # print the recommended command line per pending choice
+  ./scripts/choice-gate.py --emit f43-worktree-recovery=preflight
   ./scripts/choice-gate.py --apply browser-tabs=open-tabs
   ./scripts/choice-gate.py --apply chat-db-residual=rescan --note "..."
   ./scripts/choice-gate.py --auto          # apply every auto option not yet decided
   ./scripts/choice-gate.py --self-test
+
+An option may carry `precondition` (read-only guard commands; a failing guard
+blocks emit/apply with the reason unless --force) and `verify` (the command
+that proves the outcome, printed with the emitted line).
 
 Never edits the session store. No model calls. No network.
 Exit 0 ok, 1 a chosen script failed, 2 usage/config error.
@@ -116,7 +122,68 @@ def option_of(choice: dict, oid: str) -> dict | None:
     return None
 
 
-def apply_choice(cfg: dict, state: dict, cid: str, oid: str, note: str, execute: bool) -> dict:
+def as_list(v) -> list[str]:
+    if not v:
+        return []
+    if isinstance(v, str):
+        return [v]
+    return [str(x) for x in v]
+
+
+def probe(commands: list[str], timeout: int = 15) -> list[dict]:
+    out = []
+    for c in commands or []:
+        try:
+            p = subprocess.Popen(shlex.split(c), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, cwd=str(REPO))
+            try:
+                so, se = p.communicate(timeout=timeout)
+                rc = p.returncode
+            except subprocess.TimeoutExpired:
+                p.kill()
+                so, se = p.communicate()
+                rc = 124
+            out.append({"command": c, "rc": rc, "out": so[-500:], "err": se[-500:]})
+        except Exception as e:
+            out.append({"command": c, "rc": 127, "out": "", "err": type(e).__name__ + ": " + str(e)})
+    return out
+
+
+def emit_one(cfg: dict, cid: str, oid: str) -> dict:
+    choice = next((c for c in cfg.get("choices", []) if c.get("id") == cid), None)
+    if not choice:
+        return {"ok": False, "id": cid, "error": "unknown choice: " + cid}
+    opt = option_of(choice, oid)
+    if not opt:
+        return {"ok": False, "id": cid, "option": oid, "error": "unknown option %s for %s" % (oid, cid)}
+    pre = probe(as_list(opt.get("precondition")))
+    blocked = [r for r in pre if r["rc"] != 0]
+    return {"ok": not blocked, "id": cid, "option": oid, "label": opt.get("label"),
+            "kind": opt.get("kind", "human"), "commands": as_list(opt.get("commands")),
+            "verify": as_list(opt.get("verify")), "precondition": pre,
+            "blocked": bool(blocked),
+            "blocked_reason": (opt.get("blocked_reason") or "precondition failed") if blocked else ""}
+
+
+def render_emit(res: dict) -> str:
+    if res.get("error"):
+        return "[%s] ERROR: %s" % (res.get("id", "?"), res["error"])
+    lines = ["[%s] %s: %s" % (res["id"], res["option"], res.get("label") or "")]
+    if res.get("blocked"):
+        lines.append("  BLOCKED: " + res["blocked_reason"])
+        for r in res.get("precondition") or []:
+            if r["rc"] != 0:
+                lines.append("  guard failed (rc=%s): %s" % (r["rc"], r["command"]))
+        return "\n".join(lines)
+    for c in res.get("commands") or []:
+        lines.append("  " + c)
+    for v in res.get("verify") or []:
+        lines.append("  # verify: " + v)
+    return "\n".join(lines)
+
+
+def apply_choice(cfg: dict, state: dict, cid: str, oid: str, note: str, execute: bool,
+                 force: bool = False) -> dict:
     choice = next((c for c in cfg.get("choices", []) if c.get("id") == cid), None)
     if not choice:
         return {"ok": False, "error": "unknown choice: " + cid}
@@ -124,9 +191,16 @@ def apply_choice(cfg: dict, state: dict, cid: str, oid: str, note: str, execute:
     if not opt:
         return {"ok": False, "error": "unknown option %s for %s" % (oid, cid)}
     kind = opt.get("kind", "human")
-    commands = opt.get("commands") or []
+    commands = as_list(opt.get("commands"))
+    pre = probe(as_list(opt.get("precondition")))
+    blocked = [r for r in pre if r["rc"] != 0]
+    if blocked and not force:
+        return {"ok": False, "id": cid, "option": oid, "blocked": True,
+                "blocked_reason": opt.get("blocked_reason") or "precondition failed",
+                "precondition": pre}
     result = {"ok": True, "id": cid, "option": oid, "label": opt.get("label"),
-              "kind": kind, "commands": commands, "ran": []}
+              "kind": kind, "commands": commands, "verify": as_list(opt.get("verify")),
+              "precondition": pre, "ran": []}
     if execute and kind in ("script", "accept", "defer") and commands and opt.get("auto"):
         result["ran"] = run_commands(commands)
         result["ok"] = all(r["rc"] == 0 for r in result["ran"])
@@ -198,8 +272,11 @@ def self_test() -> int:
                 "id": "x", "question": "q", "why": "w", "recommended": "go",
                 "options": [
                     {"id": "go", "label": "run", "kind": "script", "auto": True,
-                     "commands": ["printf ok"]},
+                     "commands": ["printf ok"], "verify": ["printf verified"]},
                     {"id": "human", "label": "do it", "kind": "human", "commands": ["printf manual"]},
+                    {"id": "blocked", "label": "needs disk", "kind": "script", "auto": True,
+                     "commands": ["printf never"], "precondition": ["false"],
+                     "blocked_reason": "disk absent"},
                 ],
             }]
         }))
@@ -218,6 +295,17 @@ def self_test() -> int:
         rows = pending(cfg, load(STATE))
         if rows[0]["status"] != "pending-human":
             print("FAIL pending status", rows); fail = 1
+        rb = apply_choice(cfg, load(STATE), "x", "blocked", "", execute=True)
+        if rb.get("ok") or not rb.get("blocked"):
+            print("FAIL blocked option must not run"); fail = 1
+        if (load(STATE).get("choices") or {}).get("x", {}).get("selected") != "human":
+            print("FAIL blocked option must not overwrite state"); fail = 1
+        em = emit_one(cfg, "x", "go")
+        if not em.get("ok") or em.get("verify") != ["printf verified"]:
+            print("FAIL emit carries verify"); fail = 1
+        eb = emit_one(cfg, "x", "blocked")
+        if eb.get("ok") or not eb.get("blocked"):
+            print("FAIL emit reports blocked precondition"); fail = 1
         CONFIG, STATE, ENABLE_LEDGER = old_c, old_s, old_l
     print("choice-gate: self-test " + ("PASS" if fail == 0 else "FAIL"))
     return fail
@@ -231,6 +319,8 @@ def main() -> int:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--apply", default="")
+    ap.add_argument("--emit", nargs="?", const="*", default="")
+    ap.add_argument("--force", action="store_true")
     ap.add_argument("--note", default="")
     ap.add_argument("--auto", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -245,12 +335,33 @@ def main() -> int:
         return 2
     state = load(STATE)
 
+    if a.emit:
+        targets = []
+        if a.emit == "*":
+            decided = state.get("choices") or {}
+            for c in cfg.get("choices", []):
+                if c.get("id") in decided:
+                    continue
+                targets.append((c.get("id"), c.get("recommended")))
+        else:
+            if "=" not in a.emit:
+                print("use --emit <choice>=<option> or --emit for every pending recommended option", file=sys.stderr)
+                return 2
+            cid, oid = a.emit.split("=", 1)
+            targets.append((cid.strip(), oid.strip()))
+        results = [emit_one(cfg, cid, oid) for cid, oid in targets]
+        if a.json:
+            print(json.dumps(results, indent=1))
+        else:
+            print("\n\n".join(render_emit(r) for r in results))
+        return 0 if all(r.get("ok") for r in results) else 2
+
     if a.apply:
         if "=" not in a.apply:
             print("use --apply <choice>=<option>", file=sys.stderr)
             return 2
         cid, oid = a.apply.split("=", 1)
-        res = apply_choice(cfg, state, cid.strip(), oid.strip(), a.note, execute=True)
+        res = apply_choice(cfg, state, cid.strip(), oid.strip(), a.note, execute=True, force=a.force)
         if a.json:
             print(json.dumps(res, indent=1))
         else:

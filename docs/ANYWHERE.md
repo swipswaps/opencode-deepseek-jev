@@ -77,23 +77,17 @@ mesh they are `https://10.100.0.24:5099/` and
 
 ## 5. Join the mesh (any network)
 
-On the lighthouse (`.45`), mint a bundle (needs its `ca.key`):
+From this repo clone, run the interactive wizard (mint locally on the
+Lighthouse or over SSH to `10.100.0.1`, then choose/join on the new laptop):
 
 ```bash
-sudo ./scripts/mesh.sh onboard <name> 10.100.0.<n>/24 "agents,telemetry"
+sudo ./scripts/onboard-client.py
 ```
 
-On the new node — pick ONE (C needs no network path at all):
-
-```bash
-# A. same LAN:
-sudo ./scripts/mesh.sh join-from owner@192.168.4.45 <name>
-# B. copy the file first:
-scp owner@192.168.4.45:/var/lib/mesh-onboard/offers/<name>.tar.gz ~/<name>.tar.gz
-sudo ./scripts/mesh.sh join ~/<name>.tar.gz
-# C. paste base64 (air-gap friendly):
-sudo ./scripts/mesh.sh join-b64 '<paste>'
-```
+It guides node name and next free `10.100.0.x` mesh IP, mints the signed
+bundle in this repo (no separate mesh repo needed), and prints the exact copy
+and join command for the new laptop. Scripted flags are documented in
+`docs/client-provisioning.md`.
 
 Then:
 

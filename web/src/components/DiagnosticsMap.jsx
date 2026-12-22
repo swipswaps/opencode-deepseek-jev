@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Box } from "@mui/material";
+import { useD3 } from "../d3Loader.js";
 
 const ORDER = ["host", "tailnet", "edge", "app", "guard", "agent", "chat_db", "gates"];
 
@@ -24,9 +25,9 @@ function statusColor(status, theme) {
 export default function DiagnosticsMap({ nodes, theme, selectedId, onSelect, onHover, onLeave }) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
+  const { d3 } = useD3();
 
   useEffect(() => {
-    const d3 = window.d3;
     const wrap = wrapRef.current;
     const svgEl = svgRef.current;
     if (!d3 || !wrap || !svgEl) return;
@@ -115,7 +116,7 @@ export default function DiagnosticsMap({ nodes, theme, selectedId, onSelect, onH
           });
       });
     });
-  }, [nodes, theme, selectedId, onSelect, onHover, onLeave]);
+  }, [d3, nodes, theme, selectedId, onSelect, onHover, onLeave]);
 
   return (
     <Box ref={wrapRef} className="diagnostics-map" sx={{ width: "100%", overflowX: "auto", p: 1 }}>

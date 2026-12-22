@@ -128,6 +128,149 @@
           "commands": ["./scripts/test-hygiene.sh"]
         }
       ]
+    },
+    {
+      "id": "gitguardian-closure",
+      "question": "How should the GitGuardian false positive on PR #8 be closed?",
+      "why": "The check scans historical commit e34e65b (a test fixture literal); no new commit clears it. Only a dashboard dismissal or an explicitly approved history rewrite changes the verdict.",
+      "recommended": "dismiss-dashboard",
+      "options": [
+        {
+          "id": "dismiss-dashboard",
+          "label": "Open incident 43442536 and dismiss it in the GitGuardian dashboard",
+          "kind": "human",
+          "commands": ["xdg-open 'https://dashboard.gitguardian.com/workspace/671254/incidents/43442536?occurrence=326047499'"],
+          "verify": ["timeout 30 gh pr checks 8"]
+        },
+        {
+          "id": "accept-residual",
+          "label": "Accept it as a documented false positive and stop re-triaging",
+          "kind": "accept"
+        },
+        {
+          "id": "defer",
+          "label": "Defer until the next external check sweep",
+          "kind": "defer"
+        }
+      ]
+    },
+    {
+      "id": "lighthouse-accounts-daemon",
+      "question": "What should happen with Lighthouse accounts-daemon.service?",
+      "why": "Disabled after repeated start timeout/core-dump in NSS/utmp lookup; it is not a baseline core service. Re-enabling without a diagnosis can restore the crash loop.",
+      "recommended": "diagnose",
+      "options": [
+        {
+          "id": "diagnose",
+          "label": "Collect the read-only unit/coredump evidence from Lighthouse",
+          "kind": "script",
+          "auto": true,
+          "commands": ["./scripts/remote-run.sh --host owner@10.100.0.1 --timeout 120 --script scripts/node-diag.sh -- --section units --section coredumps"],
+          "verify": ["ssh -o BatchMode=yes owner@10.100.0.1 'systemctl is-enabled accounts-daemon.service; systemctl is-active accounts-daemon.service'"]
+        },
+        {
+          "id": "re-enable",
+          "label": "Re-enable and start it (needs sudo on Lighthouse)",
+          "kind": "human",
+          "commands": ["ssh -t owner@10.100.0.1 'sudo systemctl enable --now accounts-daemon.service'"],
+          "verify": ["ssh -o BatchMode=yes owner@10.100.0.1 'systemctl is-active accounts-daemon.service'"]
+        },
+        {
+          "id": "accept-disabled",
+          "label": "Accept it disabled; nothing on the baseline depends on it",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "darkhouse-fullscreen",
+      "question": "Clear the Darkhouse fullscreen cover again, or accept it as recurring?",
+      "why": "A peer fullscreen video hides the taskbar; it recurs by design and the fix is a one-shot X11 client message, not a persistent service.",
+      "recommended": "plan",
+      "options": [
+        {
+          "id": "plan",
+          "label": "Read the current X11 window state on Darkhouse (read-only)",
+          "kind": "script",
+          "auto": true,
+          "commands": ["./scripts/remote-run.sh --host owner@10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --plan"],
+          "precondition": ["ssh -o BatchMode=yes -o ConnectTimeout=5 owner@10.100.0.25 true"],
+          "blocked_reason": "Darkhouse is unreachable over SSH.",
+          "verify": ["python3 scripts/maintenance/fleet-baseline.py --audit"]
+        },
+        {
+          "id": "clear-now",
+          "label": "Clear the fullscreen window now",
+          "kind": "script",
+          "commands": ["./scripts/remote-run.sh --host owner@10.100.0.25 --script scripts/maintenance/x11-unfullscreen.py -- --display :0 --apply"],
+          "precondition": ["ssh -o BatchMode=yes -o ConnectTimeout=5 owner@10.100.0.25 true"],
+          "blocked_reason": "Darkhouse is unreachable over SSH.",
+          "verify": ["python3 scripts/maintenance/fleet-baseline.py --audit"]
+        },
+        {
+          "id": "accept-recurrence",
+          "label": "Accept it as a recurring host-side condition",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "f43-worktree-recovery",
+      "question": "Recover the two omitted worktrees from the Fedora 43 disk now?",
+      "why": "The disk is disconnected by design; reconnecting /dev/sdb is a powered-off hardware step. Omitted: 98ea97de-ba0a-4f10-bc3e-d8ef5372b007/repo and d565411ff353dd7f/repo/proxmox-dual-plane-mesh.",
+      "recommended": "accept-omitted",
+      "options": [
+        {
+          "id": "preflight",
+          "label": "Run the read-only migration preflight once /dev/sdb is reconnected",
+          "kind": "script",
+          "auto": true,
+          "commands": ["python3 scripts/maintenance/f45-migration-preflight.py --plan"],
+          "precondition": ["test -e /dev/sdb"],
+          "blocked_reason": "Fedora 43 disk /dev/sdb is not connected; reconnect it while powered off first.",
+          "verify": ["lsblk /dev/sdb"]
+        },
+        {
+          "id": "accept-omitted",
+          "label": "Leave them on the rollback disk and recover only on request",
+          "kind": "accept"
+        },
+        {
+          "id": "defer",
+          "label": "Defer the decision",
+          "kind": "defer"
+        }
+      ]
+    },
+    {
+      "id": "backchannel-live-e2e",
+      "question": "Run the live backchannel radio end-to-end now?",
+      "why": "The link is on-demand and arming the AP needs sudo; self-tests prove the code without touching a radio.",
+      "recommended": "self-test",
+      "options": [
+        {
+          "id": "self-test",
+          "label": "Run the offline code self-test and read the live status",
+          "kind": "script",
+          "auto": true,
+          "commands": ["python3 scripts/maintenance/wifi-backchannel.py --self-test", "python3 scripts/maintenance/wifi-backchannel.py --status"],
+          "verify": ["python3 scripts/maintenance/wifi-backchannel.py --status"]
+        },
+        {
+          "id": "bounded-e2e",
+          "label": "Arm a bounded 120 s live hold in a terminal (needs sudo)",
+          "kind": "human",
+          "commands": ["python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 120"],
+          "precondition": ["python3 scripts/maintenance/wifi-backchannel.py --spare-iface"],
+          "blocked_reason": "No spare Wi-Fi interface on ws24; connect the USB adapter or pass --ws24-iface.",
+          "verify": ["python3 scripts/maintenance/wifi-backchannel.py --status"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer the live run",
+          "kind": "defer"
+        }
+      ]
     }
   ]
 }

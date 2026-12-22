@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   AppBar,
   Button,
@@ -33,21 +33,34 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import SettingsIcon from "@mui/icons-material/Settings";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import WifiIcon from "@mui/icons-material/Wifi";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import MonitorHeartIcon from "@mui/icons-material/MonitorHeart";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import Overview from "./components/Overview.jsx";
-import ActivityTimeline from "./components/ActivityTimeline.jsx";
-import Sessions from "./components/Sessions.jsx";
-import Todos from "./components/Todos.jsx";
-import Usability from "./components/Usability.jsx";
-import Settings from "./components/Settings.jsx";
-import Lineage from "./components/Lineage.jsx";
+const ActivityTimeline = lazy(() => import("./components/ActivityTimeline.jsx"));
+const Sessions = lazy(() => import("./components/Sessions.jsx"));
+const Todos = lazy(() => import("./components/Todos.jsx"));
+const Usability = lazy(() => import("./components/Usability.jsx"));
+const Settings = lazy(() => import("./components/Settings.jsx"));
+const Lineage = lazy(() => import("./components/Lineage.jsx"));
+const Network = lazy(() => import("./components/Network.jsx"));
+const N8n = lazy(() => import("./components/N8n.jsx"));
+const N8nEditor = lazy(() => import("./components/N8nEditor.jsx"));
+const System = lazy(() => import("./components/System.jsx"));
+const IncidentExplorer = lazy(() => import("./components/IncidentExplorer.jsx"));
 import { makeTheme } from "./theme.js";
 import { timeStr } from "./lib.js";
-import { useLive, useRemote } from "./useLive.js";
+import { useLive } from "./useLive.js";
 
 const VIEWS = [
   { id: "overview", label: "Overview", icon: <DashboardIcon /> },
+  { id: "network", label: "Network", icon: <WifiIcon /> },
+  { id: "system", label: "System", icon: <MonitorHeartIcon /> },
+  { id: "evidence", label: "Incident Evidence", icon: <AccountTreeIcon /> },
+  { id: "n8n", label: "n8n", icon: <AccountTreeIcon /> },
+  { id: "n8n-editor", label: "n8n Editor", icon: <OpenInNewIcon /> },
   { id: "activity", label: "Activity", icon: <TimelineIcon /> },
   { id: "sessions", label: "Sessions", icon: <StorageIcon /> },
   { id: "lineage", label: "Lineage", icon: <AccountTreeIcon /> },
@@ -70,8 +83,6 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
   const [view, setView] = useState(viewFromHash);
   const [moreEl, setMoreEl] = useState(null);
   const live = useLive();
-  const health = useRemote("/api/health", 60000);
-  const sessions = useRemote("/api/sessions?limit=200", 60000);
   const current = VIEWS.find((v) => v.id === view) || VIEWS[0];
 
   useEffect(() => {
@@ -107,8 +118,8 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
           display: "inline-flex",
           alignItems: "center",
           borderRadius: 1,
-          bgcolor: "primary.main",
-          color: "#0d1117",
+          bgcolor: "#1a7f37",
+          color: "#fff",
           fontWeight: 700,
           "&:focus": { left: 8 },
         }}
@@ -219,22 +230,30 @@ function Shell({ mode, onToggleMode, canInstall, onInstall }) {
 
       <Box component="main" id="main" tabIndex={-1} sx={{ flexGrow: 1, minWidth: 0, pt: { xs: "56px", md: "64px" }, pb: { xs: "80px", md: 0 }, outline: "none" }}>
         <Box sx={{ maxWidth: 1500, mx: "auto", p: { xs: 2, md: 3 } }}>
-          {view === "overview" && (
-            <Overview
-              cost={live.cost}
-              health={health.data}
-              healthError={health.error}
-              sessions={sessions.data}
-              onNavigate={selectView}
-              lineageRev={live.lineageRev}
-            />
-          )}
-          {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
-          {view === "sessions" && <Sessions sessions={sessions.data} error={sessions.error} isMobile={isMobile} />}
-          {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
-          {view === "todos" && <Todos todos={live.todos} />}
-          {view === "usability" && <Usability />}
-          {view === "settings" && <Settings />}
+          <Suspense fallback={
+            <Box role="status" aria-live="polite" sx={{ position: "fixed", top: 72, left: "50%", transform: "translateX(-50%)", zIndex: 2, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
+              <Typography variant="caption">Loading view…</Typography>
+            </Box>
+          }>
+            {view === "overview" && (
+              <Overview
+                cost={live.cost}
+                onNavigate={selectView}
+                lineageRev={live.lineageRev}
+              />
+            )}
+            {view === "activity" && <ActivityTimeline activity={live.activity} shed={live.shed} />}
+            {view === "network" && <Network />}
+            {view === "system" && <System />}
+            {view === "evidence" && <IncidentExplorer />}
+            {view === "n8n" && <N8n />}
+            {view === "n8n-editor" && <N8nEditor />}
+            {view === "sessions" && <Sessions isMobile={isMobile} />}
+            {view === "lineage" && <Lineage lineageRev={live.lineageRev} />}
+            {view === "todos" && <Todos todos={live.todos} />}
+            {view === "usability" && <Usability />}
+            {view === "settings" && <Settings />}
+          </Suspense>
         </Box>
       </Box>
 

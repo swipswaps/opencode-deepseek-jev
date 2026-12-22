@@ -447,6 +447,250 @@
     ]
   },
   {
+    "id": "guard-bench",
+    "title": "Blacklist guard latency",
+    "where": "container",
+    "purpose": "Measures inspect()/remediate2devnull() matcher p50/p95/p99 over a command corpus; --self-test is deterministic.",
+    "commands": [
+      "node scripts/guard-bench.mjs",
+      "node scripts/guard-bench.mjs --json",
+      "node scripts/guard-bench.mjs --self-test"
+    ]
+  },
+  {
+    "id": "wifi-standby-fix",
+    "title": "WiFi secondary standby fix",
+    "where": "host",
+    "purpose": "Stops the ~52s b43 flap caused by wifi-monitor quiescing a NetworkManager-managed secondary; writes a drop-in and restarts wifi-monitor.",
+    "commands": [
+      "bash scripts/maintenance/wifi-standby-fix.sh --plan",
+      "sudo bash scripts/maintenance/wifi-standby-fix.sh --apply",
+      "bash scripts/maintenance/wifi-standby-fix.sh --self-test"
+    ]
+  },
+  {
+    "id": "wifi-role-fix",
+    "title": "Single-active-radio Wi-Fi policy",
+    "where": "host",
+    "purpose": "Sets primary autoconnect/no-default/metric 50, standby autoconnect-off/no-default-yes/disconnected, installs the ARP-flux guard, and runs the USB soak safely with a cleanup trap.",
+    "commands": [
+      "bash scripts/maintenance/wifi-role-fix.sh --plan",
+      "sudo bash scripts/maintenance/wifi-role-fix.sh --apply",
+      "sudo bash scripts/maintenance/wifi-role-fix.sh --soak-usb 600",
+      "bash scripts/maintenance/wifi-role-fix.sh --self-test"
+    ]
+  },
+  {
+    "id": "fix-touchpad-psmouse",
+    "title": "PS/2 touchpad protocol",
+    "where": "host",
+    "purpose": "Re-probes the Elan/Synaptics PS/2 touchpad with psmouse.proto and installs a libinput two-finger config; no reboot.",
+    "commands": [
+      "bash scripts/maintenance/fix-touchpad-psmouse.sh --plan",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --apply elantech",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --apply synaptics",
+      "sudo bash scripts/maintenance/fix-touchpad-psmouse.sh --rollback",
+      "bash scripts/maintenance/fix-touchpad-psmouse.sh --self-test"
+    ]
+  },
+  {
+    "id": "wifi-dual-active",
+    "title": "Dual-active split-second failover",
+    "where": "host",
+    "purpose": "Keeps both radios up with b43=50/USB=100 default routes, enables ignore_routes_with_linkdown for instant kernel failover, and stops the active/standby controller.",
+    "commands": [
+      "bash scripts/maintenance/wifi-dual-active.sh --plan",
+      "sudo bash scripts/maintenance/wifi-dual-active.sh --apply",
+      "sudo bash scripts/maintenance/wifi-dual-active.sh --rollback",
+      "bash scripts/maintenance/wifi-dual-active.sh --self-test"
+    ]
+  },
+  {
+    "id": "network-settings",
+    "title": "DB-managed network settings",
+    "where": "host",
+    "purpose": "SQLite settings table in the shared syswatch DB (/mnt/nvme/syswatch/syswatch.db): wifi.ssid/bssid/band/powersave/metrics/ifaces and nebula lighthouse/query settings. Non-secret policy only; init seeds defaults; self-test offline.",
+    "commands": [
+      "python3 scripts/maintenance/network-settings.py init",
+      "python3 scripts/maintenance/network-settings.py list",
+      "python3 scripts/maintenance/network-settings.py get wifi.bssid",
+      "python3 scripts/maintenance/network-settings.py set wifi.metric_step 50",
+      "python3 scripts/maintenance/network-settings.py --self-test"
+    ]
+  },
+  {
+    "id": "net-live",
+    "title": "1 s live network/device sampler",
+    "where": "host",
+    "purpose": "User service writing /mnt/nvme/syswatch/live.json every second from /proc/net/dev counters, iw station dump, nmcli state, host load/IO/memory, bounded gateway ping, and a bounded ping probe to configured nebula.lighthouse_mesh (mesh target). No packet capture or payloads; settings live.interval_ms/enabled/ping_enabled from the shared DB; dashboard /api/network/live reads it.",
+    "commands": [
+      "python3 scripts/maintenance/net-live.py --once",
+      "python3 scripts/maintenance/net-live.py --loop",
+      "python3 scripts/maintenance/net-live.py --install-service",
+      "python3 scripts/maintenance/net-live.py --uninstall-service",
+      "python3 scripts/maintenance/net-live.py --self-test"
+    ]
+  },
+  {
+    "id": "accton-diag",
+    "title": "Accton SMCWUSB-G bounded diagnostic",
+    "where": "lighthouse",
+    "purpose": "Run on the lighthouse as root (one command: ssh 10.100.0.1 'sudo -n bash -s' < scripts/maintenance/accton-diag.sh). Samples iw station dump every 200 ms, kernel/wpa events, survey/scan RSSI, and the working b43 comparison; restores prior autoconnect/disconnect state; writes a timestamped log.",
+    "commands": [
+      "bash scripts/maintenance/accton-diag.sh --self-test",
+      "ssh 10.100.0.1 'sudo -n bash -s' < scripts/maintenance/accton-diag.sh"
+    ]
+  },
+  {
+    "id": "accton-rf-lab",
+    "title": "Accton SMCWUSB-G RF mitigation and firmware lab",
+    "where": "lighthouse",
+    "purpose": "Traffic-loaded per-config association trials (rate caps, fixed txpower) with ping load; models signal as 0..100 driver quality, flags invalid values, never invents dBm. Firmware variant swapping is gated behind --allow-firmware-swap because uph/uphm are not interchangeable and a prior swap left the USB device unenumerable until physical replug. Writes /tmp/accton-rf-lab-<ts>.json and restores all state.",
+    "commands": [
+      "python3 scripts/maintenance/accton-rf-lab.py --self-test",
+      "ssh 10.100.0.1 'sudo -n python3 - --mode software' < scripts/maintenance/accton-rf-lab.py"
+    ]
+  },
+  {
+    "id": "radio-link-model",
+    "title": "zd1211rw radio signal model and log analyzer",
+    "where": "host",
+    "purpose": "Parses accton-diag logs or accton-rf-lab JSON: treats zd1211rw signal as 0..100 quality (SIGNAL_UNSPEC), flags out-of-range values, computes counter deltas and 802.11bg rate sensitivity thresholds, and refuses to convert to dBm without calibration.",
+    "commands": [
+      "python3 scripts/maintenance/radio-link-model.py --self-test",
+      "python3 scripts/maintenance/radio-link-model.py /tmp/accton-diag-*.log",
+      "python3 scripts/maintenance/radio-link-model.py /tmp/accton-rf-lab-*.json"
+    ]
+  },
+  {
+    "id": "radio-calibrate",
+    "title": "External RF calibration from local Wi-Fi radios",
+    "where": "lighthouse",
+    "purpose": "Fresh scans all local radios, pairs same BSSIDs between a dBm reference (b43) and 0..100 quality target (zd1211rw), least-squares fits quality->dBm when >=2 distinct levels exist, reports reference landscape and refuses to invent dBm when underdetermined.",
+    "commands": [
+      "python3 scripts/maintenance/radio-calibrate.py --self-test",
+      "ssh 10.100.0.1 'sudo -n python3 -' < scripts/maintenance/radio-calibrate.py",
+      "python3 scripts/maintenance/radio-calibrate.py --scan-file wlp2s0b1=/tmp/scan-b43.txt --scan-file wlp0s20u1=/tmp/scan-accton.txt"
+    ]
+  },
+  {
+    "id": "accton-recover",
+    "title": "Lighthouse Accton reconnect and USB recovery",
+    "where": "lighthouse",
+    "purpose": "Recovers the Accton (083a:4505 / wlp0s20u1) when enumerated but disconnected via nmcli connect, usbreset, then driver reload; reports physical replug when absent; fixes stale wifi-monitor secondary-if wlp0s20u2 -> wlp0s20u1; installs a 60s recovery timer; installs NetworkManager dispatcher rate cap legacy-2.4 1 2 5.5 11 6 9 12 (trial-proven best) and applies it immediately.",
+    "commands": [
+      "bash scripts/maintenance/accton-recover.sh --self-test",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --once' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --hard-reset' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --fix-monitor' < scripts/maintenance/accton-recover.sh",
+      "ssh 10.100.0.1 'sudo -n bash -s -- --ratecap' < scripts/maintenance/accton-recover.sh",
+      "scp scripts/maintenance/accton-recover.sh 10.100.0.1:/tmp/accton-recover.sh && ssh 10.100.0.1 'sudo -n bash /tmp/accton-recover.sh --install'"
+    ]
+  },
+  {
+    "id": "device-manager",
+    "title": "SQLite-managed network device lifecycle manager",
+    "where": "host",
+    "purpose": "Discovers Wi-Fi radios and manages policy/state in SQLite keyed by permanent MAC: sync/seed/list/get/set, optimize NetworkManager profiles plus runtime powersave/rate caps, recover/reset hardware via usbreset/driver-reload/xhci-reset, failover restore, and NetworkManager dispatcher integration. Seeds laptop and lighthouse policies (including Accton 12 Mbps cap); installs a 30s recovery timer and generic dispatcher.",
+    "commands": [
+      "python3 scripts/maintenance/device-manager.py --self-test",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db list",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db optimize --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db recover --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db reset --dry-run",
+      "python3 scripts/maintenance/device-manager.py --db /mnt/nvme/syswatch/syswatch.db restore --dry-run",
+      "DEVICE_MANAGER_DB=/tmp/device.db bash scripts/maintenance/device-manager-install.sh --dry-run --host lighthouse",
+      "sudo bash scripts/maintenance/device-manager-install.sh --host laptop",
+      "scp scripts/maintenance/device-manager.py scripts/maintenance/device-manager-install.sh 10.100.0.1:/tmp/ && ssh 10.100.0.1 'sudo -n bash /tmp/device-manager-install.sh --host lighthouse'"
+    ]
+  },
+  {
+    "id": "wifi-reconcile",
+    "title": "Hardware-agnostic Wi-Fi profile reconcile",
+    "where": "host",
+    "purpose": "Discovers every Wi-Fi radio, binds NetworkManager profiles by permanent MAC (not interface name), ranks PCIe/M.2 before USB, assigns metrics from DB settings, clones a template for new adapters, and verifies/activates each link.",
+    "commands": [
+      "python3 scripts/maintenance/wifi-reconcile.py --plan",
+      "python3 scripts/maintenance/wifi-reconcile.py --apply",
+      "python3 scripts/maintenance/wifi-reconcile.py --install-timer",
+      "python3 scripts/maintenance/wifi-reconcile.py --uninstall-timer",
+      "python3 scripts/maintenance/wifi-reconcile.py --self-test"
+    ]
+  },
+  {
+    "id": "nebula-roam-tune",
+    "title": "Nebula Tailnet-pinned roaming tune",
+    "where": "host",
+    "purpose": "Pins /etc/nebula/config.yml static_host_map to the lighthouse Tailnet endpoint, sets handshakes query/try intervals and punchy.respond from DB settings, validates with nebula -test, backs up, restarts, with rollback and offline self-test.",
+    "commands": [
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --plan",
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --apply",
+      "sudo python3 scripts/maintenance/nebula-roam-tune.py --rollback",
+      "python3 scripts/maintenance/nebula-roam-tune.py --self-test"
+    ]
+  },
+  {
+    "id": "wifi-deploy",
+    "title": "One-shot WiFi deploy",
+    "where": "host",
+    "purpose": "Installs the WiFi toolchain from sibling files to /usr/local/sbin, restarts selfheal, and optionally launches both firmware soaks detached.",
+    "commands": [
+      "bash scripts/maintenance/wifi-deploy.sh --dry-run",
+      "sudo bash scripts/maintenance/wifi-deploy.sh --apply --test",
+      "bash scripts/maintenance/wifi-deploy.sh --self-test"
+    ]
+  },
+  {
+    "id": "wifi-selfheal",
+    "title": "Self-healing WiFi failover",
+    "where": "host",
+    "purpose": "Daemon: two-failure threshold, in-place heal, usbreset, failover to the other radio with role/no-default updates, and 30-minute backoff after repeated switches.",
+    "commands": [
+      "bash scripts/maintenance/wifi-selfheal.sh --plan",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --dry-run",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --once",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --install",
+      "sudo bash scripts/maintenance/wifi-selfheal.sh --install-tools",
+      "bash scripts/maintenance/wifi-selfheal.sh --self-test"
+    ]
+  },
+  {
+    "id": "wifi-usb-recover",
+    "title": "USB WiFi recovery",
+    "where": "host",
+    "purpose": "Recovers the RTL8188ETV with usbreset, an rtl8xxxu reload, or an opt-in --check timer; read-only plan and self-test.",
+    "commands": [
+      "bash scripts/maintenance/wifi-usb-recover.sh --plan",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --reset-usb",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --reload-driver",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --recover",
+      "sudo bash scripts/maintenance/wifi-usb-recover.sh --test-all 300",
+      "bash scripts/maintenance/wifi-usb-recover.sh --self-test"
+    ]
+  },
+  {
+    "id": "check-json",
+    "title": "JSON config contracts",
+    "where": "container",
+    "purpose": "Parse every tracked JSON file (JSONC examples tolerated) and check opencode.json, models.policy.json, and tools.json shapes.",
+    "commands": [
+      "python3 scripts/check-json.py",
+      "python3 scripts/check-json.py --json",
+      "python3 scripts/check-json.py --self-test"
+    ]
+  },
+  {
+    "id": "first-run",
+    "title": "First-run readiness",
+    "where": "host",
+    "purpose": "Read-only checklist of DeepSeek key presence, config parse, proxy variables, and backend reachability; prints the first tool-call command.",
+    "commands": [
+      "bash scripts/first-run.sh",
+      "bash scripts/first-run.sh --json",
+      "bash scripts/first-run.sh --self-test"
+    ]
+  },
+  {
     "id": "contracts",
     "title": "Tool contract tests",
     "where": "container",
@@ -949,18 +1193,9 @@
     "id": "gate-all",
     "title": "Every assert, one command (agents contract)",
     "where": "container",
-    "purpose": "Run all sandbox-runnable gates (lint, hygiene, patterns, self-tests, yaml contract, backup freshness, cert coverage, secret scan, opencode.json, review-diff, recall smoke, pages export). Host-only asserts print SKIP with the exact host command instead of failing (RULES #37). Exit 0 no FAIL, 2 otherwise.",
+    "purpose": "Run all sandbox-runnable gates (lint, hygiene, patterns, self-tests, yaml contract, backup freshness, cert coverage, secret scan, opencode.json, recall smoke, pages export). Host-only asserts print SKIP with the exact host command instead of failing (RULES #37). Exit 0 no FAIL, 2 otherwise.",
     "commands": [
       "./scripts/gate-all.sh"
-    ]
-  },
-  {
-    "id": "review-diff",
-    "title": "Pre-push semantic review gate",
-    "where": "container",
-    "purpose": "Review the working-tree diff (deterministic file selection plus an LLM pass). Degrades to SKIP when the reviewer is not installed, never FAIL, because a missing optional tool must not block a push (RULES #37). Exit 0 clean or SKIP, 2 findings.",
-    "commands": [
-      "bash scripts/review-diff.sh"
     ]
   },
   {
@@ -1489,9 +1724,10 @@
     "id": "choice-gate",
     "title": "Turn a blocking human decision into an explicit choice",
     "where": "container",
-    "purpose": "Most 'human' turns only needed a decision. Reads scripts/choices.json, shows the recommended option, auto-runs safe script options, prints exact commands for browser-only steps, and records the selection in choices.json + the ledger. The dashboard serves the same list at /api/choices.",
+    "purpose": "Most 'human' turns only needed a decision. Reads scripts/choices.json, shows the recommended option, auto-runs safe script options, prints exact commands for browser-only steps, and records the selection in choices.json + the ledger. The dashboard serves the same list at /api/choices. --emit prints the resolved command line (with a verify command) for pending choices; precondition guards block an option that cannot run yet.",
     "commands": [
       "./scripts/choice-gate.py",
+      "./scripts/choice-gate.py --emit",
       "./scripts/choice-gate.py --apply browser-tabs=open-tabs",
       "./scripts/choice-gate.py --auto",
       "./scripts/choice-gate.py --self-test"
@@ -1866,7 +2102,7 @@
     "id": "test-app-playwright",
     "title": "Real-browser test of every /app page and component",
     "where": "host",
-    "purpose": "Playwright Chromium battery for every /app hash route (overview, activity, sessions, todos, usability, settings): heading/content, no page or console errors (SSE aborts ignored), no page-level horizontal overflow at 1280x900 and 390x844, mobile bottom nav, the Settings typed-confirm guard, and the Usability link to /usability. Screenshots to logs/ (gitignored). Run with ./scripts/browser-python.sh scripts/test-app-playwright.py (--base, --password/$OPENCODE_SERVER_PASSWORD, --headed, --json, --shots).",
+    "purpose": "Playwright Chromium battery for every /app hash route (overview, network, activity, sessions, todos, usability, settings): heading/content, no page or console errors (SSE aborts ignored), network Connection map controls/node selection/collapsible timeline/live charts/API alerts, no page-level horizontal overflow at 1280x900 and 390x844, desktop sidebar and mobile bottom-nav/More menu, the Settings typed-confirm guard, and the Usability link to /usability. Screenshots to logs/ (gitignored). Run with ./scripts/browser-python.sh scripts/test-app-playwright.py (--base, --password/$OPENCODE_SERVER_PASSWORD, --headed, --json, --shots).",
     "commands": [
       "./scripts/browser-python.sh scripts/test-app-playwright.py",
       "./scripts/browser-python.sh scripts/test-app-playwright.py --base https://localhost:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json",
@@ -1882,6 +2118,17 @@
       "./scripts/browser-python.sh scripts/audit-app-ux.py --base http://172.28.0.2:5099 --password \"$OPENCODE_SERVER_PASSWORD\"",
       "./scripts/browser-python.sh scripts/audit-app-ux.py --json",
       "./scripts/browser-python.sh scripts/audit-app-ux.py --views settings,usability"
+    ]
+  },
+  {
+    "id": "audit-app-live",
+    "title": "Playwright live performance and UX audit for every /app component",
+    "where": "host",
+    "purpose": "Real Chrome channel audit of all eight MUI views at desktop and mobile widths plus cold shell load and a live SSE soak: navigation latency, DOM/SVG size, JS heap and script/layout deltas, API request count and max latency/payload bytes, overflow, unnamed controls, tap targets <24px, console/page/request failures, SSE snapshot/delta updates while logging proceeds, and full-page screenshots. Writes a JSON report; exits 1 on hard findings. Run with ./scripts/browser-python.sh scripts/audit-app-live.py --base https://127.0.0.1:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json-out logs/ux-live-audit.json --shots logs/ux-live-audit.",
+    "commands": [
+      "./scripts/browser-python.sh scripts/audit-app-live.py --base https://127.0.0.1:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json-out logs/ux-live-audit.json --shots logs/ux-live-audit",
+      "./scripts/browser-python.sh scripts/audit-app-live.py --views lineage,network --json-out logs/ux-live-subset.json",
+      "./scripts/browser-python.sh scripts/audit-app-live.py --headed --live-seconds 35 --json-out logs/ux-live-audit.json"
     ]
   },
   {
@@ -2132,6 +2379,95 @@
       "python3 scripts/stack-diagnostics.py --write",
       "python3 scripts/stack-diagnostics.py --watch 10",
       "python3 scripts/stack-diagnostics.py --self-test"
+    ]
+  },
+  {
+    "id": "backchannel-failover",
+    "title": "Keep a path via the backchannel and recover the primary",
+    "where": "host",
+    "purpose": "When the primary IPv4 path is dead, join the encrypted spare-radio backchannel, run a bounded recovery ladder (nmcli connect/up, node-net-watchdog, USB radio recover, rfkill), and leave the backchannel once the gateway answers. --plan is read-only, --apply needs root, --dry-run prints the ladder.",
+    "commands": [
+      "./scripts/maintenance/backchannel-failover.py --plan",
+      "./scripts/maintenance/backchannel-failover.py --plan --simulate-primary-down",
+      "./scripts/maintenance/backchannel-failover.py --apply --dry-run",
+      "sudo ./scripts/maintenance/backchannel-failover.py --apply",
+      "./scripts/maintenance/backchannel-failover.py --self-test"
+    ]
+  },
+  {
+    "id": "priv-agent",
+    "title": "Root request agent for privileged node actions",
+    "where": "host",
+    "purpose": "Allowlisted request queue at /var/lib/ws24: a systemd .path unit runs the root-owned agent, which validates each JSON request, executes a fixed argv template from root-owned copies under /usr/local/sbin, writes a result and ledger row. No password prompts for autonomous paths; one-time sudo is needed only to install the units.",
+    "commands": [
+      "python3 scripts/maintenance/priv-agent.py --status",
+      "python3 scripts/maintenance/priv-agent.py --self-test",
+      "sudo python3 scripts/maintenance/priv-agent.py --install-service",
+      "sudo python3 scripts/maintenance/priv-agent.py --install-peer owner@10.100.0.25"
+    ]
+  },
+  {
+    "id": "priv-request",
+    "title": "Queue a privileged action without a password",
+    "where": "host",
+    "purpose": "Non-root client for the priv-agent: writes one validated request JSON, optionally waits for the result, prints it as text or --json. Replaces sudo in autonomous paths such as the backchannel e2e and the failover proof.",
+    "commands": [
+      "python3 scripts/maintenance/priv-request.py noop",
+      "python3 scripts/maintenance/priv-request.py --json failover_probe primary_iface=wlp5s0",
+      "python3 scripts/maintenance/priv-request.py --self-test"
+    ]
+  },
+  {
+    "id": "network-request-apply",
+    "title": "Apply a dashboard network control through the root agent",
+    "where": "host",
+    "purpose": "Host-side applier for /app Network controls: re-validates the dashboard request against scripts/network-actions.json, forwards it to ws24-priv-agent via priv-request, writes the result JSON, and removes the request. Installed as a user path unit; no sudo and no password prompt.",
+    "commands": [
+      "python3 scripts/maintenance/network-request-apply.py --status",
+      "python3 scripts/maintenance/network-request-apply.py --dry-run",
+      "python3 scripts/maintenance/network-request-apply.py --self-test",
+      "./scripts/network-request-install.sh --status"
+    ]
+  },
+  {
+    "id": "network-request-install",
+    "title": "Install the user path unit for Network controls",
+    "where": "host",
+    "purpose": "Writes and enables opencode-network-apply.path/.service under ~/.config/systemd/user so a queued /app Network control is applied by the host, and can print, inspect, or uninstall the units.",
+    "commands": [
+      "./scripts/network-request-install.sh",
+      "./scripts/network-request-install.sh --print",
+      "./scripts/network-request-install.sh --status",
+      "./scripts/network-request-install.sh --uninstall"
+    ]
+  },
+  {
+    "id": "test-network-hero",
+    "title": "Test the Network hero diagnosis logic",
+    "where": "both",
+    "purpose": "Node test for web/src/networkDiagnosis.js: symptom levels per link, blocker/warning counts, message rows, and the hero verdict. Runs in test-hygiene without a browser.",
+    "commands": [
+      "node scripts/test-network-hero.mjs"
+    ]
+  },
+  {
+    "id": "pty-record",
+    "title": "Record a terminal session without asciinema",
+    "where": "host",
+    "purpose": "Stdlib pty recorder that writes an asciicast v2 .cast plus a plain .txt transcript; used by run-recorded-operator.py when asciinema is not installed.",
+    "commands": [
+      "python3 scripts/maintenance/pty-record.py --name demo -- bash -lc 'printf hello'",
+      "python3 scripts/maintenance/pty-record.py --self-test"
+    ]
+  },
+  {
+    "id": "check-autonomy",
+    "title": "Reject password prompts in autonomous paths",
+    "where": "container",
+    "purpose": "Lint guard over scripts/: flags getpass, sudo without -n, pkexec, and nmcli writes in scripts that must run unattended. Wired into scripts/lint.sh.",
+    "commands": [
+      "python3 scripts/check-autonomy.py --check",
+      "python3 scripts/check-autonomy.py --self-test"
     ]
   }
 ]

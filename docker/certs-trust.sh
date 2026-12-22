@@ -63,16 +63,19 @@ main() {
         printf 'hint: sudo dnf install nss-tools, then re-run\n'
     else
         local prof n=0
-        for prof in "$target_home"/.mozilla/firefox/*.default*; do
-            [ -d "$prof" ] || continue
-            if $sudo_run certutil -A -d "sql:$prof" -t "C,," -n opencode-local-ca -i "$CA_CRT" 2>&1; then
-                printf 'firefox: trusted in %s\n' "$(basename "$prof")"
-                n=$((n + 1))
-            else
-                printf 'WARN: certutil failed for %s\n' "$(basename "$prof")"
-            fi
+        local base
+        for base in "$target_home/.mozilla/firefox" "$target_home/.config/mozilla/firefox"; do
+            for prof in "$base"/*.default*; do
+                [ -d "$prof" ] || continue
+                if $sudo_run certutil -A -d "sql:$prof" -t "C,," -n opencode-local-ca -i "$CA_CRT" 2>&1; then
+                    printf 'firefox: trusted in %s\n' "$prof"
+                    n=$((n + 1))
+                else
+                    printf 'WARN: certutil failed for %s\n' "$prof"
+                fi
+            done
         done
-        [ "$n" -gt 0 ] || printf 'firefox: no profiles found under %s/.mozilla/firefox\n' "$target_home"
+        [ "$n" -gt 0 ] || printf 'firefox: no profiles found under %s/.mozilla/firefox or %s/.config/mozilla/firefox\n' "$target_home" "$target_home"
     fi
 
     printf '%s\n' '--- 3. chrome/chromium (shared NSS DB) ---'

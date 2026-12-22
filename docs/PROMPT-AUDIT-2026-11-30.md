@@ -304,3 +304,26 @@ shellcheck -S error scripts/compliance-cycle.sh      PASS
 ./scripts/test-hygiene.sh                            117 pass / 5 fail / 0 skip
 ```
 
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/PROMPT-AUDIT-2026-11-30.md
+c237dcb8e7f918fc5104132a39fb11f5d69f7fd9 2026-11-30T15:43:46-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/PROMPT-AUDIT-2026-11-30.md
+306
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records one bounded recursive self-improvement cycle that chose the guard-blocked command-construction failure class, added RULES #101 plus allow/deny tests, and captured a verification snapshot (guard self-tests PASS; lint 453 pass / 0 fail; `test-hygiene.sh` 117 pass / 5 fail).
+
+What will fail: the clean runs are bounded and environment-sensitive; full mode is red because `test-hygiene.sh` reports 117 pass / 5 fail (global guard/skill sync, monitor-snapshot JSON shape, credential-fix timeout), `lint.sh` and `test-hygiene.sh` timed out at 120 s rather than passing, and preflight returns STOP in a detached worktree. The HTTP/ISBN checks are a point-in-time record.
+
+Source: https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html
+
+Outstanding: the 5 `test-hygiene.sh` failures and the 120 s timeouts are unresolved, stale installed guard/skill copies remain an operator action, and the guard still cannot infer intent (neutral fragments stay a model discipline).
+
+Verify: `python3 scripts/answer-audit.py --text docs/PROMPT-AUDIT-2026-11-30.md --require-telemetry --strict`; expected exit=0.

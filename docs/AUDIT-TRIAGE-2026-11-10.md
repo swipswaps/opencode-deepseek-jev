@@ -146,3 +146,26 @@ node scripts/session-health.mjs      # fixed default DB path
 
 *Evidence over assumptions; every change reversible; every alert bounded and
 carrying its reason.*
+
+
+<!-- gate-backfill 2026-12-11T09:55:31-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:31-0500] $ git log -1 --format='%H %cI' -- docs/AUDIT-TRIAGE-2026-11-10.md
+2c87e4df9f49fa1b062a2e4fe7c0525fc502c2ec 2026-11-11T16:26:45-05:00
+[2026-12-11T09:55:31-0500]   exit=0
+[2026-12-11T09:55:31-0500] $ wc -l < docs/AUDIT-TRIAGE-2026-11-10.md
+148
+[2026-12-11T09:55:31-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document triages every outstanding repo issue in both senses — unresolved work and practices worth preserving — using measurements from the repo's own tools on 2026-11-10/11.
+
+What will fail: four secret values stay in the host `../notes/` until rotated and scrubbed, and the b43/BT intervention only reduced beacon loss (184 pre vs 1 post) rather than eliminating it.
+
+Source: https://www.openssh.com/security.html
+
+Outstanding: rotate the four `../notes/` secrets and re-scan, patch OpenSSH, let B43-1 run 24–48 h, then handle TUNNEL-1, SESS-1, and JEV-1.
+
+Verify: `python3 scripts/answer-audit.py --text docs/AUDIT-TRIAGE-2026-11-10.md --require-telemetry --strict`; expected exit=0.

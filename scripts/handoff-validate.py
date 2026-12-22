@@ -55,9 +55,9 @@ def schema() -> dict:
 
 
 def newest() -> Path | None:
-    files = sorted(ROOT.glob(schema().get("file_glob") or "docs/HANDOFF-*.md"))
     today = datetime.date.today()
-    for f in reversed(files):
+    dated = []
+    for f in ROOT.glob(schema().get("file_glob") or "docs/HANDOFF-*.md"):
         m = re.search(r"(\d{4}-\d{2}-\d{2})", f.name)
         if not m:
             continue
@@ -67,8 +67,11 @@ def newest() -> Path | None:
             continue
         if d > today:
             raise ValueError("future-dated handoff: %s" % f.name)
-        return f
-    return None
+        dated.append((d, f.stat().st_mtime, f.name, f))
+    if not dated:
+        return None
+    dated.sort(key=lambda item: (item[0], item[1], item[2]))
+    return dated[-1][3]
 
 
 def sha(path: Path) -> str:
@@ -177,7 +180,16 @@ def self_test() -> int:
         if cmd_write() != 0 or cmd_check() != 0:
             print("handoff-validate: self-test FAIL write/check")
             return 1
-        print("handoff-validate: self-test PASS (schema, write, hash)")
+        tie_old = w / "docs" / "HANDOFF-2026-01-03-a.md"
+        tie_new = w / "docs" / "HANDOFF-2026-01-03-z.md"
+        tie_old.write_text("# Handoff\n\n## TL;DR\nx\n\n## Next unit\ny\n")
+        tie_new.write_text("# Handoff\n\n## TL;DR\nx\n\n## Next unit\ny\n")
+        os.utime(tie_old, (1700000000, 1700000000))
+        os.utime(tie_new, (1700000100, 1700000100))
+        if newest() != tie_new:
+            print("handoff-validate: self-test FAIL same-date mtime tie")
+            return 1
+        print("handoff-validate: self-test PASS (schema, write, hash, same-date tie)")
         return 0
     finally:
         import shutil

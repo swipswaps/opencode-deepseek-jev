@@ -145,7 +145,8 @@ if [ -f "$DASH_MJS" ]; then
     # the old one-shot start then left the dashboard down. Retry forever.
     (
         while true; do
-            node --no-warnings --experimental-sqlite "$DASH_MJS" \
+            DASH_SSE_MS="${DASH_SSE_MS:-30000}" DASH_SEGMENTS="${DASH_SEGMENTS:-cost,activity,todos}" DASH_AUTO_SHED="${DASH_AUTO_SHED:-1}" \
+                node --no-warnings --experimental-sqlite "$DASH_MJS" \
                 "$DATA_DIR/opencode.db" 5099 0.0.0.0 /workspace/scripts/audit-config.sh >>/tmp/dashboard.log 2>&1
             printf '[web-entrypoint] dashboard exited; retrying in 2s (log /tmp/dashboard.log)\n' >&2
             sleep 2

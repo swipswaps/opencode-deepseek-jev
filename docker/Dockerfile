@@ -16,9 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git curl ca-certificates coreutils openssh-client python3 sqlite3 tesseract-ocr shellcheck \
     && apt-get clean
 
-RUN chmod 777 /home/node && \
+RUN chmod 755 /home/node && \
     mkdir -p /home/node/.config/opencode /home/node/.cache && \
-    chmod -R 777 /home/node/.config /home/node/.cache
+    chown -R node:node /home/node/.config /home/node/.cache && \
+    chmod -R go-w /home/node/.config /home/node/.cache
 
 USER root
 RUN echo "npm before: $(npm --version)" && \

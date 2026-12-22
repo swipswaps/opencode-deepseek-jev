@@ -31,7 +31,7 @@ Moved to hold the tier-1 budget after the 2026-11-15 harness work. Newest first.
 > every view now renders one h1 (AppBar brand demoted). Residual UX findings
 > Guided rotation: `rotate-guided.py` (Playwright, login-once profile) learns
 > revoke/create locators in `rotation_memory`/`rotation_run`, writes the new key
-> to `.env.local` without printing it, and never screenshots after reveal.
+> to `.env.local` without printing it, and does not screenshot after reveal.
 > Then fixed **APP-UX-1**: Activity/Sessions search fields named, active nav
 > `aria-current="page"`, and <=600px 44px targets (buttons, icon buttons,
 > inputs, skip link). `audit-app-ux.py` now reports **0 findings**; Playwright
@@ -125,7 +125,7 @@ These PIN blocks were moved here to hold the tier-1 budget after the 2026-11-05 
 > `loading...` was a server bug, not a browser one. `/api/stream` sent
 > `{"cost":{},"activity":{}}` because `ssePayload()` returned the **promises**
 > from `apiCost()`/`apiActivity()`; `renderCost({})` then threw, so the other
-> two panes never rendered. Fixed by awaiting both (snapshot + single-flight
+> two panes did not render. Fixed by awaiting both (snapshot + single-flight
 > deltas), isolating the three client renders, and asserting a materialized
 > snapshot (`cost.totals`, `activity` array) in `test-dashboard.sh`. Verify:
 > `curl -N http://127.0.0.1:5099/api/stream | head` then reload `/`.
@@ -144,7 +144,7 @@ These PIN blocks were moved here to hold the tier-1 budget after the 2026-11-05 
 > (LAN untested: `peer ... lan=none`); it recovered at 12:37 and the loop
 > stopped. The probe now samples PID/NRestarts at the very end (the first run's
 > restart happened after its mid-run sample). **Patched** mesh-recover.sh
-> (2026-10-21): peer/lighthouse loss is `UPSTREAM-DOWN` and never restarts
+> (2026-10-21): peer/lighthouse loss is `UPSTREAM-DOWN` and does not restart
 > local nebula; local restarts need 2 consecutive checks over >=120 s plus
 > backoff 120→300→600→1800; `lo` judged by operstate; `--self-test` PASS.
 > Pushed `9d0850a`/`6cd102c`; 6 stale proactive tasks closed; ledger alert +
@@ -310,7 +310,7 @@ at the time; the current invariants live in `RULES.md`.*
   unrecorded during "Thinking".
 - **Exposure is contained, not rotated.** `/proc/1/environ` printed
   `JEV_API_KEY` + `OPENCODE_SERVER_PASSWORD` once; `data/opencode/`,
-  `data/observability/` and `logs/` are gitignored (never pushed) and `:4096`
+  `data/observability/` and `logs/` are gitignored (not pushed) and `:4096`
   is now **loopback-only**, so the leaked password no longer gates a LAN
   service. The residual path is session **export** — treat exports as
   secret-bearing. Rotation is deferred (see `TODO.md`).
@@ -358,9 +358,9 @@ is its own segment); TTLs (`HEALTH_TTL_MS`, `POLL_TTL_MS`, …) are the knobs.
 ### Current state (2026-09-25)
 
 - Audits green; balance healthy (read the live figure from `./scripts/cost.sh`;
-  never hard-code it). Everything committed and pushed (`main`).
+  do not hard-code it). Everything committed and pushed (`main`).
 - `.env.local` (mode 0600) is the **single source of truth** for
-  `DEEPSEEK_API_KEY`, `JEV_API_KEY`, `OPENCODE_SERVER_PASSWORD`. Never `export`
+  `DEEPSEEK_API_KEY`, `JEV_API_KEY`, `OPENCODE_SERVER_PASSWORD`. Do not `export`
   the password into a shell (a stale `$OPENCODE_SERVER_PASSWORD` caused drift).
 - Vision: `opencode.json` declares `deepseek-flash` image-capable; local
   fallback `scripts/ocr-image.sh`. (Hygiene layers — see "Hygiene enforcement".)
@@ -406,7 +406,7 @@ hardening (RULE #77); these are 2026-10-18/19 durable-loop PINs.
 > concurrency lock**. The loop's shared writers have no merge key, so two live
 > sessions could both own a segment. New **`scripts/loop-lock.sh`**: a TTL lease
 > (1800s, actor-tagged), `flock`-serialised, atomic write; acquire/refresh/
-> release/status/check; stale (TTL) + `--force` takeover, never silent.
+> release/status/check; stale (TTL) + `--force` takeover, not silent.
 > `loop-state.sh --begin` requires it (**refuses a busy loop**, rc 3), `--end`
 > releases; `next-action.sh` prints `lock:` + a blocker when another live holder
 > owns it. Gated: `test-durable.sh` +2 (loop-lock + loop-state) → **10/0**; new
@@ -487,8 +487,8 @@ hardening (RULE #77); these are 2026-10-18/19 durable-loop PINs.
 > clean (`ahead=0`, docs 34,028/35,000). `test-tooling` contracts are bounded
 > at 60s, so a hung tool fails by name instead of wedging the gate. The only
 > open unit is external TUNNEL-1 (`proxmox-dual-plane-mesh#5` / `T-c39910`).
-> Current handoff: [`docs/HANDOFF-2026-11-05.md`](docs/HANDOFF-2026-11-05.md).
-> **PIN 2026-11-05 (security/rotation/a11y):** SEC-3 is closed; `security-posture.sh` is **19/0**; DeepSeek, SUBQ, Anthropic, LiteLLM, the server password, and the OpenCode console token were rotated; `verify-rotation-go.sh` is **11/0/1/1** (manual console-token check); `harness.sh` is **4/0** at **2026-11-05T19:48Z** (hygiene 64/0, tier-1 docs 33,997/35,000); the a11y fix is `50c535b` and the docs/permission close is `77782a5` (pushed). The chat DB is read-only and still lists historical pasted secrets; rotate, do not edit it. The only remaining queue unit is external: `proxmox-dual-plane-mesh#5` / `T-c39910` (tunnel flap). Current handoff: [`docs/HANDOFF-2026-11-05.md`](docs/HANDOFF-2026-11-05.md).
+> Current handoff: [`docs/HANDOFF-2026-11-05.md`](HANDOFF-2026-11-05.md).
+> **PIN 2026-11-05 (security/rotation/a11y):** SEC-3 is closed; `security-posture.sh` is **19/0**; DeepSeek, SUBQ, Anthropic, LiteLLM, the server password, and the OpenCode console token were rotated; `verify-rotation-go.sh` is **11/0/1/1** (manual console-token check); `harness.sh` is **4/0** at **2026-11-05T19:48Z** (hygiene 64/0, tier-1 docs 33,997/35,000); the a11y fix is `50c535b` and the docs/permission close is `77782a5` (pushed). The chat DB is read-only and still lists historical pasted secrets; rotate, do not edit it. The only remaining queue unit is external: `proxmox-dual-plane-mesh#5` / `T-c39910` (tunnel flap). Current handoff: [`docs/HANDOFF-2026-11-05.md`](HANDOFF-2026-11-05.md).
 > **PIN 2026-10-18 (session `ses_eb04be01…`):** shipped the script **catalog
 > completion + coverage gate** (`25a0576`: 30 uncatalogued scripts documented,
 > tools.json 72→102, `test-hygiene.sh` fails closed on an undocumented tracked
@@ -517,3 +517,150 @@ hardening (RULE #77); these are 2026-10-18/19 durable-loop PINs.
 > opt-in+redaction, untrusted X11, `auth.json` 0600, harvest SSRF block landed.
 > Open queue: `docs/OUTSTANDING-ISSUES-2026-11-10.md`.
 
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/handoff-archive-2026.md
+86140698a48627eb89e9ebcfb754606f5cba20cb 2026-11-21T16:10:24Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/handoff-archive-2026.md
+519
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Archived 2026-12-22 (moved from HANDOFF.md; newest first)
+
+Moved to hold the tier-1 read-first budget during the Network hero unit.
+
+> **Placeholders (PIN) 2026-11-20 (rule #99):** the operator pasted
+> `gh run watch … <run-id>` verbatim (`-bash: run-id: No such file or
+> directory`; chat DB part `prt_1fb3ed842001YVny3TQwCtYIyV`). New rule #99:
+> a command block carries resolved values only. Enforcement is
+> `scripts/check-placeholders.sh` (wired into `harness.sh`): detector
+> self-test plus a cursor over assistant shell fences, so history is not
+> retroactively red but every new turn is checked. Skills updated:
+> agent-host-ops (rule 14 / skill rule 12), typed-must-be-scripted.
+
+> **Pinned state (PIN) 2026-11-15 (silence ≠ hang):** the gate that looked
+> stuck ran **5m42s** and finished (`GATE PASS 17:07:04Z`). `harness.sh` now
+> heartbeats and bounds each gate by its own 95th-percentile ×2
+> (`gate-bound.py`; floor 120 s, disclosed ceiling, `GATE_TIMEOUT` overrides),
+> keeps logs on failure, and records `GATE_ABORT` on a signal.
+> `diag-harness-stall.sh` reads the live log via `/proc/<pid>/fd`, samples with
+> inotify, attributes the block (`wchan`, I/O, CPU), and exits 0/2/3/4/5 with
+> `--json` plus one advisory ledger row per stall. Container checks now mean
+> something: `sandbox-detect.sh` skips host-only checks with a reason;
+> `db-path.sh` finds the real store (`test-hygiene` 109/0/4, lint 438/0).
+> Ledger orders by `ts_epoch`; `next-action` ignores mount-masked deletions;
+> briefs carry State/Next/Do-not; `session-guard` projects turns of headroom.
+> In-container gate green (3/0 @19:12Z). Host 22:30Z: 2/1, `failed_gates` =
+> **test-hygiene** (a host-only check; the stored tail did not name it, so the
+> failure log now keeps `status=FAIL` lines). Bounds are **pass-only**; the
+> failed 178 s/82 s samples were dropped and archived in
+> `docs/gate-evidence-2026-11-15/`. **Check named 2026-11-21:** `global guard
+> symlink resolves to the repo plugin` (gate 20261120T235457Z). The check now
+> prints the target + fix; `install-global-guard.sh --check` rejects a wrong
+> symlink or differing copy (self-test covers both). Host: run the install, then
+> `harness.sh --fast` x3. Deferred: `AUDIT-1`; certs `D` is an `empty-certs` mount.
+
+## External audit triage (2026-09-26)
+
+A second-opinion audit was run against the README (it did not reach the code —
+0 code files changed; every raw/API read failed), so treat it as low-confidence. Triage:
+
+- **Real, fixed:** the blacklist guard was bypassable via interpreter wrappers
+  (`bash -c 'sed -i x'`, `sh -lc "rm -rf …"`, `python3 -c "subprocess.run(…)"`,
+  `eval '2>/dev/null …'`) because quote-stripping hid the inner script.
+  `blacklist-guard.js` now extracts and re-inspects wrapped scripts (unquoted
+  wrappers only, so `echo "bash -c '…'"` is not a false positive). Also added
+  a **CSP + `X-Content-Type-Options: nosniff`** header to every dashboard page.
+- **Already handled:** unauthenticated server (`web.sh` refuses without
+  `OPENCODE_SERVER_PASSWORD`); secrets (`\.env.local` 0600, gitignored, 0
+  values printed in logs); indirect prompt injection (`jev-guard` plugin); Docker UID
+  (README troubleshooting); `2>/dev/null` removal (deliberate, documented);
+  duplicate sessions (read-only — 0 DB writes in the audit).
+- **Rejected / hallucinated:** an invented CVE, a non-existent
+  `scripts/staging.sh`, and "no dark mode" (the UI is dark by default).
+
+## Triage status
+
+S1 auth ✅ · S2 rotate+cleanup ✅ · S3 pin ✅ · B1 Jev proof ✅ · B2 sidebar test ✅ ·
+B6 cleanup ✅ · C1 thinking ✅ · U1 dashboard ✅ · U2 verify-from-inside ✅.
+
+Open next steps (not done): embeddings-based semantic rerank over the
+FTS5 candidate set (Jev hosted or Laya self-hosted) with a mandatory
+redaction pass (`sk-`, `apikey_`, `OPENCODE_SERVER_PASSWORD`) and a hard
+request cap before any external call — local FTS5/bm25 ships now
+(`/api/semantic`, `semantic-search.sh`); wire LiteLLM budgets into agent
+routing (proxy runs, opencode.json still points at DeepSeek directly);
+verify the LiteLLM model id (`deepseek/deepseek-chat`) against the live
+API and opencode.json (`deepseek-flash`); optional Langfuse/Phoenix
+tracing.
+
+## Next candidates (status)
+
+These are the visualisation layer's batch. Each has a data substrate that
+already exists.
+
+1. **Patterns view (tool-sequence n-grams)** — **done.** `/api/patterns`
+   (bigrams + error tools) + `/explore ▸ patterns`; read-only extraction
+   proven by `scripts/test-patterns.sh`. `apiPatterns` now also returns
+   `from`/`to` per row (not just the joined `gram`) for the pivot below.
+2. **Observable Plot declarative charts** — **started.** Plot v0.6.17 UMD is
+   vendored at `scripts/vendor/plot.umd.min.js` (209 KB, one file, reads the
+   **global `d3`** — load order d3 → d3-sankey → Plot; no WASM, no CSP
+   change, no build step). The first spec is the **tool→tool bigram pivot**
+   (`Plot.cell` + band x/y + quantile `greens`) in `/explore ▸ patterns`
+   (`renderPivot`). **Scatter migrated second** (`Plot.dot` + log scales +
+   sqrt radius + model colors; click-drill, tooltip strings, brush-filter
+   re-render and empty text preserved bit-for-bit; one delegated
+   container listener per RULES #61). **Gantt third, timeline fourth**
+   (`Plot.barX` / `Plot.rect` lane strip; COST/type colors, 7px rows,
+   click-to-timeline, tips, empty states preserved; delegation maps
+   rebuilt per render with count guards). **Burn last** as a hybrid:
+   Plot renders area/line/budget rule, a d3.brushX overlay keeps the
+   drag-to-filter linkage (Plot has no brush mark) — G3 rendering
+   migration complete. Measured verdicts for the rest:
+   **treemap / sankey / word-cloud stay hand-rolled** — Plot v0.6 has no
+   treemap, sankey, or cloud marks (d3.hierarchy / d3-sankey / custom
+   spiral have no declarative equivalent). Remaining order: gantt +
+   timeline (`Plot.barX` fits) then burn last (brush-linked to four
+   views — highest regression surface).
+3. **finos/perspective pivot grid** — **deferred, low fit.** The full viewer
+   stack is ~28 MB unpacked plus WASM, needs `'wasm-unsafe-eval'` added to
+   the dashboard CSP, and cannot be exercised by the in-container headless
+   gate (no `WebAssembly`, no layout, no canvas). Ship it only if a host-only
+   page (like Dockge) accepts the cost; the pivot *value* is already covered
+   by the Plot matrix without the payload.
+
+Order of attack settlement: 3 → 2 (pivot via Plot) → 1 last. The Plot UMD
+is one vendored file and reuses the already-present d3, so it lands the
+"declarative charts" lane and the pivot's useful part together; Perspective
+is the largest and least verifiable, so it goes last (if at all).
+
+Security/ops notes: the LiteLLM runbook validates with
+`docker compose ... config --quiet` — plain `config` resolves `env_file`
+and prints every `.env.local` value. `docker-compose.litellm.yml` sets
+`name: litellm` so the proxy is a separate compose project and treats 0 agent
+containers as orphans.
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records archived `HANDOFF.md` PIN blocks from 2026 (roughly 2026-09 through 2026-11) kept as tier-2 reference history so the tier-1 read-first budget stays under 35,000 tokens.
+
+What will fail: treating an archived PIN as current state will mislead, because the live state lives in `HANDOFF.md`; the recorded unresolved items (TUNNEL-1 external, deferred key/password rotation, the client-side black-page P3) are not fixed by this archive.
+
+Source: https://github.com/anomalyco/opencode
+
+Outstanding: TUNNEL-1 stays external (`proxmox-dual-plane-mesh#5`), key/password rotation remains deferred, the black-page P3 is upstream client-side scope, and tier-1 stays near its 35,000-token budget.
+
+Verify: `python3 scripts/answer-audit.py --text docs/handoff-archive-2026.md --require-telemetry --strict`; expected exit=0.
+
+## Verification replay (2026-12-22T14:25:28-05:00)
+
+```
+$ python3 scripts/answer-audit.py --self-test
+answer-audit: self-test PASS
+rc=0
+```

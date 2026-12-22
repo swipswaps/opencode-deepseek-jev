@@ -1,0 +1,106 @@
+[
+  {
+    "id": "noop",
+    "label": "No-op test",
+    "agent_action": "noop",
+    "description": "Runs a trivial root command to prove the request queue, agent, ledger, and result path end to end. Changes nothing.",
+    "args": {},
+    "timeout_s": 30,
+    "reversible": "Nothing to reverse."
+  },
+  {
+    "id": "backchannel_status",
+    "label": "Backchannel status",
+    "agent_action": "backchannel_status",
+    "description": "Read-only: prints the spare-radio backchannel state (profiles, server, peers) from the root helper.",
+    "args": {},
+    "timeout_s": 60,
+    "reversible": "Read-only."
+  },
+  {
+    "id": "failover_probe",
+    "label": "Probe primary link",
+    "agent_action": "failover_probe",
+    "description": "Read-only: runs the failover probe oracle against the lowest-metric primary and reports whether it is reachable.",
+    "args": {
+      "primary_iface": {
+        "kind": "iface",
+        "required": false,
+        "label": "Primary interface",
+        "help": "Leave empty to resolve the lowest-metric default route."
+      }
+    },
+    "timeout_s": 60,
+    "reversible": "Read-only."
+  },
+  {
+    "id": "nmcli_connect",
+    "label": "Reconnect radio",
+    "agent_action": "nmcli_connect",
+    "description": "Asks NetworkManager to connect the named radio to its stored profile.",
+    "args": {
+      "device": {
+        "kind": "iface",
+        "required": true,
+        "label": "Radio interface",
+        "help": "For example wlp5s0 or wlp0s16f0u2."
+      }
+    },
+    "timeout_s": 90,
+    "reversible": "Reverse with Disconnect radio on the same interface."
+  },
+  {
+    "id": "nmcli_disconnect",
+    "label": "Disconnect radio",
+    "agent_action": "nmcli_disconnect",
+    "description": "Asks NetworkManager to disconnect the named radio. The spare radio may drop the only remaining route.",
+    "args": {
+      "device": {
+        "kind": "iface",
+        "required": true,
+        "label": "Radio interface",
+        "help": "For example wlp5s0 or wlp0s16f0u2."
+      }
+    },
+    "timeout_s": 60,
+    "reversible": "Reverse with Reconnect radio on the same interface."
+  },
+  {
+    "id": "backchannel_cleanup",
+    "label": "Clean up backchannel",
+    "agent_action": "backchannel_cleanup",
+    "description": "Stops the on-demand backchannel server/AP and removes its temporary profile. Use after an interrupted armed run.",
+    "args": {
+      "iface": {
+        "kind": "iface",
+        "required": false,
+        "label": "Backchannel interface",
+        "help": "Leave empty to resolve the configured spare radio."
+      },
+      "prev_profile": {
+        "kind": "profile",
+        "required": false,
+        "label": "Previous profile",
+        "help": "Profile to restore after cleanup (optional)."
+      }
+    },
+    "timeout_s": 120,
+    "reversible": "Re-arm with the backchannel end-to-end script."
+  },
+  {
+    "id": "failover_apply",
+    "label": "Apply failover ladder",
+    "agent_action": "failover_apply",
+    "description": "Runs the recovery ladder when the primary link is down: join the backchannel if needed, then reconnect/reset the primary. Bounded by the agent timeout.",
+    "args": {
+      "primary_iface": {
+        "kind": "iface",
+        "required": false,
+        "label": "Primary interface",
+        "help": "Leave empty to resolve the lowest-metric default route."
+      }
+    },
+    "timeout_s": 600,
+    "reversible": "Reconnect the primary profile (Reconnect radio) if the ladder leaves it down."
+  }
+]

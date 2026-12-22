@@ -1,7 +1,14 @@
-export async function fetchJSON(path, ms = 12000) {
-  const opts = ms && typeof AbortSignal !== "undefined" && AbortSignal.timeout
-    ? { signal: AbortSignal.timeout(ms) }
-    : undefined;
+export async function fetchJSON(path, ms = 12000, extra = {}) {
+  const signals = [];
+  if (extra.signal) signals.push(extra.signal);
+  if (ms && typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+    signals.push(AbortSignal.timeout(ms));
+  }
+  let signal = signals[0];
+  if (signals.length > 1 && typeof AbortSignal.any === "function") {
+    signal = AbortSignal.any(signals);
+  }
+  const opts = { ...extra, ...(signal ? { signal } : {}) };
   const res = await fetch(path, opts);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();

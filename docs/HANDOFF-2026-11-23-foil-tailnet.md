@@ -180,3 +180,14 @@ Follow-up work in this pass is uncommitted in the foil checkout:
 - TSN: Tailscale Domain Name System (DNS) Name.
 - HTTPS/HTTP: Hypertext Transfer Protocol Secure / Hypertext Transfer Protocol.
 - e2e: end-to-end.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-23-foil-tailnet.md
+4d1122e113ec1c76cc9a5bf8e43d7d5551d080bb 2026-11-24T04:31:16Z
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-23-foil-tailnet.md
+182
+[2026-12-11T09:55:32-0500]   exit=0

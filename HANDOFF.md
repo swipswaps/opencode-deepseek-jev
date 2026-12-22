@@ -1,39 +1,15 @@
 # Handoff — opencode-deepseek-jev
 
-> **Placeholders (PIN) 2026-11-20 (rule #99):** the operator pasted
-> `gh run watch … <run-id>` verbatim (`-bash: run-id: No such file or
-> directory`; chat DB part `prt_1fb3ed842001YVny3TQwCtYIyV`). New rule #99:
-> a command block carries resolved values only. Enforcement is
-> `scripts/check-placeholders.sh` (wired into `harness.sh`): detector
-> self-test plus a cursor over assistant shell fences, so history is not
-> retroactively red but every new turn is checked. Skills updated:
-> agent-host-ops (rule 14 / skill rule 12), typed-must-be-scripted.
+> **Network hero (PIN) 2026-12-22:** `/app/#network` leads with link
+> diagnosis, the recovery ledger, and allowlisted controls through
+> `ws24-priv-agent`; see `docs/HANDOFF-2026-12-22-autonomy-priv-agent.md`.
 
-> **Pinned state (PIN) 2026-11-15 (silence ≠ hang):** the gate that looked
-> stuck ran **5m42s** and finished (`GATE PASS 17:07:04Z`). `harness.sh` now
-> heartbeats and bounds each gate by its own 95th-percentile ×2
-> (`gate-bound.py`; floor 120 s, disclosed ceiling, `GATE_TIMEOUT` overrides),
-> keeps logs on failure, and records `GATE_ABORT` on a signal.
-> `diag-harness-stall.sh` reads the live log via `/proc/<pid>/fd`, samples with
-> inotify, attributes the block (`wchan`, I/O, CPU), and exits 0/2/3/4/5 with
-> `--json` plus one advisory ledger row per stall. Container checks now mean
-> something: `sandbox-detect.sh` skips host-only checks with a reason;
-> `db-path.sh` finds the real store (`test-hygiene` 109/0/4, lint 438/0).
-> Ledger orders by `ts_epoch`; `next-action` ignores mount-masked deletions;
-> briefs carry State/Next/Do-not; `session-guard` projects turns of headroom.
-> In-container gate green (3/0 @19:12Z). Host 22:30Z: 2/1, `failed_gates` =
-> **test-hygiene** (a host-only check; the stored tail did not name it, so the
-> failure log now keeps `status=FAIL` lines). Bounds are **pass-only**; the
-> failed 178 s/82 s samples were dropped and archived in
-> `docs/gate-evidence-2026-11-15/`. **Check named 2026-11-21:** `global guard
-> symlink resolves to the repo plugin` (gate 20261120T235457Z). The check now
-> prints the target + fix; `install-global-guard.sh --check` rejects a wrong
-> symlink or differing copy (self-test covers both). Host: run the install, then
-> `harness.sh --fast` x3. Deferred: `AUDIT-1`; certs `D` is an `empty-certs` mount.
+> **Earlier PIN blocks** (2026-11-15 silence≠hang, 2026-11-20 placeholders)
+> moved to `docs/handoff-archive-2026.md` on 2026-12-22 to hold the tier-1
+> read-first budget. Current invariants live in `RULES.md`.
 
-> **Wi-Fi (11c):** H1 rejected — 227 total / 32 pre / 195 post; next H2/H3,
-> see `docs/BT-COEXISTENCE-2026-11-10.md` §9. The settings/UX and 2026-11-11
-> audit/triage PIN blocks moved to `docs/handoff-archive-2026.md`.
+> **Wi-Fi (11c):** H1 rejected; next H2/H3, see
+> `docs/BT-COEXISTENCE-2026-11-10.md` §9.
 
 ## What this is
 Docker-packaged coding-agent environment: **OpenCode** + **DeepSeek**
@@ -547,25 +523,6 @@ built), **G3** visualization (patterns done, Plot pivot done, perspective
 deferred), **G4** cost control (pin model; wire LiteLLM `max_budget`), **G5**
 security/ops (Laya, embeddings rerank), **G6** test/quality.
 
-## External audit triage (2026-09-26)
-
-A second-opinion audit was run against the README (it never reached the code —
-every raw/API read failed), so treat it as low-confidence. Triage:
-
-- **Real, fixed:** the blacklist guard was bypassable via interpreter wrappers
-  (`bash -c 'sed -i x'`, `sh -lc "rm -rf …"`, `python3 -c "subprocess.run(…)"`,
-  `eval '2>/dev/null …'`) because quote-stripping hid the inner script.
-  `blacklist-guard.js` now extracts and re-inspects wrapped scripts (unquoted
-  wrappers only, so `echo "bash -c '…'"` is not a false positive). Also added
-  a **CSP + `X-Content-Type-Options: nosniff`** header to every dashboard page.
-- **Already handled:** unauthenticated server (`web.sh` refuses without
-  `OPENCODE_SERVER_PASSWORD`); secrets (`\.env.local` 0600, gitignored, never
-  printed); indirect prompt injection (`jev-guard` plugin); Docker UID
-  (README troubleshooting); `2>/dev/null` removal (deliberate, documented);
-  duplicate sessions (read-only — we never write the DB).
-- **Rejected / hallucinated:** an invented CVE, a non-existent
-  `scripts/staging.sh`, and "no dark mode" (the UI is dark by default).
-
 ## ECC skills (audit — what to borrow)
 
 The confirmed applicable subset (per-skill INC / REF / N/A + the repo
@@ -573,66 +530,12 @@ equivalent) is **`ECC-SKILLS.md`** — read it there. Do **not** stack a full EC
 install (292 skills + hooks would duplicate `blacklist-guard.js`); borrow
 patterns. The repo's own skill is `.opencode/skills/jev-harness/SKILL.md`.
 
-## Triage status
-S1 auth ✅ · S2 rotate+cleanup ✅ · S3 pin ✅ · B1 Jev proof ✅ · B2 sidebar test ✅ ·
-B6 cleanup ✅ · C1 thinking ✅ · U1 dashboard ✅ · U2 verify-from-inside ✅.
+## Triage status and next candidates
 
-Open next steps (not done): embeddings-based semantic rerank over the
-FTS5 candidate set (Jev hosted or Laya self-hosted) with a mandatory
-redaction pass (`sk-`, `apikey_`, `OPENCODE_SERVER_PASSWORD`) and a hard
-request cap before any external call — local FTS5/bm25 ships now
-(`/api/semantic`, `semantic-search.sh`); wire LiteLLM budgets into agent
-routing (proxy runs, opencode.json still points at DeepSeek directly);
-verify the LiteLLM model id (`deepseek/deepseek-chat`) against the live
-API and opencode.json (`deepseek-flash`); optional Langfuse/Phoenix
-tracing.
-
-## Next candidates (status)
-
-These are the visualisation layer's batch. Each has a data substrate that
-already exists.
-
-1. **Patterns view (tool-sequence n-grams)** — **done.** `/api/patterns`
-   (bigrams + error tools) + `/explore ▸ patterns`; read-only extraction
-   proven by `scripts/test-patterns.sh`. `apiPatterns` now also returns
-   `from`/`to` per row (not just the joined `gram`) for the pivot below.
-2. **Observable Plot declarative charts** — **started.** Plot v0.6.17 UMD is
-   vendored at `scripts/vendor/plot.umd.min.js` (209 KB, one file, reads the
-   **global `d3`** — load order d3 → d3-sankey → Plot; no WASM, no CSP
-   change, no build step). The first spec is the **tool→tool bigram pivot**
-   (`Plot.cell` + band x/y + quantile `greens`) in `/explore ▸ patterns`
-   (`renderPivot`). **Scatter migrated second** (`Plot.dot` + log scales +
-   sqrt radius + model colors; click-drill, tooltip strings, brush-filter
-   re-render and empty text preserved bit-for-bit; one delegated
-   container listener per RULES #61). **Gantt third, timeline fourth**
-   (`Plot.barX` / `Plot.rect` lane strip; COST/type colors, 7px rows,
-   click-to-timeline, tips, empty states preserved; delegation maps
-   rebuilt per render with count guards). **Burn last** as a hybrid:
-   Plot renders area/line/budget rule, a d3.brushX overlay keeps the
-   drag-to-filter linkage (Plot has no brush mark) — G3 rendering
-   migration complete. Measured verdicts for the rest:
-   **treemap / sankey / word-cloud stay hand-rolled** — Plot v0.6 has no
-   treemap, sankey, or cloud marks (d3.hierarchy / d3-sankey / custom
-   spiral have no declarative equivalent). Remaining order: gantt +
-   timeline (`Plot.barX` fits) then burn last (brush-linked to four
-   views — highest regression surface).
-3. **finos/perspective pivot grid** — **deferred, low fit.** The full viewer
-   stack is ~28 MB unpacked plus WASM, needs `'wasm-unsafe-eval'` added to
-   the dashboard CSP, and cannot be exercised by the in-container headless
-   gate (no `WebAssembly`, no layout, no canvas). Ship it only if a host-only
-   page (like Dockge) accepts the cost; the pivot *value* is already covered
-   by the Plot matrix without the payload.
-
-Order of attack settlement: 3 → 2 (pivot via Plot) → 1 last. The Plot UMD
-is one vendored file and reuses the already-present d3, so it lands the
-"declarative charts" lane and the pivot's useful part together; Perspective
-is the largest and least verifiable, so it goes last (if at all).
-
-Security/ops notes: the LiteLLM runbook validates with
-`docker compose ... config --quiet` — plain `config` resolves `env_file`
-and prints every `.env.local` value. `docker-compose.litellm.yml` sets
-`name: litellm` so the proxy is a separate compose project and never
-treats the agent containers as orphans.
+The 2026-09 audit triage, the S1-S3/B1-B2/C1/U1-U2 status, and the
+visualisation candidate batch moved to `docs/handoff-archive-2026.md`
+(2026-12-22) to hold the tier-1 read-first budget. The live queue is
+`TODO.md`.
 
 ## Jev vs Laya (decision)
 - **Jev** = hosted TypeSafe API; strong zero-shot (Banking77 0.870) — keep for now.

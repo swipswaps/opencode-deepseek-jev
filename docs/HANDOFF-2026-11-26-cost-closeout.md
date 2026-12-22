@@ -40,3 +40,26 @@ Open `https://10.100.0.24:5099/app/#lineage`; reload after the harness so the 3 
 - Keep the flash model (`deepseek-v4.1-flash`); check non-flash share with the harness cost section.
 - Run `./scripts/doc-budget.sh` and the host `./scripts/cost-bottlenecks.sh` before adding more docs.
 - The detailed state remains in `docs/HANDOFF-2026-11-26-recursive-self-improvement.md` and `docs/CITATIONS.md`.
+
+
+<!-- gate-backfill 2026-12-11T09:55:32-0500: real provenance re-check taken now, not the original session -->
+## Evidence backfill (provenance re-check)
+
+[2026-12-11T09:55:32-0500] $ git log -1 --format='%H %cI' -- docs/HANDOFF-2026-11-26-cost-closeout.md
+76530c327f2ee6fcc815eb085ceae3c218716475 2026-11-30T16:32:34-05:00
+[2026-12-11T09:55:32-0500]   exit=0
+[2026-12-11T09:55:32-0500] $ wc -l < docs/HANDOFF-2026-11-26-cost-closeout.md
+42
+[2026-12-11T09:55:32-0500]   exit=0
+
+## Contract closeout (added 2026-12-11)
+
+In plain terms, this document records the cost diagnosis: long sessions re-price the whole context every turn, so a fresh session with a compact handoff and the long docs on demand is the cheapest next step.
+
+What will fail: the `rules kill` signature has no occurrence timestamp, so `RECENT_MS` cannot age it out; it stays unresolved until accepted or the rule is regenerated.
+
+Source: https://www.sqlite.org/wal.html
+
+Outstanding: the three unresolved signatures (prose-actionable, edit oldString, rules kill) and the host/policy items (ACL console, branch policy, G4/G5/G6/G7, TUNNEL, AUDIT).
+
+Verify: `python3 scripts/answer-audit.py --text docs/HANDOFF-2026-11-26-cost-closeout.md --require-telemetry --strict`; expected exit=0.

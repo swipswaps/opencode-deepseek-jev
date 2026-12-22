@@ -36,7 +36,15 @@
 	# /provider?directory=… caches separately). See runbook `slow-fetch`.
 	@provider path /provider*
 	header @provider Cache-Control "public, max-age=120"
-	reverse_proxy opencode-web:4096
+	# Recovery status lives on the dashboard (:5099), which polls recovery.json
+	# every 15s. Send :4096/recovery there instead of showing the SPA 404/auth page.
+	@recovery path /recovery /recovery/
+	redir @recovery https://{host}:5099/recovery permanent
+	reverse_proxy opencode-web:4096 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }
 
 :5099 {
@@ -45,6 +53,7 @@
 		output stdout
 		format json
 	}
+	encode zstd gzip
 	# No caching here: :5099 serves the live observability dashboard (inline
 	# HTML + dynamic /api/* JSON); stale responses would be wrong. Only the
 	# opencode-web SPA on :4096 has cacheable static assets.
@@ -54,7 +63,21 @@
 		header Content-Disposition "attachment; filename=opencode-local-ca.crt"
 		file_server
 	}
-	reverse_proxy opencode-web:5099
+	@n8n_root path /n8n
+	handle @n8n_root {
+		redir * /n8n/ permanent
+	}
+	handle_path /n8n/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	handle /rest/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	reverse_proxy opencode-web:5099 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }
 
 :443 {
@@ -75,5 +98,19 @@
 	handle /4096* {
 		redir https://{host}:4096/ permanent
 	}
-	reverse_proxy opencode-web:5099
+	@n8n_root path /n8n
+	handle @n8n_root {
+		redir * /n8n/ permanent
+	}
+	handle_path /n8n/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	handle /rest/* {
+		reverse_proxy 172.28.0.1:5679
+	}
+	reverse_proxy opencode-web:5099 {
+		transport http {
+			dial_timeout 15s
+		}
+	}
 }
