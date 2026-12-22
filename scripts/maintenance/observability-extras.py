@@ -696,8 +696,16 @@ def parse_e2e_block(lines):
         m_clean = re.search(r"cleanup\s+\w+.*\brc=(\d+)", raw)
         if m_clean and m_clean.group(1) != "0":
             cleanup_failures += 1
+    proof_lines = [l for l in block if "failover proof:" in l]
+    apply_m = next((re.search(r"failover proof: apply rc=(\d+)", l) for l in proof_lines if "apply rc=" in l), None)
+    probe_m = next((re.search(r"failover proof: probe attempt (\d+) rc=(\d+)", l) for l in proof_lines if "probe attempt" in l), None)
     return {
         "start_ts": first, "end_ts": last, "duration_s": duration,
+        "failover_proof": bool(proof_lines),
+        "failover_recovered": any("failover proof: RECOVERED" in l for l in proof_lines),
+        "failover_apply_rc": int(apply_m.group(1)) if apply_m else None,
+        "failover_probe_attempt": int(probe_m.group(1)) if probe_m else None,
+        "failover_probe_rc": int(probe_m.group(2)) if probe_m else None,
         "armed": any("BACKCHANNEL_ARMED" in l for l in block),
         "hold_seconds": int(armed_m.group(1)) if armed_m else None,
         "hold_sync_ok": hold_ok, "hold_sync_fail": hold_fail, "hold_sync_retry_logs": hold_retry,
@@ -708,6 +716,31 @@ def parse_e2e_block(lines):
         "cleanup_failures": cleanup_failures,
         "tail": [l[:240] for l in block[-6:]],
     }
+
+
+AGENT_STATE = Path("/var/lib/ws24")
+
+
+def agent_snapshot():
+    row = {"unit_active": "unknown", "queue": 0, "results": 0, "ledger_rows": 0, "last_result": {}}
+    rc, out, err = run(["systemctl", "is-active", "ws24-priv-agent.path"], timeout=8)
+    row["unit_active"] = (out or "").strip() if rc == 0 else "inactive"
+    try:
+        row["queue"] = len(list((AGENT_STATE / "requests").glob("*.json")))
+    except OSError:
+        pass
+    try:
+        results = sorted((AGENT_STATE / "results").glob("*.json"), key=lambda p: p.stat().st_mtime)
+        row["results"] = len(results)
+        if results:
+            row["last_result"] = read_json(results[-1])
+    except OSError:
+        pass
+    try:
+        row["ledger_rows"] = len((AGENT_STATE / "ledger.jsonl").read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        pass
+    return row
 
 
 def read_index_runs():
@@ -791,6 +824,7 @@ def backchannel_snapshot(host_resources=None):
                          "allowed_peers": ["10.42.78.101", "10.42.78.124"]},
            "nodes": [], "latest_run": {}, "last_pass": {}, "runs": [],
            "guidance": {}, "requests": [], "host_log_tail": []}
+    out["agent"] = agent_snapshot()
     run_rows = read_index_runs()
     out["runs"] = list(reversed(run_rows))
     try:
@@ -1325,6 +1359,17 @@ def self_test():
     check("e2e parser sees pass", parsed.get("pass") is True)
     check("e2e parser counts hold syncs", parsed.get("hold_sync_ok") == 2 and parsed.get("hold_sync_fail") == 1)
     check("e2e parser duration", parsed.get("duration_s") == 600.0 and parsed.get("armed") is True)
+    proof_sample = sample + [
+        "2026-12-17T18:22:01-05:00 failover proof: apply rc=0 [failover] plan: nmcli-connect nmcli device connect wlp5s0",
+        "2026-12-17T18:22:03-05:00 failover proof: probe attempt 1 rc=0 {\"up\": true}",
+        "2026-12-17T18:22:03-05:00 failover proof: RECOVERED",
+    ]
+    proof = parse_e2e_block(proof_sample)
+    check("e2e parser reads failover proof", proof.get("failover_proof") is True
+          and proof.get("failover_recovered") is True and proof.get("failover_apply_rc") == 0
+          and proof.get("failover_probe_attempt") == 1 and proof.get("failover_probe_rc") == 0)
+    check("e2e parser no proof on plain run", parsed.get("failover_proof") is False
+          and parsed.get("failover_recovered") is False)
     check("backchannel shape", isinstance([], list))
     bad_cleanup = ["2026-12-17T18:12:15-05:00 cleanup ws24 rc=0", "2026-12-17T18:12:16-05:00 cleanup Darkhouse rc=2"]
     sample2 = ["2026-12-17T18:12:09-05:00 starting encrypted spare-radio backchannel e2e (armed hold=600s)",

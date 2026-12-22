@@ -555,6 +555,9 @@ function BackchannelPanel({ data }) {
     lr.lighthouse_joined ? "Lighthouse" : null,
   ].filter(Boolean);
   const passAge = ageLabel(lp.ts);
+  const agent = data.agent || {};
+  const agentLast = agent.last_result || {};
+  const proofState = lr.failover_recovered ? "recovered" : lr.failover_proof ? "failed" : "none";
   return (
     <Card id="backchannel-panel" sx={{ mb: 2, scrollMarginTop: 80 }} variant="outlined">
       <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
@@ -580,6 +583,10 @@ function BackchannelPanel({ data }) {
             <Chip size="small" color={hasRun ? (lr.pass ? "success" : "error") : "default"}
               label={hasRun ? (lr.pass ? "latest PASS" : "latest FAIL") : "no recorded run"} />
             <Chip size="small" variant="outlined" label={`${ok}/${ok + fail} sync ok`} />
+            <Chip size="small" variant="outlined" color={proofState === "recovered" ? "success" : proofState === "failed" ? "error" : "default"}
+              label={proofState === "none" ? "no failover proof" : `failover proof ${proofState}`} />
+            <Chip size="small" variant="outlined" color={agent.unit_active === "active" ? "success" : "default"}
+              label={`agent ${agent.unit_active || "unknown"}`} />
             <Chip size="small" variant="outlined" label={lr.hold_seconds ? `hold ${lr.hold_seconds}s` : "not armed"} />
             <Chip size="small" variant="outlined" color={resourceIssues.length ? resourceSeverity : "success"}
               label={resourceIssues.length ? `resource flags ${resourceIssues.length}` : "resources ok"} />
@@ -633,6 +640,11 @@ function BackchannelPanel({ data }) {
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
             run {lr.start_ts || "—"} → {lr.end_ts || "—"} · duration {lr.duration_s ?? "—"}s · joined {joined.length ? joined.join(" + ") : "none"} · last pass {lp.ts || "—"}{passAge ? ` (${passAge})` : ""}
           </Typography>
+          {lr.failover_proof && (
+            <Typography variant="caption" color={lr.failover_recovered ? "text.secondary" : "warning.main"} component="div" sx={{ mt: 0.25 }}>
+              failover proof: apply rc {lr.failover_apply_rc ?? "?"} · probe attempt {lr.failover_probe_attempt ?? "?"} rc {lr.failover_probe_rc ?? "?"} · recovered {lr.failover_recovered ? "yes" : "no"}
+            </Typography>
+          )}
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3,minmax(0,1fr))" }, gap: 1.25, mt: 1.5 }}>
           {nodes.map((n) => {
@@ -795,8 +807,13 @@ function BackchannelPanel({ data }) {
           </Typography>
         )}
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-          queued allowlisted requests ({requests.length}; operator review only, never auto-executed)
+          allowlisted requests ({requests.length}; the root request agent executes validated actions automatically)
         </Typography>
+        {agentLast.action && (
+          <Typography variant="caption" component="div" color={agentLast.rc === 0 ? "text.secondary" : "error.main"} sx={{ fontFamily: "monospace" }}>
+            agent last: {agentLast.action} rc {agentLast.rc ?? "?"} · {agentLast.finished || "?"} · queue {agent.queue ?? 0} · results {agent.results ?? 0} · ledger {agent.ledger_rows ?? 0}
+          </Typography>
+        )}
         {requests.slice(-5).map((r, i) => (
           <Typography key={i} variant="caption" component="div" sx={{ fontFamily: "monospace" }}>
             {r.ts || "?"} · {r.node || "?"} · {r.action || "?"} · {r.status || "?"}

@@ -2393,5 +2393,48 @@
       "sudo ./scripts/maintenance/backchannel-failover.py --apply",
       "./scripts/maintenance/backchannel-failover.py --self-test"
     ]
+  },
+  {
+    "id": "priv-agent",
+    "title": "Root request agent for privileged node actions",
+    "where": "host",
+    "purpose": "Allowlisted request queue at /var/lib/ws24: a systemd .path unit runs the root-owned agent, which validates each JSON request, executes a fixed argv template from root-owned copies under /usr/local/sbin, writes a result and ledger row. No password prompts for autonomous paths; one-time sudo is needed only to install the units.",
+    "commands": [
+      "python3 scripts/maintenance/priv-agent.py --status",
+      "python3 scripts/maintenance/priv-agent.py --self-test",
+      "sudo python3 scripts/maintenance/priv-agent.py --install-service",
+      "sudo python3 scripts/maintenance/priv-agent.py --install-peer owner@10.100.0.25"
+    ]
+  },
+  {
+    "id": "priv-request",
+    "title": "Queue a privileged action without a password",
+    "where": "host",
+    "purpose": "Non-root client for the priv-agent: writes one validated request JSON, optionally waits for the result, prints it as text or --json. Replaces sudo in autonomous paths such as the backchannel e2e and the failover proof.",
+    "commands": [
+      "python3 scripts/maintenance/priv-request.py noop",
+      "python3 scripts/maintenance/priv-request.py --json failover_probe primary_iface=wlp5s0",
+      "python3 scripts/maintenance/priv-request.py --self-test"
+    ]
+  },
+  {
+    "id": "pty-record",
+    "title": "Record a terminal session without asciinema",
+    "where": "host",
+    "purpose": "Stdlib pty recorder that writes an asciicast v2 .cast plus a plain .txt transcript; used by run-recorded-operator.py when asciinema is not installed.",
+    "commands": [
+      "python3 scripts/maintenance/pty-record.py --name demo -- bash -lc 'printf hello'",
+      "python3 scripts/maintenance/pty-record.py --self-test"
+    ]
+  },
+  {
+    "id": "check-autonomy",
+    "title": "Reject password prompts in autonomous paths",
+    "where": "container",
+    "purpose": "Lint guard over scripts/: flags getpass, sudo without -n, pkexec, and nmcli writes in scripts that must run unattended. Wired into scripts/lint.sh.",
+    "commands": [
+      "python3 scripts/check-autonomy.py --check",
+      "python3 scripts/check-autonomy.py --self-test"
+    ]
   }
 ]
