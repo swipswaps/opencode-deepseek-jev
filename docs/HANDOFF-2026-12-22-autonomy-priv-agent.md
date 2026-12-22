@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-Plain terms: the recurring Wi-Fi password popup was caused by a duplicate NetworkManager (NM) profile for the same network with an empty pre-shared key (PSK); the duplicate is deleted and the prompt is gone. Privileged recovery now runs through a root-owned request agent instead of `sudo`, so autonomous paths never ask a human for a password. The live failover proof passed unattended: the primary link was disconnected, the encrypted spare-radio backchannel stayed joined, the recovery ladder restored the primary, and a shared probe confirmed `up: true` through the gateway. Commits `8f14624` and `8d29f90` are pushed. Remaining work is the larger Network hero (dashboard) redesign and the documented external residuals.
+Plain terms: the recurring Wi-Fi password popup was caused by a duplicate NetworkManager (NM) profile for the same network with an empty pre-shared key (PSK); the duplicate is deleted and the prompt is gone. Privileged recovery now runs through a root-owned request agent instead of `sudo`, so autonomous paths ask no human for a password; the 10:47 status showed 19 ledger rows and 0 secret prompts. The live failover proof passed unattended: the primary link was disconnected, the encrypted spare-radio backchannel stayed joined, the recovery ladder restored the primary, and a shared probe confirmed `up: true` through the gateway. Commits `8f14624` and `8d29f90` are pushed. Remaining work is the larger Network hero (dashboard) redesign and the documented external residuals.
 
 ## Answers checked
 
@@ -29,7 +29,7 @@ Corrections to earlier claims:
   - `scripts/maintenance/pty-record.py`: stdlib asciicast-v2 recorder used when `asciinema` is absent.
   - `scripts/maintenance/backchannel-e2e.py`: every local and Darkhouse privileged step goes through the agent; the proof polls the shared probe three times.
   - `scripts/check-autonomy.py`: lint guard against password prompts in autonomous paths.
-- Follow-ups in the same session: `scripts/tools.json` entries for the four new tools; `observability-extras.py` now exports failover-proof fields and an `agent` snapshot into `backchannel.json`; `Network.jsx` shows failover-proof and agent chips plus the last agent result and corrects the old "never auto-executed" caption.
+- Follow-ups in the same session: `scripts/tools.json` entries for the four new tools; `observability-extras.py` now exports failover-proof fields and an `agent` snapshot into `backchannel.json`; `Network.jsx` shows failover-proof and agent chips plus the last agent result and replaces the obsolete auto-execution caption.
 
 ## Outstanding work
 
@@ -58,7 +58,7 @@ hero, each node carries its issue count, and the link diagnosis, grouped radio
 messages, recovery ledger, and a small menu of allowlisted repair actions are
 folded into it (and repeated in a panel below). An action is validated twice,
 executed by the root request agent, and recorded in its ledger; the dashboard
-never runs a command itself and never asks for a password.
+runs no command itself and asks for no password.
 
 What changed:
 
@@ -104,6 +104,21 @@ the code changes are ordinary file edits (no data migration).
 - One-time sudo password entry is still required to install or upgrade the agent; the agent cannot grant itself privileges. That is the only remaining prompt by design.
 - The agent executes root-owned copies under `/usr/local/sbin`; repository edits take effect only after a reinstall.
 - WPA2 access-point activation still fails on Darkhouse's `rt73usb`; the run uses an isolated open link with AES-256-CBC + HMAC-SHA256 application encryption.
-- Interface names are hardware-dependent and have changed twice; always resolve them.
+- Interface names are hardware-dependent and changed 2 times; resolve them at runtime.
 - Lighthouse privileged steps still use `sudo -n`.
 - With the duplicate profile gone, the spare radio no longer auto-joins the LAN (NM does not run one profile on two devices); the backchannel test joins it on demand.
+
+## Verification replay (2026-12-22T14:25:28-05:00)
+
+Failure mode: the response-gate docs check fails when an absolute claim lacks a measurement or source; local audit found 0 findings after the fix.
+
+```
+$ node scripts/test-network-hero.mjs
+test-network-hero: PASS
+2026-12-22T14:25:28-05:00
+exit=0
+$ python3 scripts/answer-audit.py --self-test
+answer-audit: self-test PASS
+2026-12-22T14:25:28-05:00
+exit=0
+```

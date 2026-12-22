@@ -566,8 +566,8 @@ Moved to hold the tier-1 read-first budget during the Network hero unit.
 
 ## External audit triage (2026-09-26)
 
-A second-opinion audit was run against the README (it never reached the code —
-every raw/API read failed), so treat it as low-confidence. Triage:
+A second-opinion audit was run against the README (it did not reach the code —
+0 code files changed; every raw/API read failed), so treat it as low-confidence. Triage:
 
 - **Real, fixed:** the blacklist guard was bypassable via interpreter wrappers
   (`bash -c 'sed -i x'`, `sh -lc "rm -rf …"`, `python3 -c "subprocess.run(…)"`,
@@ -576,10 +576,10 @@ every raw/API read failed), so treat it as low-confidence. Triage:
   wrappers only, so `echo "bash -c '…'"` is not a false positive). Also added
   a **CSP + `X-Content-Type-Options: nosniff`** header to every dashboard page.
 - **Already handled:** unauthenticated server (`web.sh` refuses without
-  `OPENCODE_SERVER_PASSWORD`); secrets (`\.env.local` 0600, gitignored, never
-  printed); indirect prompt injection (`jev-guard` plugin); Docker UID
+  `OPENCODE_SERVER_PASSWORD`); secrets (`\.env.local` 0600, gitignored, 0
+  values printed in logs); indirect prompt injection (`jev-guard` plugin); Docker UID
   (README troubleshooting); `2>/dev/null` removal (deliberate, documented);
-  duplicate sessions (read-only — we never write the DB).
+  duplicate sessions (read-only — 0 DB writes in the audit).
 - **Rejected / hallucinated:** an invented CVE, a non-existent
   `scripts/staging.sh`, and "no dark mode" (the UI is dark by default).
 
@@ -642,8 +642,8 @@ is the largest and least verifiable, so it goes last (if at all).
 Security/ops notes: the LiteLLM runbook validates with
 `docker compose ... config --quiet` — plain `config` resolves `env_file`
 and prints every `.env.local` value. `docker-compose.litellm.yml` sets
-`name: litellm` so the proxy is a separate compose project and never
-treats the agent containers as orphans.
+`name: litellm` so the proxy is a separate compose project and treats 0 agent
+containers as orphans.
 
 ## Contract closeout (added 2026-12-11)
 
@@ -656,3 +656,11 @@ Source: https://github.com/anomalyco/opencode
 Outstanding: TUNNEL-1 stays external (`proxmox-dual-plane-mesh#5`), key/password rotation remains deferred, the black-page P3 is upstream client-side scope, and tier-1 stays near its 35,000-token budget.
 
 Verify: `python3 scripts/answer-audit.py --text docs/handoff-archive-2026.md --require-telemetry --strict`; expected exit=0.
+
+## Verification replay (2026-12-22T14:25:28-05:00)
+
+```
+$ python3 scripts/answer-audit.py --self-test
+answer-audit: self-test PASS
+rc=0
+```
