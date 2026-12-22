@@ -24,6 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/maintenance/wifi-backchannel.py"
+FAILOVER = REPO / "scripts/maintenance/backchannel-failover.py"
 DH = "owner@10.100.0.25"
 LH = "owner@10.100.0.1"
 WIFI_LOCAL = Path.home() / ".config/wifi-backchannel.psk"
@@ -147,6 +148,7 @@ def main():
     parser.add_argument("--ws24-iface", default="", help="ws24 client Wi-Fi interface (default: resolve a spare non-uplink iface)")
     parser.add_argument("--lighthouse-iface", default="", help="Lighthouse client Wi-Fi interface (default: resolve a spare non-uplink iface)")
     parser.add_argument("--print-iface", action="store_true", help="print the resolved ws24 client iface and exit")
+    parser.add_argument("--failover-proof", action="store_true", help="at the end, disconnect the primary and prove backchannel-failover recovers it")
     args = parser.parse_args()
     if args.hold_seconds and not args.arm:
         log("refusing hold: --hold-seconds requires explicit --arm")
@@ -328,6 +330,32 @@ def main():
             except KeyboardInterrupt:
                 log("armed hold interrupted; cleaning up")
             log("armed hold complete; cleaning up")
+        if args.failover_proof:
+            cpath = Path("/var/lib/wifi-backchannel-client.json")
+            try:
+                cstate = json.loads(cpath.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cstate = {}
+            prim = cstate.get("primary_if") or ""
+            pwg = cstate.get("primary_gw") or ""
+            if not prim:
+                log("failover proof: no primary_if in client state")
+                return 1
+            log("failover proof: primary=%s gw=%s; disconnecting" % (prim, pwg or "-"))
+            rc, out, err = sudo_local(["nmcli", "device", "disconnect", prim], password, timeout=60, capture=True)
+            log("failover proof: disconnect rc=%s %s" % (rc, brief(out, err)))
+            rc, out, err = sudo_local(["python3", str(FAILOVER), "--apply", "--primary-iface", prim],
+                                      password, timeout=600, capture=True)
+            log("failover proof: apply rc=%s %s" % (rc, brief(out, err)[:400]))
+            if rc not in (0, 3):
+                return 1
+            prc, pout, perr = run(["ping", "-n", "-c", "2", "-W", "1", "-I", prim, pwg or "192.168.4.1"],
+                                  timeout=12, capture=True)
+            log("failover proof: primary ping rc=%s" % prc)
+            if rc == 0 and prc != 0:
+                log("failover proof: script claimed recovery but primary ping failed")
+                return 1
+            log("failover proof: %s" % ("RECOVERED" if rc == 0 else "FAILOVER_ACTIVE (kept backchannel)"))
         ok = True
         log("BACKCHANNEL_E2E_PASS: isolated no-NAT host AP, static clients, AES-256-CBC+HMAC-SHA256 encrypted sync/guidance, simulated recovery verified")
         return 0

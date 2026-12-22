@@ -21,6 +21,7 @@ path), 1 failed (no path), 2 usage.
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -30,10 +31,31 @@ REPO = Path(__file__).resolve().parents[2]
 BC = REPO / "scripts/maintenance/wifi-backchannel.py"
 WD = REPO / "scripts/maintenance/node-net-watchdog.py"
 USB = REPO / "scripts/maintenance/wifi-usb-recover.sh"
-PSK = Path.home() / ".config/wifi-backchannel.psk"
 SSID = "opencode-backchannel"
 ADDRESS = "10.42.78.124/24"
 CHANNEL = "6"
+
+
+def resolve_home(sudo_user, lookup, fallback):
+    if sudo_user and sudo_user != "root":
+        home = lookup(sudo_user)
+        if home:
+            return Path(home)
+    return Path(fallback)
+
+
+def owner_home():
+    def lookup(name):
+        try:
+            import pwd
+            return pwd.getpwnam(name).pw_dir
+        except (KeyError, OSError):
+            return ""
+    return resolve_home(os.environ.get("SUDO_USER") or "", lookup, str(Path.home()))
+
+
+def psk_path():
+    return owner_home() / ".config/wifi-backchannel.psk"
 
 
 def run(argv, timeout=60, capture=True):
@@ -50,33 +72,72 @@ def say(msg):
     print("[failover] " + msg, flush=True)
 
 
-def parse_default(text):
+def parse_defaults(text):
+    rows = []
     for line in (text or "").splitlines():
         parts = line.split()
         if not parts or parts[0] != "default":
             continue
         iface = parts[parts.index("dev") + 1] if "dev" in parts and parts.index("dev") + 1 < len(parts) else ""
         gw = parts[parts.index("via") + 1] if "via" in parts and parts.index("via") + 1 < len(parts) else ""
+        metric = 0
+        if "metric" in parts and parts.index("metric") + 1 < len(parts):
+            try:
+                metric = int(parts[parts.index("metric") + 1])
+            except ValueError:
+                metric = 0
         if iface:
-            return iface, gw
-    return "", ""
+            rows.append({"iface": iface, "gw": gw, "metric": metric})
+    rows.sort(key=lambda r: r["metric"])
+    return rows
+
+
+def default_rows():
+    rc, out, err = run(["ip", "-4", "route", "show", "default"], timeout=5)
+    return parse_defaults(out) if rc == 0 else []
 
 
 def default_route():
-    rc, out, err = run(["ip", "-4", "route", "show", "default"], timeout=5)
-    return parse_default(out) if rc == 0 else ("", "")
+    rows = default_rows()
+    return (rows[0]["iface"], rows[0]["gw"]) if rows else ("", "")
+
+
+def parse_iface_addr(text):
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if "inet" in parts and parts.index("inet") + 1 < len(parts):
+            return parts[parts.index("inet") + 1].split("/")[0]
+    return ""
+
+
+def iface_addr(iface):
+    rc, out, err = run(["ip", "-4", "-o", "addr", "show", "dev", iface], timeout=5)
+    return parse_iface_addr(out) if rc == 0 else ""
 
 
 def gateway_ok(iface, gw):
     if not iface or not gw:
         return False
-    rc, out, err = run(["ping", "-n", "-c", "2", "-i", "0.2", "-W", "1", "-I", iface, gw], timeout=8)
+    bind = iface_addr(iface) or iface
+    rc, out, err = run(["ping", "-n", "-c", "2", "-i", "0.2", "-W", "1", "-I", bind, gw], timeout=8)
     return rc == 0
 
 
-def primary_ok():
+def pick_primary(rows, joined_state, override=""):
+    if override:
+        return override, "", "override"
+    if joined_state and joined_state.get("primary_if"):
+        return joined_state["primary_if"], joined_state.get("primary_gw") or "", "backchannel-state"
+    if rows:
+        return rows[0]["iface"], rows[0]["gw"], "default-route"
+    return "", "", "unknown"
+
+
+def recovered_now(primary_iface):
     iface, gw = default_route()
-    return iface, gw, bool(iface) and gateway_ok(iface, gw)
+    if primary_iface:
+        return iface == primary_iface and gateway_ok(iface, gw)
+    return bool(iface) and gateway_ok(iface, gw)
 
 
 def spare_iface():
@@ -151,9 +212,20 @@ def self_test():
             print("FAIL " + name)
             fails += 1
 
-    check("parse default route", parse_default(
-        "default via 192.168.4.1 dev wlp5s0 proto dhcp metric 50\n") == ("wlp5s0", "192.168.4.1"))
-    check("parse no default", parse_default("192.168.4.0/24 dev wlp5s0\n") == ("", ""))
+    rows = parse_defaults("default via 192.168.4.1 dev wlp0s16f0u2 metric 100\n"
+                          "default via 192.168.4.1 dev wlp5s0 metric 50\n")
+    check("parse default routes ordered",
+          [(r["iface"], r["metric"]) for r in rows] == [("wlp5s0", 50), ("wlp0s16f0u2", 100)])
+    check("parse no default", parse_defaults("192.168.4.0/24 dev wlp5s0\n") == [])
+    check("parse iface address",
+          parse_iface_addr("3: wlp5s0    inet 192.168.4.21/22 brd 192.168.7.255 scope global") == "192.168.4.21")
+    check("pick primary lowest metric", pick_primary(rows, {}) == ("wlp5s0", "192.168.4.1", "default-route"))
+    check("pick primary from backchannel state",
+          pick_primary(rows, {"primary_if": "wlpX", "primary_gw": "g"}) == ("wlpX", "g", "backchannel-state"))
+    check("pick primary override", pick_primary(rows, {"primary_if": "wlpX"}, "wlpY")[0] == "wlpY")
+    check("owner home under sudo", resolve_home("owner", lambda n: "/home/owner", "/root") == Path("/home/owner"))
+    check("owner home for root", resolve_home("root", lambda n: "/home/root", "/root") == Path("/root"))
+    check("owner home fallback", resolve_home("", lambda n: "", "/root") == Path("/root"))
     names = [s[0] for s in ladder("wlp5s0", True)]
     check("ladder order usb", names == ["nmcli-connect", "watchdog-recover", "usb-recover", "rfkill-unblock"])
     names = [s[0] for s in ladder("", False)]
@@ -163,11 +235,14 @@ def self_test():
 
 
 def main():
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--simulate-primary-down", action="store_true")
+    ap.add_argument("--primary-iface", default="")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -178,13 +253,17 @@ def main():
         say("refusing --simulate-primary-down with a real --apply")
         return 2
 
-    iface, gw, up = primary_ok()
-    if args.simulate_primary_down:
-        up, reason = False, " (simulated)"
-    else:
-        reason = ""
     st = bc_status()
-    joined = bool(st.get("client_state"))
+    client = st.get("client_state") or {}
+    joined = bool(client)
+    iface, gw, source = pick_primary(default_rows(), client, args.primary_iface)
+    if joined and iface and iface == client.get("iface"):
+        iface, gw, source = "", "", "backchannel-only"
+    up = bool(iface) and gateway_ok(iface, gw)
+    if args.simulate_primary_down:
+        up, reason = False, " (simulated, source=%s)" % source
+    else:
+        reason = " (source=%s)" % source
     spare = spare_iface()
     show_plan(iface, gw, up, spare, joined, reason)
     if args.plan:
@@ -205,12 +284,13 @@ def main():
         say("BLOCKED: no spare Wi-Fi radio")
         return 1
     if not joined:
-        if not PSK.is_file():
-            say("BLOCKED: missing %s (run the backchannel e2e once to create keys)" % PSK)
+        psk = psk_path()
+        if not psk.is_file():
+            say("BLOCKED: missing %s (run the backchannel e2e once to create keys)" % psk)
             return 1
         rc, out, err = run([sys.executable, BC, "--join", "--iface", spare, "--ssid", SSID,
                             "--address", ADDRESS, "--channel", CHANNEL,
-                            "--wifi-psk-file", PSK, "--allow-open-link"], timeout=150)
+                            "--wifi-psk-file", psk, "--allow-open-link"], timeout=150)
         say("backchannel join rc=%s %s" % (rc, (err or out).strip().splitlines()[-1][:160] if (err or out).strip() else ""))
         ledger("backchannel/join", "ok" if rc == 0 else "fail", "iface=" + spare)
         if rc != 0:
@@ -221,7 +301,7 @@ def main():
         say("%-18s rc=%s" % (name, rc))
         ledger("primary/" + name, "ok" if rc == 0 else "fail", "rc=%s" % rc)
         for _ in range(3):
-            if gateway_ok(*default_route()):
+            if recovered_now(iface):
                 recovered = True
                 break
             time.sleep(2)
