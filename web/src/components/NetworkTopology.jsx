@@ -17,6 +17,7 @@ import {
 } from "@mui/material";
 import { useD3 } from "../d3Loader.js";
 import { useNetworkLive, liveKey, refreshNetworkLive } from "../useNetworkLive.js";
+import { linkSymptoms } from "../networkDiagnosis.js";
 import "../network.css";
 
 function fmtNum(v, digits = 1) {
@@ -84,7 +85,7 @@ function toneForLevels(levels) {
   return "success";
 }
 
-function buildGraph(data, live, history, lens) {
+function buildGraph(data, live, history, lens, backchannel) {
   const settings = Object.fromEntries((data?.settings || []).map((s) => [s.key, s.value]));
   const topology = data?.topology;
   const localMeshIp = topology?.local_mesh_ip || "";
@@ -100,6 +101,25 @@ function buildGraph(data, live, history, lens) {
   for (const dev of data?.devices || []) {
     if (dev.iface) devByIface[dev.iface] = dev;
   }
+  const diagByIface = {};
+  for (const link of (Array.isArray(backchannel?.links) ? backchannel.links : [])) {
+    if (link?.iface && (!link.node || link.node === "ws24")) diagByIface[link.iface] = link;
+  }
+  const bcMessages = backchannel?.link_messages?.ws24 || {};
+  const msgSummary = (kind) => {
+    const group = bcMessages[kind] || {};
+    const items = Array.isArray(group.items) ? group.items : [];
+    return { available: group.available, total: group.total ?? items.length,
+             errors: items.filter((item) => item.severity === "error").length,
+             items };
+  };
+  const kernelMsgs = msgSummary("kernel");
+  const wpaMsgs = msgSummary("supplicant");
+  const recovery = backchannel?.recovery || {};
+  const agent = backchannel?.agent || {};
+  const agentLast = agent.last_result || {};
+  const ledgerTail = Array.isArray(recovery.ledger_tail) ? recovery.ledger_tail : [];
+  const LEVEL_MAP = { blocker: "blocker", bottleneck: "bottleneck", warning: "diagnostic", info: "policy" };
   const issues = [];
   let seq = 0;
   const addIssue = (level, nodeId, iface, title, evidence, solution) => {
@@ -212,6 +232,18 @@ function buildGraph(data, live, history, lens) {
       }
     }
 
+    const diag = diagByIface[name] || null;
+    if (diag) {
+      for (const [level, text] of linkSymptoms(diag)) {
+        const mapped = LEVEL_MAP[level];
+        if (!mapped || mapped === "policy") continue;
+        note(mapped, `Link: ${text}`,
+          `${name}${diag.ssid ? ` · ${diag.ssid}` : ""} · ${diag.source || "collector"}`,
+          mapped === "blocker"
+            ? "A radio carrying (or meant to carry) traffic is down. Check USB authorization, the stored profile, and the recovery policy; use the allowlisted controls."
+            : "Diagnostic evidence from the link collector; confirm with the driver/station counters and the recovery policy.");
+      }
+    }
     const tone = toneForLevels(levels);
     const edgeLens = lens === "health"
       ? (connected ? (gwUp ? "associated" : "gw down") : "disconnected")
@@ -259,6 +291,24 @@ function buildGraph(data, live, history, lens) {
       ["last action", dev?.last_action || "—"],
       ["last error", dev?.last_error || "—"],
     ];
+    if (diag) {
+      details.push(
+        ["driver", diag.driver || "—"],
+        ["firmware", diag.firmware || "—"],
+        ["USB", diag.usb_id && diag.usb_id !== ":" ? `${diag.usb_id} · auth ${diag.usb_authorized ?? "?"} · ${diag.usb_speed ?? "?"} Mbps` : "not USB"],
+        ["DHCP address", diag.addr || "—"],
+        ["gateway / metric", `${diag.gateway || "—"} / ${diag.route_metric ?? "—"}`],
+        ["retry ratio", diag.retry_ratio != null ? `${(diag.retry_ratio * 100).toFixed(1)}% (${diag.tx_retries ?? "?"} retries)` : "—"],
+        ["tx/rx errors", `${diag.tx_errors ?? "—"} / ${diag.rx_errors ?? "—"}`],
+        ["tx/rx dropped", `${diag.tx_dropped ?? "—"} / ${diag.rx_dropped ?? "—"}`],
+        ["NM state", diag.nm_state || "—"],
+      );
+      tooltipLines.push(
+        `driver ${diag.driver || "?"} · fw ${diag.firmware || "?"}${diag.usb_id && diag.usb_id !== ":" ? ` · usb ${diag.usb_id} auth ${diag.usb_authorized ?? "?"}` : ""}`,
+        `DHCP ${diag.addr || "?"} · gw ${diag.gateway || "?"} · metric ${diag.route_metric ?? "?"}`,
+        `retry ratio ${diag.retry_ratio != null ? (diag.retry_ratio * 100).toFixed(1) + "%" : "?"} · errors tx/rx ${diag.tx_errors ?? "?"}/${diag.rx_errors ?? "?"}`,
+      );
+    }
     const methodCount = String(dev?.recover_methods || "connect").split(",").filter(Boolean).length;
     const capVal = Number(dev?.rate_max_mbps || 0);
     const policyLine = dev
@@ -297,6 +347,13 @@ function buildGraph(data, live, history, lens) {
   }
   const ioStallCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "io-stall")?.count);
   const wifiDownCount = numberOrNull((data?.event_counts || []).find((c) => c.kind === "wifi-down")?.count);
+  for (const [label, summary] of (([["Kernel", kernelMsgs], ["Supplicant", wpaMsgs]]))) {
+    if (!summary.errors) continue;
+    hostLevels.push("bottleneck");
+    addIssue("bottleneck", "host", "", `${label} radio errors`,
+      `${summary.errors} error message${summary.errors === 1 ? "" : "s"} of ${summary.total} grouped`,
+      `Read the grouped messages in the hero ("Radio messages") or run journalctl; a driver reset can drop the link, and the recovery timer reconnects it.`);
+  }
   const hostRustdesk = rustdeskInfo(localRustdesk, localMeshIp);
   const host = {
     id: "host", kind: "host", title: live?.host || "local host",
@@ -310,6 +367,7 @@ function buildGraph(data, live, history, lens) {
       `mem avail ${fmtNum((hostMetrics.mem_avail_kb || 0) / 1048576, 2)} GB · D-state ${hostMetrics.dstate ?? "—"}`,
       `interfaces ${connectedCount}/${names.length} online`,
       `RustDesk ${hostRustdesk.address || "—"} · ${hostRustdesk.label}${hostRustdesk.version ? ` · v${hostRustdesk.version}` : ""}`,
+      `kernel messages ${kernelMsgs.total} (${kernelMsgs.errors} error) · supplicant ${wpaMsgs.total} (${wpaMsgs.errors} error)`,
     ],
     details: [
       ["host", live?.host || "—"],
@@ -325,7 +383,39 @@ function buildGraph(data, live, history, lens) {
       ["swap used", `${fmtNum(Number(hostMetrics.swap_used_kb || 0) / 1048576, 2)} GB`],
       ["D-state processes", String(hostMetrics.dstate ?? "—")],
       ["historical events", `wifi-down ${wifiDownCount ?? "—"} · io-stall ${ioStallCount ?? "—"}`],
+      ["kernel messages", `${kernelMsgs.total} total · ${kernelMsgs.errors} error${kernelMsgs.available === false ? " · journal unavailable" : ""}`],
+      ["supplicant messages", `${wpaMsgs.total} total · ${wpaMsgs.errors} error${wpaMsgs.available === false ? " · journal unavailable" : ""}`],
+      ["grouped kernel", (kernelMsgs.items[0]?.message || "—").slice(0, 90)],
     ],
+  };
+
+  const recoveryLevels = [];
+  if (agentLast.rc != null && agentLast.rc !== 0) recoveryLevels.push("bottleneck");
+  const recoveryTone = recoveryLevels.length ? "warning"
+    : agent.unit_active === "active" ? "success" : "info";
+  const recoveryNode = {
+    id: "recovery", kind: "recovery", title: "ws24-priv-agent",
+    subtitle: `${agent.unit_active || "unknown"} · queue ${agent.queue ?? 0} · results ${agent.results ?? 0}`,
+    meta: agentLast.action ? `last ${agentLast.action} rc ${agentLast.rc}` : "awaiting first action",
+    tone: recoveryTone, levels: recoveryLevels, spark: [],
+    tooltipLines: [
+      `root request agent · ${agent.unit_active || "unknown"}`,
+      `queue ${agent.queue ?? 0} · results ${agent.results ?? 0} · ledger ${recovery.ledger_rows ?? 0} rows`,
+      `last ${agentLast.action || "none"} rc ${agentLast.rc ?? "?"} · ${agentLast.finished || "?"}`,
+      "controls below: allowlisted actions with typed confirmation",
+    ],
+    details: [
+      ["unit", "ws24-priv-agent.path"],
+      ["state", agent.unit_active || "unknown"],
+      ["queue", String(agent.queue ?? 0)],
+      ["results", String(agent.results ?? 0)],
+      ["ledger rows", String(recovery.ledger_rows ?? 0)],
+      ["last action", agentLast.action || "—"],
+      ["last rc", String(agentLast.rc ?? "—")],
+      ["last finished", agentLast.finished || "—"],
+      ["ledger tail", ledgerTail.slice(-3).map((row) => `${row.action || "?"} rc ${row.rc ?? "?"}`).join(" · ") || "—"],
+    ],
+    policy: null, policyLine: "",
   };
 
   const ssid = ifaceNodes.map((n) => n.liveItem?.ssid).find(Boolean) || settings["wifi.ssid"] || "Wi-Fi";
@@ -521,6 +611,7 @@ function buildGraph(data, live, history, lens) {
   for (const issue of issues) counts[issue.level] = (counts[issue.level] || 0) + 1;
   return {
     lens, names, host, ap, gateway, mesh, meshProbed, meshUp, meshDown, meshRtt,
+    recovery: recoveryNode,
     interfaces: ifaceNodes, issues, counts, peerGroups, connectedCount, gatewayDown, gatewayRtt, liveAvailable: Boolean(live?.available),
     liveError: live?.error || null, liveAge: live?.age_ms ?? null,
   };
@@ -569,7 +660,11 @@ function layoutGraph(graph, compact) {
     cursor += gwH + 38;
     if (graph.mesh) {
       add(graph.mesh, (width - meshW) / 2, cursor, meshW, meshH);
-      cursor += meshH;
+      cursor += meshH + 30;
+    }
+    if (graph.recovery) {
+      add(graph.recovery, (width - gwW) / 2, cursor, gwW, gwH);
+      cursor += gwH;
     }
     height = Math.max(height, cursor + 26);
   } else {
@@ -587,6 +682,7 @@ function layoutGraph(graph, compact) {
     const meshH = 70;
     const mid = height / 2;
     add(graph.host, 18, mid - hostH / 2, hostW, hostH);
+    if (graph.recovery) add(graph.recovery, 18, mid + 52, hostW, hostH);
     add(graph.ap, 432, mid - apH / 2, apW, apH);
     add(graph.gateway, 606, mid - gwH / 2, gwW, gwH);
     if (graph.mesh) add(graph.mesh, 780, mid - meshH / 2, meshW, meshH);
@@ -653,6 +749,11 @@ function layoutGraph(graph, compact) {
     const role = dev ? `${dev.role || "radio"} ${dev.metric ?? ""}`.trim() : "radio";
     addEdge("host", iface.id, `${role}${cap}`, iface.tone, Boolean(iface.connected));
     addEdge(iface.id, "ap", iface.edgeLens, iface.tone, Boolean(iface.connected));
+  }
+  if (graph.recovery) {
+    addEdge("host", "recovery",
+      graph.recovery.meta || "controls", graph.recovery.tone,
+      graph.recovery.levels.length === 0);
   }
   addEdge("ap", "gateway",
     graph.gatewayDown ? "gateway down" : (graph.gatewayRtt != null ? `RTT ${fmtNum(graph.gatewayRtt, 1)} ms` : "gateway"),
@@ -732,7 +833,7 @@ function sparkPoints(node) {
   return nums.map((v, idx) => `${(x0 + (idx / (nums.length - 1)) * w).toFixed(1)},${(y0 + h - ((v - min) / span) * h).toFixed(1)}`).join(" ");
 }
 
-export default function NetworkTopology({ data }) {
+export default function NetworkTopology({ data, backchannel }) {
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
   const { live, history, attempted } = useNetworkLive();
@@ -765,8 +866,8 @@ export default function NetworkTopology({ data }) {
   const initializedRef = useRef(false);
 
   const graph = useMemo(
-    () => buildGraph(data, live, history, lens),
-    [data, live, history, lens],
+    () => buildGraph(data, live, history, lens, backchannel),
+    [data, live, history, lens, backchannel],
   );
   const layout = useMemo(() => layoutGraph(graph, isCompact), [graph, isCompact]);
   const filteredIssues = useMemo(() => {
@@ -915,7 +1016,7 @@ export default function NetworkTopology({ data }) {
   const selectedTone = selectedNode ? selectedNode.tone : "success";
 
   return (
-    <Card sx={{ mb: 2, overflow: "hidden" }}>
+    <Card id="network-topology" sx={{ mb: 2, overflow: "hidden" }}>
       <CardContent sx={{ p: { xs: 1.5, md: 2 }, "&:last-child": { pb: { xs: 1.5, md: 2 } } }}>
         <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", md: "center" }} spacing={1}>
           <Box sx={{ minWidth: 0 }}>
@@ -1106,8 +1207,16 @@ export default function NetworkTopology({ data }) {
                         </text>
                         <text x={10} y={51} fontSize={10.5}
                           fill={node.tone === "success" ? theme.palette.text.primary : color}>
-                          {shortText(node.meta, 34)}
+                          {shortText(node.meta, 30)}
                         </text>
+                        {node.levels?.length > 0 && (
+                          <>
+                            <rect x={node.w - 32} y={7} width={25} height={15} rx={7.5} fill={color} opacity={0.16} />
+                            <text x={node.w - 19.5} y={18.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={color}>
+                              {node.levels.length}
+                            </text>
+                          </>
+                        )}
                         {points && (
                           <polyline points={points} fill="none" stroke={color} strokeWidth={1.4}
                             strokeLinejoin="round" />
@@ -1178,6 +1287,10 @@ export default function NetworkTopology({ data }) {
                       </Stack>
                     </>
                   )}
+                  <Button size="small" variant="outlined" sx={{ mt: 1, minHeight: 44 }}
+                    onClick={() => document.getElementById("network-controls")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                    Open controls
+                  </Button>
                 </>
               ) : (
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>

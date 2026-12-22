@@ -53,11 +53,12 @@ Corrections to earlier claims:
 
 ## Session update - Network hero unit (2026-12-22 12:0x-12:3x EST)
 
-Plain terms: the Network tab now opens with a diagnosis hero that explains what
-is wrong with each radio in plain chips, shows the recovery ledger, and offers a
-small menu of allowlisted repair actions. An action is validated twice, executed
-by the root request agent, and recorded in its ledger; the dashboard never runs
-a command itself and never asks for a password.
+Plain terms: the Network view is now diagram-first. The connection map is the
+hero, each node carries its issue count, and the link diagnosis, grouped radio
+messages, recovery ledger, and a small menu of allowlisted repair actions are
+folded into it (and repeated in a panel below). An action is validated twice,
+executed by the root request agent, and recorded in its ledger; the dashboard
+never runs a command itself and never asks for a password.
 
 What changed:
 

@@ -43,26 +43,30 @@ previous step exposed:
 
 ### Where we are
 
-The hero is live at `:5099/app/#network`. It is a real browser capture of
-the running dashboard (Playwright Chromium, 1280 px):
+The Network view at `:5099/app/#network` is diagram-first: the connection map
+is the hero, and the link-diagnosis, symptom, and control evidence is folded
+into it. Real browser capture of the running dashboard (Playwright Chromium,
+1280 px):
 
-![Network hero - link diagnosis, per-radio symptoms, radio messages, recovery ledger, and allowlisted controls](docs/evidence/network-hero-2026-12-22-desktop.webp)
+![Network diagram hero - per-node issue badges, a recovery/controls node, granular link diagnosis in the focus panel, and the grouped blockers list](docs/evidence/network-diagram-2026-12-22-desktop.webp)
 
-The same hero on a 390 px phone viewport (no horizontal overflow):
+The detailed diagnosis and allowlisted control panel below the diagram:
 
-![Network hero on mobile](docs/evidence/network-hero-2026-12-22-mobile.webp)
+![Link diagnosis and allowlisted controls](docs/evidence/network-hero-2026-12-22-desktop.webp)
 
-What the hero shows:
+What the view shows:
 
-- **Verdict and counts** from the link symptoms: blockers, bottlenecks,
-  snapshot age, agent state, and failover-proof state.
-- **Tiles:** primary link (driver, signal, route metric, live RTT), radios up,
-  recovery (agent unit, last action and result, ledger rows), and pressure and
-  messages.
-- **Per-radio symptoms:** driver, firmware, USB id and authorization, SSID,
-  DHCP address, gateway, route metric, signal, retries and retry ratio,
-  transmit/receive errors and drops, and power save, each as a colored chip
-  with its level named (`blocker`, `bottleneck`, `warning`, `info`).
+- **Diagram hero:** host → radios → access point → gateway → mesh, plus a
+  `ws24-priv-agent` recovery node. Every node carries an issue-count badge;
+  the Focus panel exposes driver, firmware, USB id/authorization, DHCP
+  address, gateway and route metric, retry ratio, transmit/receive errors and
+  drops, NetworkManager state, the node's issue list, and an Open controls
+  button.
+- **Link diagnosis panel:** verdict and counts (blockers, bottlenecks,
+  snapshot age, agent state, failover-proof state) and tiles for primary
+  link, radios up, recovery, and pressure/messages.
+- **Per-radio symptoms:** each as a colored chip with its level named
+  (`blocker`, `bottleneck`, `warning`, `info`).
 - **Radio messages:** grouped kernel and supplicant warnings per node.
 - **Recovery ledger:** the last agent actions with exit code and duration.
 - **Controls:** one allowlisted action (`noop`, backchannel status, failover

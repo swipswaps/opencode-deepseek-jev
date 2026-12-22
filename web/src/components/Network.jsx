@@ -1293,8 +1293,8 @@ export default function Network() {
         </Stack>
       </Stack>
 
+      <NetworkTopology data={data} backchannel={backchannel} />
       <NetworkHero data={data} backchannel={backchannel} />
-      <NetworkTopology data={data} />
       <MeshNodesPanel data={data} />
       <RustDeskPanel data={data} />
       <BackchannelPanel data={backchannel} />

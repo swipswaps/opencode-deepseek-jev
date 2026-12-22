@@ -271,6 +271,7 @@ export default function NetworkHero({ data, backchannel }) {
 
         <Divider sx={{ my: 1.75 }} />
 
+        <Box id="network-controls" sx={{ scrollMarginTop: 80 }}>
         <Typography component="h3" variant="h6">Queue an allowlisted action</Typography>
         <Typography variant="caption" color="text.secondary" component="div">
           The dashboard validates and queues it; a host path unit forwards it to ws24-priv-agent, which executes a fixed argv template and appends a ledger row. No shell, no password prompt.
@@ -316,6 +317,7 @@ export default function NetworkHero({ data, backchannel }) {
           </Stack>
         </Box>
         {postMsg && <Typography variant="caption" component="div" sx={{ mt: 1 }} color={postMsg.startsWith("Queue failed") ? "error.main" : "text.secondary"}>{postMsg}</Typography>}
+        </Box>
         {data?.devices?.length ? (
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.25, overflowWrap: "anywhere" }}>
             Device-manager policy rows: {data.devices.map((dev) => `${dev.iface || dev.permanent_mac}=metric ${dev.metric ?? "?"}${Number(dev.enabled) === 0 ? " disabled" : ""}${dev.recover_methods ? ` [${dev.recover_methods}]` : ""}`).join(" · ")}

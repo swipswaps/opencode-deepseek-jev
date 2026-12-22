@@ -161,6 +161,13 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
                 errors.append("network: Queue action is enabled without typed confirmation")
             if page.get_by_label("Typed confirmation").count() == 0:
                 errors.append("network: missing typed confirmation field")
+            order = page.evaluate("""() => {
+                const hs = [...document.querySelectorAll('h2, h3')].map((h) => h.textContent || '');
+                return [hs.findIndex((t) => t.includes('Connection map')),
+                        hs.findIndex((t) => t.includes('Link diagnosis'))];
+            }""")
+            if not (order[0] >= 0 and order[1] >= 0 and order[0] < order[1]):
+                errors.append("network: Connection map is not above Link diagnosis (%r)" % order)
             if page.locator("g.net-node").count() < 3:
                 errors.append("network: connection map nodes missing")
             else:
@@ -168,6 +175,13 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
                 page.wait_for_timeout(150)
                 if page.locator('g.net-node[data-selected="true"]').count() == 0:
                     errors.append("network: clicking a connection-map node did not select it")
+            if page.locator('g.net-node[data-id="recovery"]').count() == 0:
+                errors.append("network: recovery/controls node missing from the diagram")
+            else:
+                page.evaluate("() => document.querySelector('g.net-node[data-id=\\'recovery\\']')?.dispatchEvent(new MouseEvent('click', {bubbles: true}))")
+                page.wait_for_timeout(150)
+                if page.locator("h3").filter(has_text="ws24-priv-agent").count() == 0:
+                    errors.append("network: selecting the recovery node did not open its focus panel")
             header = page.locator("#network-section-timeline-header")
             if header.count() == 0:
                 errors.append("network: timeline collapsible header missing")
