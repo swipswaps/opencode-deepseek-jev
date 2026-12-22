@@ -112,6 +112,31 @@ Fresh Playwright screenshots from the audited build:
 
 ![n8n automation: theme-aware status chips with WCAG AA contrast](docs/evidence/ux-n8n-2026-12-22-desktop.webp)
 
+### Radio best-practices database — 2026-12-22
+
+`scripts/radio-best-practices.py` stores cited Wi-Fi/RF practices, measured
+lessons (including the rejected b43 H1 coexistence experiment), rules, read-only
+fix plans, and before/after deltas in a separate
+`data/observability/radio-best-practices.db`. Baseline evaluation of nine
+current observations found three high, two medium, and one info finding:
+Lighthouse b43 beacon loss/retry degradation, beacon loss on the Lighthouse
+zd1211rw link, stale backchannel guidance, and legacy-driver risk. See
+[`docs/RADIO-BEST-PRACTICES.md`](docs/RADIO-BEST-PRACTICES.md) for usage,
+schema, rules, and the no-auto-apply fix policy.
+
+### Choices guide — 2026-12-22
+
+`scripts/choices-guide.py` provides a reusable full-disclosure terminal
+walkthrough over all pending choices in `scripts/choices.json`: Lighthouse
+accounts-daemon, Darkhouse fullscreen, Fedora 43 worktrees, GitGuardian
+closure, backchannel live e2e, and the other operator decisions. It prints the
+recommendation, every option, risks, exact commands, preconditions, blocked
+reasons, and verification, but **never runs action or verify commands**; it
+only probes read-only preconditions and persists answers/progress/manual
+verification exit codes in `data/observability/choices-guide.json`, plus the
+manual `choice-gate.py --apply` sync command. See
+[`docs/CHOICES-GUIDE.md`](docs/CHOICES-GUIDE.md).
+
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
 > **Canonical starting point.** Latest durable handoff:

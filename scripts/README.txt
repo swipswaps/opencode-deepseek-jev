@@ -2319,3 +2319,9 @@ Catalog backfill — 2026-12-18
   maintenance/usb-uas-guard.py          fix JMS578 root-disk UAS via kernel/modprobe quirks and blacklist unused wl module (--plan/--apply/--self-test; root apply + reboot).
   maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
   maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).
+
+Catalog backfill — 2026-12-22
+-----------------------------
+
+  radio-best-practices.py       SQLite-backed cited Wi-Fi/RF practices, measured lessons, data rules, read-only fix plans, and before/after evaluation deltas (--init/--import/--evaluate/--report/--fix-plan/--compare/--record-fix/--practices/--lessons/--self-test).
+  choices-guide.py              Full-disclosure interactive guide over scripts/choices.json: never runs action/verify commands, probes read-only preconditions only, persists answers/progress/manual verify exit codes and prints choice-gate sync command (--list/--choice/--interactive/--answer/--record-exit/--self-test).

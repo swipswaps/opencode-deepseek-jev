@@ -574,6 +574,20 @@
     ]
   },
   {
+    "id": "radio-best-practices",
+    "title": "Evidence-backed Wi-Fi best practices, rules, fix plans, and before/after deltas",
+    "where": "host",
+    "purpose": "Separate SQLite store (data/observability/radio-best-practices.db) with cited practices, measured lessons (including rejected b43 H1 tuning), data rules, fix proposals, and evaluation comparisons. Imports backchannel.json, mesh-soak-report.json, and wifi-link-forensics JSON; --fix-plan only prints read-only plans and manual apply/rollback commands and never changes radio state; --record-fix stores measured delta/outcome. Exit 0 ok, 1 no data/failure, 2 usage.",
+    "commands": [
+      "python3 scripts/radio-best-practices.py --self-test",
+      "python3 scripts/radio-best-practices.py --import data/observability/backchannel.json data/observability/mesh-soak-report.json --evaluate --report",
+      "python3 scripts/radio-best-practices.py --fix-plan",
+      "python3 scripts/radio-best-practices.py --compare 1 2 --json",
+      "python3 scripts/radio-best-practices.py --practices",
+      "python3 scripts/radio-best-practices.py --lessons"
+    ]
+  },
+  {
     "id": "accton-recover",
     "title": "Lighthouse Accton reconnect and USB recovery",
     "where": "lighthouse",
@@ -1731,6 +1745,20 @@
       "./scripts/choice-gate.py --apply browser-tabs=open-tabs",
       "./scripts/choice-gate.py --auto",
       "./scripts/choice-gate.py --self-test"
+    ]
+  },
+  {
+    "id": "choices-guide",
+    "title": "Full-disclosure interactive guide for pending operator choices",
+    "where": "host",
+    "purpose": "Walks scripts/choices.json one decision at a time (Lighthouse accounts-daemon, Darkhouse fullscreen, Fedora 43 worktrees, GitGuardian closure, backchannel live e2e, and future choices) with full disclosure of why, every option, exact commands, risks, preconditions, blocked reasons, verification, and recommendation. Never runs action or verify commands; only probed read-only preconditions and records answers/progress/manual verify exit codes in data/observability/choices-guide.json, printing the exact choice-gate sync command. Exit 0 ok/quit, 1 blocked/failed verify, 2 usage/config.",
+    "commands": [
+      "python3 scripts/choices-guide.py --self-test",
+      "python3 scripts/choices-guide.py --list",
+      "python3 scripts/choices-guide.py --interactive",
+      "python3 scripts/choices-guide.py --choice gitguardian-closure",
+      "python3 scripts/choices-guide.py --answer lighthouse-accounts-daemon=diagnose --note \"read-only evidence first\"",
+      "python3 scripts/choices-guide.py --record-exit lighthouse-accounts-daemon=0"
     ]
   },
   {
