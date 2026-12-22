@@ -33,7 +33,9 @@ Corrections to earlier claims:
 
 ## Outstanding work
 
-1. **Network hero (U3 continuation).** The panel now shows proof and agent state; the larger granular diagnosis, controls, and overrides for `:5099/app/#network` remain.
+1. ~~**Network hero (U3 continuation).**~~ Done 2026-12-22: granular link
+   diagnosis, recovery ledger, and allowlisted controls are live on
+   `:5099/app/#network` (see the session update below).
 2. **External closure (human):** GitGuardian incident `43442536` dismissal or approved PR history rewrite; Lighthouse `accounts-daemon` decision; Darkhouse fullscreen recurrence; two Fedora 43 worktrees recoverable from the disconnected disk.
 
 ## Rollback
@@ -48,6 +50,53 @@ Corrections to earlier claims:
 - Objective: finish the Network hero with granular connection symptoms, recovery data, bottleneck flags, and controls.
 - Deliverable: `Network.jsx` hero with live probe and controls, backed by `observability-extras.py` fields, with tests.
 - Evidence: `./scripts/lint.sh`; `./scripts/test-hygiene.sh`; `npm run build` in `web/`; a live browser check of `:5099/app/#network`.
+
+## Session update - Network hero unit (2026-12-22 12:0x-12:3x EST)
+
+Plain terms: the Network tab now opens with a diagnosis hero that explains what
+is wrong with each radio in plain chips, shows the recovery ledger, and offers a
+small menu of allowlisted repair actions. An action is validated twice, executed
+by the root request agent, and recorded in its ledger; the dashboard never runs
+a command itself and never asks for a password.
+
+What changed:
+
+- `scripts/maintenance/observability-extras.py`: new `links` records per node
+  (driver, firmware, USB id/authorized/speed, signal and bitrates, retry ratio,
+  tx/rx errors and drops, DHCP address, gateway, route metric, NM/supplicant
+  state), `routes`, `link_messages` (kernel + supplicant warnings grouped), and
+  `recovery` (agent ledger tail). New parser self-tests.
+- `scripts/dashboard.mjs`: `GET`/`POST /api/network/request`; the action spec
+  lives in `scripts/network-actions.json`; typed confirmation, strict argument
+  patterns, a 0600 request file, 409 while one is pending, and a
+  `NETWORK_REQUEST_DIR` override used by the gate.
+- `scripts/maintenance/network-request-apply.py` +
+  `scripts/network-request-install.sh`: a systemd user path unit forwards the
+  request to `ws24-priv-agent` via `priv-request`, writes the result JSON, and
+  removes the request. No sudo.
+- `web/src/components/NetworkHero.jsx` + `web/src/networkDiagnosis.js`: hero
+  tiles, per-link symptom chips, message list, recovery ledger, and the control
+  form; the pure logic is tested by `scripts/test-network-hero.mjs`.
+
+Evidence:
+
+- `./scripts/harness.sh`: 5 gates passed, 0 failed (lint 560/0, test-hygiene
+  141/0, test-patterns, check-placeholders, test-dashboard).
+- `npm run build` in `web/`: success.
+- Live control proof: `GET /api/network/request` lists 7 actions; a POST with a
+  wrong confirmation returns 400; a noop POST returned 200, the user path unit
+  ran the applier, the agent appended a ledger row, and the result came back
+  `rc=0` in 0.9 s. Installed unit: `opencode-network-apply.path` (active).
+- Browser render check: `test-app-playwright.py --route network` PASS on
+  desktop and mobile (overflow 0px; nav checks pass) against
+  `https://localhost:5099/app/#network`; screenshots
+  `logs/ux-closeout/network-1280.png` and `network-390.png`. The bundled
+  Playwright Chromium was used because `google-chrome-stable` is not installed
+  on this host (the only deviation from the ux-verify skill's channel='chrome'
+  rule). Ledger row `ux-verify-network-hero-20261222T1737Z`.
+
+Rollback for this unit: `./scripts/network-request-install.sh --uninstall`;
+the code changes are ordinary file edits (no data migration).
 
 ## Caveats
 

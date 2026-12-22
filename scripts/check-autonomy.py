@@ -26,6 +26,7 @@ AUTONOMOUS = (
     "scripts/maintenance/backchannel-e2e.py",
     "scripts/maintenance/backchannel-failover.py",
     "scripts/maintenance/priv-request.py",
+    "scripts/maintenance/network-request-apply.py",
     "scripts/maintenance/issue-autorecover.py",
     "scripts/maintenance/host-autoheal.py",
     "scripts/maintenance/observability-cycle.py",

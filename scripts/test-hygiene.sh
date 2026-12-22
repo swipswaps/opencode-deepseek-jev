@@ -298,7 +298,7 @@ PY
     done
 
     local maint_tool
-    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record; do
+    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record network-request-apply; do
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/maintenance/$maint_tool.py" --self-test > "$work/${maint_tool}_st.txt" 2>&1; then
             ok "$maint_tool: self-test"
         else
@@ -383,6 +383,17 @@ PY
         fi
     else
         bad 'permission-memory-self-test.mjs present + node'
+    fi
+
+    if have node && [ -f "$REPO/scripts/test-network-hero.mjs" ]; then
+        if node "$REPO/scripts/test-network-hero.mjs" > "$work/nh_st.txt" 2>&1; then
+            ok 'network-hero: diagnosis logic test (symptoms + verdict)'
+        else
+            bad 'network-hero: diagnosis logic test (symptoms + verdict)'
+            cat "$work/nh_st.txt"
+        fi
+    else
+        bad 'test-network-hero.mjs present + node'
     fi
 
     if have node && [ -f "$REPO/scripts/blacklist-guard-self-test.mjs" ]; then

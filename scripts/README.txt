@@ -2293,6 +2293,7 @@ Catalog backfill — 2026-12-18
   test-f45-mount-ui.py           Playwright UX test for the Fedora 45 storage card and root-password mount/unmount dialog.
   test-incident-explorer.py      Playwright desktop/mobile test for the DuckDB error index + D3 Incident Evidence explorer.
   test-system-ux-upgrade.py      Playwright desktop/mobile test for System DuckDB error search, evidence link and responsiveness.
+  test-network-hero.mjs          Node test for the /app Network hero diagnosis helpers (symptoms, counts, message rows, verdict); runs in test-hygiene.
   maintenance/repo-sync-activate.py fast-forward a clean checkout from origin and activate user capture/auto-recovery services.
   maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --spare-iface, --self-test).
@@ -2300,6 +2301,8 @@ Catalog backfill — 2026-12-18
   maintenance/backchannel-failover.py  when the primary path is dead: join the backchannel, run a bounded recovery ladder, leave it on success (--plan/--apply/--dry-run/--probe/--self-test).
   maintenance/priv-agent.py            root-owned request agent for allowlisted privileged actions via a systemd .path unit (--install-service/--install-peer/--status/--once/--self-test).
   maintenance/priv-request.py          non-root client that enqueues an action and waits for the agent result (no sudo prompt; --arg k=v/--json/--self-test).
+  maintenance/network-request-apply.py host applier for /app Network controls: re-validates the queued request, forwards it to ws24-priv-agent, writes the result JSON (--once/--dry-run/--status/--self-test).
+  network-request-install.sh           install/print/status/uninstall the user path unit that applies queued Network controls (no sudo).
   maintenance/pty-record.py            stdlib-only asciicast v2 + txt recorder used when asciinema is absent (--out PREFIX/--self-test).
   check-autonomy.py                    lint guard: autonomous scripts must not use getpass, sudo without -n, pkexec, or nmcli writes (--check/--self-test).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).

@@ -20,8 +20,9 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync, appendFileSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync, appendFileSync, chmodSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { join as joinPath } from "node:path";
 import { Worker } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks, applyLiveAdjudication, liveStatus } from "./session-health.mjs";
 import { annotateReport, modelLedger } from "./quirks.mjs";
@@ -287,6 +288,76 @@ function writeJsonAtomicAbs(path, obj, mode = 0o644) {
   const tmp = path + ".tmp." + process.pid;
   writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", { mode });
   renameSync(tmp, path);
+}
+
+// ---------------------------------------------------------------------------
+// Network controls: the dashboard validates an allowlisted action and writes
+// a request file; a host-side user path unit forwards it to the root request
+// agent (ws24-priv-agent), which executes it and appends a ledger row. The
+// dashboard never runs commands itself and never sees a password.
+// ---------------------------------------------------------------------------
+const NETWORK_REQUEST_DIR = process.env.NETWORK_REQUEST_DIR
+  || fileURLToPath(new URL("../data/observability", import.meta.url));
+const NETWORK_REQUEST_PATH = joinPath(NETWORK_REQUEST_DIR, "network-request.json");
+const NETWORK_RESULT_PATH = joinPath(NETWORK_REQUEST_DIR, "network-request-result.json");
+const NETWORK_REQUEST_STALE_S = 900;
+const NETWORK_ACTIONS = JSON.parse(
+  readFileSync(new URL("./network-actions.json", import.meta.url), "utf8"),
+);
+const NETWORK_ARG_PATTERNS = {
+  iface: /^[A-Za-z0-9_.-]{1,32}$/,
+  profile: /^[A-Za-z0-9_. -]{0,64}$/,
+};
+
+function fileAgeS(path) {
+  try {
+    return Math.max(0, Math.round((Date.now() - statSync(path).mtimeMs) / 1000));
+  } catch {
+    return null;
+  }
+}
+
+function networkRequestState() {
+  const request = readJsonAbsSafe(NETWORK_REQUEST_PATH, null);
+  const result = readJsonAbsSafe(NETWORK_RESULT_PATH, null);
+  const requestAgeS = fileAgeS(NETWORK_REQUEST_PATH);
+  const resultAgeS = fileAgeS(NETWORK_RESULT_PATH);
+  const pending = Boolean(request && requestAgeS != null && requestAgeS < NETWORK_REQUEST_STALE_S);
+  return {
+    available: true,
+    request,
+    result,
+    pending,
+    request_age_s: requestAgeS,
+    result_age_s: resultAgeS,
+    actions: NETWORK_ACTIONS,
+    request_path: NETWORK_REQUEST_PATH,
+    result_path: NETWORK_RESULT_PATH,
+  };
+}
+
+function validateNetworkRequest(doc) {
+  const action = NETWORK_ACTIONS.find((a) => a.id === doc.action);
+  if (!action) return { error: "action is not allowlisted" };
+  if (String(doc.confirm || "") !== action.id) {
+    return { error: `typed confirmation required: type ${action.id}` };
+  }
+  const raw = doc.args && typeof doc.args === "object" && !Array.isArray(doc.args) ? doc.args : {};
+  for (const key of Object.keys(raw)) {
+    if (!(key in action.args)) return { error: `unknown argument: ${key}` };
+  }
+  const args = {};
+  for (const [key, spec] of Object.entries(action.args)) {
+    const value = raw[key] == null ? "" : String(raw[key]).trim();
+    if (!value) {
+      if (spec.required) return { error: `missing required argument: ${key}` };
+      continue;
+    }
+    const pattern = NETWORK_ARG_PATTERNS[spec.kind];
+    if (!pattern || !pattern.test(value)) return { error: `invalid ${key}` };
+    args[key] = value;
+  }
+  return { action, args };
 }
 
 function authProviderNames() {
@@ -5055,6 +5126,47 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
     }
+  } else if (req.method === "POST" && url === "/api/network/request") {
+    if (!sameOriginMutation(req)) {
+      send(res, 403, JSON.stringify({ ok: false, error: "cross-origin mutation blocked" }), "application/json");
+      return;
+    }
+    try {
+      const raw = await readBody(req, 4096);
+      let doc = {};
+      try { doc = raw ? JSON.parse(raw) : {}; } catch { doc = null; }
+      if (!doc || typeof doc !== "object") {
+        send(res, 400, JSON.stringify({ ok: false, error: "invalid JSON body" }), "application/json");
+        return;
+      }
+      const checked = validateNetworkRequest(doc);
+      if (checked.error) {
+        send(res, 400, JSON.stringify({ ok: false, error: checked.error }), "application/json");
+        return;
+      }
+      const current = networkRequestState();
+      if (current.pending) {
+        send(res, 409, JSON.stringify({ ok: false, error: "a network request is already pending",
+          request: current.request, request_age_s: current.request_age_s }), "application/json");
+        return;
+      }
+      const id = "net-" + Date.now().toString(36) + "-" + randomBytes(3).toString("hex");
+      const payload = {
+        id,
+        action: checked.action.id,
+        agent_action: checked.action.agent_action,
+        args: checked.args,
+        confirm: checked.action.id,
+        requested_by: "owner@dashboard",
+        requested_at: new Date().toISOString(),
+        source: "dashboard:/app/#network",
+      };
+      writeJsonAtomicAbs(NETWORK_REQUEST_PATH, payload, 0o600);
+      try { chmodSync(NETWORK_REQUEST_PATH, 0o600); } catch {}
+      send(res, 200, JSON.stringify({ ok: true, queued: true, request: payload }), "application/json");
+    } catch (e) {
+      send(res, 400, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }), "application/json");
+    }
   } else if (req.method === "GET" && url === "/api/rum") {
     let entries = [];
     try {
@@ -5072,6 +5184,8 @@ const server = http.createServer(async (req, res) => {
   } else if (url === "/api/network/live") {
     res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(apiNetworkLive()));
+  } else if (req.method === "GET" && url === "/api/network/request") {
+    send(res, 200, JSON.stringify(networkRequestState()), "application/json");
   } else if (url === "/api/network") {
     send(res, 200, JSON.stringify(apiNetwork(Number(params.limit) || 300)), "application/json");
   } else if (url === "/api/doc") {

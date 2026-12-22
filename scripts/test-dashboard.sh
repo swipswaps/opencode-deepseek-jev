@@ -103,7 +103,7 @@ main() {
         return 1
     fi
 
-    DASH_AUTH=off node --no-warnings --experimental-sqlite "$REPO/scripts/dashboard.mjs" "$db" "$PORT" "$HOST" "$REPO/scripts/audit-config.sh" >"$work/server.log" 2>&1 &
+    NETWORK_REQUEST_DIR="$work/netctl" DASH_AUTH=off node --no-warnings --experimental-sqlite "$REPO/scripts/dashboard.mjs" "$db" "$PORT" "$HOST" "$REPO/scripts/audit-config.sh" >"$work/server.log" 2>&1 &
     local srv=$!
 
     local code="" tries=0
@@ -166,9 +166,34 @@ PY
         else
             bad 'app bundle stale (run: cd web && npm run build)'
         fi
+        if has 'Link diagnosis' "$work/app-all.js" && has 'Queue an allowlisted action' "$work/app-all.js"; then
+            ok 'app bundle has the network hero + controls'
+        else
+            bad 'app bundle missing the network hero (run: cd web && npm run build)'
+        fi
     else
         bad 'app bundle asset missing'
     fi
+    curl -s "http://$HOST:$PORT/api/network/request" > "$work/netreq.json"
+    if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=[x["id"] for x in d.get("actions",[])]; sys.exit(0 if d.get("available") and "noop" in a and "nmcli_connect" in a else 1)' "$work/netreq.json"; then
+        ok 'api/network/request lists allowlisted actions'
+    else
+        bad 'api/network/request lists allowlisted actions'
+    fi
+    code=$(curl -s -o "$work/netpost_bad.json" -w '%{http_code}' -X POST "http://$HOST:$PORT/api/network/request" -H 'content-type: application/json' -d '{"action":"noop","confirm":"wrong"}')
+    [ "$code" = "400" ] && ok 'api/network/request rejects a wrong typed confirmation' || bad "api/network/request rejects a wrong typed confirmation ($code)"
+    code=$(curl -s -o "$work/netpost_unknown.json" -w '%{http_code}' -X POST "http://$HOST:$PORT/api/network/request" -H 'content-type: application/json' -d '{"action":"shell","confirm":"shell","args":{"cmd":"id"}}')
+    [ "$code" = "400" ] && ok 'api/network/request rejects a non-allowlisted action' || bad "api/network/request rejects a non-allowlisted action ($code)"
+    code=$(curl -s -o "$work/netpost_ok.json" -w '%{http_code}' -X POST "http://$HOST:$PORT/api/network/request" -H 'content-type: application/json' -d '{"action":"noop","confirm":"noop","args":{}}')
+    if [ "$code" = "200" ] && [ -f "$work/netctl/network-request.json" ]; then
+        mode=$(stat -c '%a' "$work/netctl/network-request.json")
+        [ "$mode" = "600" ] && ok 'api/network/request queues a noop request (mode 0600)' || bad "queued request mode ($mode)"
+    else
+        bad "api/network/request queues a noop request ($code)"
+    fi
+    code=$(curl -s -o "$work/netpost_dup.json" -w '%{http_code}' -X POST "http://$HOST:$PORT/api/network/request" -H 'content-type: application/json' -d '{"action":"noop","confirm":"noop"}')
+    [ "$code" = "409" ] && ok 'api/network/request refuses a second pending request' || bad "api/network/request refuses a second pending request ($code)"
+    rm -f "$work/netctl/network-request.json"
     curl -s "http://$HOST:$PORT/usability" > "$work/usability.html"
     has '<title>opencode usability</title>' "$work/usability.html" && ok 'usability title' || bad 'usability title'
     has 'id="u-start"' "$work/usability.html" && ok 'usability guided start' || bad 'usability guided start'

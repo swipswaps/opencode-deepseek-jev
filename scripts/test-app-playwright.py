@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROUTES = [
     {"id": "overview", "heading": "Overview", "must": ["Project pulse", "Cost", "Real User Monitoring (RUM)"]},
-    {"id": "network", "heading": "Network & devices", "must": ["Connection map", "Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this"]},
+    {"id": "network", "heading": "Network & devices", "must": ["Link diagnosis & controls", "Connection map", "Recovery ledger", "Queue an allowlisted action", "Live network", "Live signal", "Live gateway RTT", "Live throughput", "What the code does with this"]},
     {"id": "activity", "heading": "Activity timeline", "must": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "must": ["Sessions"]},
     {"id": "todos", "heading": "Todos", "must": ["Todos"]},
@@ -154,6 +154,13 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
             for label in ("Zoom in", "Zoom out", "Fit graph", "Focus bottleneck"):
                 if page.get_by_role("button", name=label, exact=True).count() == 0:
                     errors.append("network: missing control %s" % label)
+            queue = page.get_by_role("button", name="Queue action", exact=True)
+            if queue.count() == 0:
+                errors.append("network: missing hero Queue action control")
+            elif not queue.first.is_disabled():
+                errors.append("network: Queue action is enabled without typed confirmation")
+            if page.get_by_label("Typed confirmation").count() == 0:
+                errors.append("network: missing typed confirmation field")
             if page.locator("g.net-node").count() < 3:
                 errors.append("network: connection map nodes missing")
             else:

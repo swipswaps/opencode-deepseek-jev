@@ -13,7 +13,76 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Where we are — 2026-12-21 (Fedora 45 internal SSD)
+## Where we are — 2026-12-22 (Network hero)
+
+> **Canonical starting point.** Latest durable handoff:
+> [`docs/HANDOFF-2026-12-22-autonomy-priv-agent.md`](docs/HANDOFF-2026-12-22-autonomy-priv-agent.md).
+
+### How we got here
+
+The Network tab grew in four measured steps, each closing a failure the
+previous step exposed:
+
+1. **Observe** (`observability-extras.py`): the 30 s collector summarizes
+   backchannel runs, host radio evidence, per-node resources, storage
+   placement, and the request agent into
+   `data/observability/backchannel.json`.
+2. **Recover** (`wifi-backchannel.py` → `backchannel-failover.py`): the spare
+   radio can carry an isolated encrypted link while the primary is repaired;
+   the failover ladder plans and applies recovery, and
+   `backchannel-e2e.py --failover-proof` proves it by disconnecting the
+   primary and confirming the gateway probe recovers.
+3. **Elevate without a password** (`priv-agent.py` + `priv-request.py`):
+   privileged steps became allowlisted JSON requests to a root-owned systemd
+   path unit, with strict argument validators, a rate limit, and a ledger row
+   per action.
+4. **Diagnose and control** (this unit): the collector now exports per-radio
+   hardware, driver, error, message, DHCP/gateway, and recovery-ledger
+   evidence, and the Network page leads with a hero that explains the
+   symptoms and offers only allowlisted, ledgered, reversible actions.
+
+### Where we are
+
+The hero is live at `:5099/app/#network`. It is a real browser capture of
+the running dashboard (Playwright Chromium, 1280 px):
+
+![Network hero - link diagnosis, per-radio symptoms, radio messages, recovery ledger, and allowlisted controls](docs/evidence/network-hero-2026-12-22-desktop.webp)
+
+The same hero on a 390 px phone viewport (no horizontal overflow):
+
+![Network hero on mobile](docs/evidence/network-hero-2026-12-22-mobile.webp)
+
+What the hero shows:
+
+- **Verdict and counts** from the link symptoms: blockers, bottlenecks,
+  snapshot age, agent state, and failover-proof state.
+- **Tiles:** primary link (driver, signal, route metric, live RTT), radios up,
+  recovery (agent unit, last action and result, ledger rows), and pressure and
+  messages.
+- **Per-radio symptoms:** driver, firmware, USB id and authorization, SSID,
+  DHCP address, gateway, route metric, signal, retries and retry ratio,
+  transmit/receive errors and drops, and power save, each as a colored chip
+  with its level named (`blocker`, `bottleneck`, `warning`, `info`).
+- **Radio messages:** grouped kernel and supplicant warnings per node.
+- **Recovery ledger:** the last agent actions with exit code and duration.
+- **Controls:** one allowlisted action (`noop`, backchannel status, failover
+  probe, reconnect/disconnect radio, backchannel cleanup, failover ladder)
+  with typed confirmation. The dashboard writes a mode-0600 request; a user
+  path unit forwards it to `ws24-priv-agent`; the result returns to the hero.
+
+Measured evidence (2026-12-22):
+
+- Harness: 5 gates passed, 0 failed (`lint` 560/0, `test-hygiene` 141/0,
+  `test-patterns`, `check-placeholders`, `test-dashboard`).
+- Browser: `test-app-playwright.py --route network` PASS on desktop and
+  mobile, 0 px overflow.
+- Control path: a `noop` request returned HTTP 200, ran through the user path
+  unit and the root agent in 0.9 s, and produced a ledger row plus an `rc=0`
+  result.
+- Install the host applier once with `./scripts/network-request-install.sh`
+  (no sudo); remove it with `--uninstall`.
+
+## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
 > **Canonical starting point.** Latest durable handoff:
 > [`docs/HANDOFF-2026-12-21-f45-operational.md`](docs/HANDOFF-2026-12-21-f45-operational.md).

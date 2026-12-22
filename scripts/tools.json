@@ -2418,6 +2418,39 @@
     ]
   },
   {
+    "id": "network-request-apply",
+    "title": "Apply a dashboard network control through the root agent",
+    "where": "host",
+    "purpose": "Host-side applier for /app Network controls: re-validates the dashboard request against scripts/network-actions.json, forwards it to ws24-priv-agent via priv-request, writes the result JSON, and removes the request. Installed as a user path unit; no sudo and no password prompt.",
+    "commands": [
+      "python3 scripts/maintenance/network-request-apply.py --status",
+      "python3 scripts/maintenance/network-request-apply.py --dry-run",
+      "python3 scripts/maintenance/network-request-apply.py --self-test",
+      "./scripts/network-request-install.sh --status"
+    ]
+  },
+  {
+    "id": "network-request-install",
+    "title": "Install the user path unit for Network controls",
+    "where": "host",
+    "purpose": "Writes and enables opencode-network-apply.path/.service under ~/.config/systemd/user so a queued /app Network control is applied by the host, and can print, inspect, or uninstall the units.",
+    "commands": [
+      "./scripts/network-request-install.sh",
+      "./scripts/network-request-install.sh --print",
+      "./scripts/network-request-install.sh --status",
+      "./scripts/network-request-install.sh --uninstall"
+    ]
+  },
+  {
+    "id": "test-network-hero",
+    "title": "Test the Network hero diagnosis logic",
+    "where": "both",
+    "purpose": "Node test for web/src/networkDiagnosis.js: symptom levels per link, blocker/warning counts, message rows, and the hero verdict. Runs in test-hygiene without a browser.",
+    "commands": [
+      "node scripts/test-network-hero.mjs"
+    ]
+  },
+  {
     "id": "pty-record",
     "title": "Record a terminal session without asciinema",
     "where": "host",

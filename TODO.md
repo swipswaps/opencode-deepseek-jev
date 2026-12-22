@@ -10,6 +10,9 @@ Last updated: 2026-12-21
 
 Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
 
+- [x] **NETWORK-HERO-U3 — 2026-12-22.** Hero diagnosis + ledger + allowlisted
+      controls via the root agent; see the handoff doc.
+
 - [x] **F45-GATE-CLOSEOUT — 2026-12-21.** OCR deps installed, Python 3.15
       journal-date parse fixed, `docker-install.sh` executable, settings/bundle
       gate checks de-raced: `test-dashboard.sh` 168 pass / 0 fail, `lint.sh`

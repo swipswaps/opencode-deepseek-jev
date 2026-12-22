@@ -139,6 +139,48 @@ HOST_RES_CMD = (
     "printf 'dstate '; ps -eo stat= | awk '/^D/{n++} END{print n+0}'"
 )
 
+# Read-only link/hardware/message collection shared by the local host and the
+# batched SSH calls. Emits key=value records separated by `iface=` plus a
+# @@ROUTES section (default routes), @@KMSG (kernel warnings) and @@WPA
+# (supplicant warnings). No secrets, no writes, no packet capture.
+LINKS_BODY = (
+    "printf '@@LINKS\\n'; "
+    "for d in /sys/class/net/*; do "
+    "[ -e \"$d/wireless\" ] || [ -e \"$d/phy80211\" ] || continue; "
+    "n=${d##*/}; printf 'iface=%s\\n' \"$n\"; "
+    "printf 'mac=%s\\n' \"$(cat \"$d/address\")\"; "
+    "printf 'operstate=%s\\n' \"$(cat \"$d/operstate\")\"; "
+    "printf 'carrier=%s\\n' \"$(cat \"$d/carrier\")\"; "
+    "drv=$(readlink -f \"$d/device/driver\"); printf 'driver=%s\\n' \"${drv##*/}\"; "
+    "printf 'firmware=%s\\n' \"$(ethtool -i \"$n\" | awk '/^firmware-version:/{print $2; exit}')\"; "
+    "p=$(readlink -f \"$d/device\"); vid=; pid=; auth=; speed=; "
+    "while [ -n \"$p\" ] && [ \"$p\" != \"/\" ]; do "
+    "if [ -r \"$p/idVendor\" ]; then vid=$(cat \"$p/idVendor\"); pid=$(cat \"$p/idProduct\"); "
+    "auth=$(cat \"$p/authorized\"); speed=$(cat \"$p/speed\"); break; fi; "
+    "p=${p%/*}; done; "
+    "printf 'usb_id=%s:%s\\nusb_authorized=%s\\nusb_speed=%s\\n' \"$vid\" \"$pid\" \"$auth\" \"$speed\"; "
+    "printf 'addr=%s\\n' \"$(ip -4 -o addr show dev \"$n\" | awk '{print $4; exit}')\"; "
+    "printf 'gateway=%s\\n' \"$(ip -4 route show default dev \"$n\" | awk '/^default /{print $3; exit}')\"; "
+    "printf 'route_metric=%s\\n' \"$(ip -4 route show default dev \"$n\" | awk '/^default /{for(i=1;i<=NF;i++) if($i==\"metric\") m=$(i+1); print (m==\"\"?\"\":m); exit}')\"; "
+    "printf 'nm_state=%s\\n' \"$(nmcli -t -f GENERAL.STATE device show \"$n\" | cut -d: -f2-)\"; "
+    "printf 'nm_connection=%s\\n' \"$(nmcli -t -f GENERAL.CONNECTION device show \"$n\" | cut -d: -f2-)\"; "
+    "printf 'power_save=%s\\n' \"$(iw dev \"$n\" get power_save | awk -F': ' '/Power save/{print $2; exit}')\"; "
+    "printf 'ssid=%s\\n' \"$(iw dev \"$n\" link | awk -F': ' '/SSID:/{print $2; exit}')\"; "
+    "printf 'signal_dbm=%s\\n' \"$(iw dev \"$n\" link | awk '/signal:/{print $2; exit}')\"; "
+    "printf 'tx_bitrate=%s\\n' \"$(iw dev \"$n\" link | awk '/tx bitrate:/{print $3; exit}')\"; "
+    "printf 'rx_bitrate=%s\\n' \"$(iw dev \"$n\" link | awk '/rx bitrate:/{print $3; exit}')\"; "
+    "iw dev \"$n\" station dump | awk '/^Station /{k++} k==1 && /^\\ttx retries:/{print \"tx_retries=\" $3} "
+    "k==1 && /^\\ttx failed:/{print \"tx_failed=\" $3} k==1 && /^\\tbeacon loss:/{print \"beacon_loss=\" $3} "
+    "k==1 && /^\\ttx packets:/{print \"sta_tx_packets=\" $3} k==1 && /^\\trx packets:/{print \"sta_rx_packets=\" $3}'; "
+    "for s in tx_packets rx_packets tx_errors rx_errors tx_dropped rx_dropped collisions; do "
+    "printf '%s=%s\\n' \"$s\" \"$(cat \"$d/statistics/$s\")\"; done; "
+    "done; "
+    "printf '@@ROUTES\\n'; ip -4 route show default; "
+    "printf '@@KMSG\\n'; journalctl -k -p warning --since -2h -o cat -n 80 || printf 'journal_unavailable=kernel\\n'; "
+    "printf '@@WPA\\n'; journalctl -u wpa_supplicant -p warning --since -2h -o cat -n 40 || printf 'journal_unavailable=supplicant\\n'"
+)
+LOCAL_LINKS_CMD = LINKS_BODY + "; printf '\\n@@END\\n'"
+
 
 def parse_host_resources(text):
     out = {"load1": None, "io_full": None, "mem_total_kb": None,
@@ -424,6 +466,7 @@ DH_COLLECT_CMD = (
     "printf '\\n@@IWSTATIONS\\n'; iw dev %s station dump; "
     "printf '\\n@@HOSTRES\\n'; " % (IW_IFACE, IW_IFACE)
     + HOST_RES_CMD
+    + "; printf '\\n'; " + LINKS_BODY
     + "; printf '\\n@@END\\n'"
 )
 LH_COLLECT_CMD = (
@@ -431,6 +474,7 @@ LH_COLLECT_CMD = (
     "if [ -r %s ]; then cat %s; fi; "
     "printf '\\n@@HOSTRES\\n'; " % (LH_GUIDANCE, LH_GUIDANCE)
     + HOST_RES_CMD
+    + "; printf '\\n'; " + LINKS_BODY
     + "; printf '\\n@@END\\n'"
 )
 
@@ -438,7 +482,9 @@ LH_COLLECT_CMD = (
 def parse_sections(text):
     markers = {"@@REQUESTS": "requests", "@@SUMMARY": "summary", "@@LOG": "log",
                "@@GUIDANCE": "guidance", "@@HOSTRES": "hostres",
-               "@@IWINFO": "iwinfo", "@@IWSTATIONS": "iwstations", "@@END": "end"}
+               "@@IWINFO": "iwinfo", "@@IWSTATIONS": "iwstations",
+               "@@LINKS": "links", "@@ROUTES": "routes",
+               "@@KMSG": "kmsg", "@@WPA": "wpa", "@@END": "end"}
     sections = {}
     current = None
     for line in (text or "").splitlines():
@@ -498,6 +544,166 @@ def parse_iw_station_dump(text):
         val = m.group(2).strip()
         current[key] = _first_int(val) if key in numeric else val
     return stations
+
+
+LINK_NUMERIC = {
+    "carrier": int, "usb_authorized": int, "usb_speed": float,
+    "route_metric": int, "signal_dbm": int, "tx_bitrate": float,
+    "rx_bitrate": float, "tx_packets": int, "rx_packets": int,
+    "tx_errors": int, "rx_errors": int, "tx_dropped": int,
+    "rx_dropped": int, "collisions": int, "tx_retries": int,
+    "tx_failed": int, "beacon_loss": int, "sta_tx_packets": int,
+    "sta_rx_packets": int,
+}
+LINK_MESSAGE_HINTS = ("wifi", "firmware", "rtl", "rt2", "zd", "b43", "usb",
+                      "phy", "mac80211", "cfg80211", "disconnect")
+LINK_NOISE = ("kauditd", "callbacks suppressed", "martian source", "ll header", "audit:")
+
+
+def parse_links(lines):
+    """Parse `key=value` link records; a new record starts at each `iface=`."""
+    links = []
+    current = None
+    for raw in lines or []:
+        line = (raw or "").strip()
+        if not line or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if key == "iface":
+            current = {"iface": value}
+            links.append(current)
+            continue
+        if current is None:
+            continue
+        conv = LINK_NUMERIC.get(key)
+        if conv is not None:
+            try:
+                current[key] = conv(value)
+            except ValueError:
+                current[key] = None
+        else:
+            current[key] = value or None
+    for link in links:
+        retries = link.get("tx_retries")
+        sent = link.get("sta_tx_packets") or link.get("tx_packets")
+        if isinstance(retries, int) and isinstance(sent, int) and sent > 0:
+            link["retry_ratio"] = round(float(retries) / sent, 4)
+        link["error_total"] = sum(
+            v for v in (link.get("tx_errors"), link.get("rx_errors")) if isinstance(v, int))
+    return links
+
+
+def parse_default_routes(lines):
+    """Parse `ip -4 route show default`, lowest metric first."""
+    routes = []
+    for raw in lines or []:
+        line = (raw or "").strip()
+        if not line.startswith("default "):
+            continue
+        parts = line.split()
+        row = {"raw": line[:200], "gateway": None, "iface": None, "metric": None}
+        for i, part in enumerate(parts):
+            if i + 1 >= len(parts):
+                continue
+            if part == "via":
+                row["gateway"] = parts[i + 1]
+            elif part == "dev":
+                row["iface"] = parts[i + 1]
+            elif part == "metric":
+                try:
+                    row["metric"] = int(parts[i + 1])
+                except ValueError:
+                    row["metric"] = None
+        routes.append(row)
+    routes.sort(key=lambda r: (r["metric"] if r["metric"] is not None else 10 ** 6))
+    return routes
+
+
+def summarize_link_messages(lines, hints=()):
+    """Group kernel/supplicant warnings relevant to the radios, no secrets."""
+    hint_words = [str(h).lower() for h in hints if h]
+    items = {}
+    unavailable = None
+    total = 0
+    for raw in lines or []:
+        line = (raw or "").strip()
+        if not line:
+            continue
+        if line.startswith("journal_unavailable="):
+            unavailable = line.split("=", 1)[1]
+            continue
+        low = line.lower()
+        if hint_words and not any(h in low for h in hint_words) \
+                and not any(h in low for h in LINK_MESSAGE_HINTS):
+            continue
+        if any(noise in low for noise in LINK_NOISE):
+            continue
+        total += 1
+        severity = "error" if any(k in low for k in (
+            "error", "fail", "reset", "timeout", "corrupt", "disconnect", "denied")) else "warning"
+        key = re.sub(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}|\b\d+\b", "#", low)[:180]
+        if key in items:
+            items[key]["count"] += 1
+            items[key]["last"] = line[:240]
+        else:
+            items[key] = {"severity": severity, "message": line[:240], "count": 1,
+                          "last": line[:240]}
+    ordered = sorted(items.values(), key=lambda i: (-i["count"], i["message"]))
+    return {"available": unavailable is None, "unavailable": unavailable,
+            "total": total, "items": ordered[:6]}
+
+
+def parse_ledger_tail(text, limit=12):
+    rows = []
+    for line in (text or "").splitlines()[-limit:]:
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        rows.append({k: doc.get(k) for k in
+                     ("ts", "action", "rc", "duration_s", "requested_by", "id") if k in doc})
+    return rows
+
+
+def collect_links(node, role, source, text):
+    """One node's link records, default routes, primary radio, and messages."""
+    sections = parse_sections(text)
+    links = parse_links(sections.get("links", []))
+    routes = parse_default_routes(sections.get("routes", []))
+    primary = routes[0].get("iface") if routes else None
+    for link in links:
+        link["node"] = node
+        link["role"] = role
+        link["source"] = source
+        if primary and link.get("iface") == primary:
+            link["primary"] = True
+    hints = [l.get("iface") for l in links] + [l.get("driver") for l in links]
+    return {"links": links, "routes": routes, "primary": primary,
+            "messages": {
+                "kernel": summarize_link_messages(sections.get("kmsg", []), hints),
+                "supplicant": summarize_link_messages(sections.get("wpa", []), hints),
+            }}
+
+
+def run_links(text, timeout=25):
+    rc, out, err = run(["bash", "-c", text], timeout=timeout)
+    return out or ""
+
+
+LEDGER_STATE = Path("/var/lib/ws24/ledger.jsonl")
+
+
+def recovery_snapshot(agent):
+    rows = []
+    try:
+        rows = parse_ledger_tail(LEDGER_STATE.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    return {"ledger_path": str(LEDGER_STATE), "ledger_rows": agent.get("ledger_rows", 0),
+            "ledger_tail": rows, "last_result": agent.get("last_result") or {}}
 
 
 def listener_scope(port=5678):
@@ -825,6 +1031,7 @@ def backchannel_snapshot(host_resources=None):
            "nodes": [], "latest_run": {}, "last_pass": {}, "runs": [],
            "guidance": {}, "requests": [], "host_log_tail": []}
     out["agent"] = agent_snapshot()
+    out["recovery"] = recovery_snapshot(out["agent"])
     run_rows = read_index_runs()
     out["runs"] = list(reversed(run_rows))
     try:
@@ -852,6 +1059,7 @@ def backchannel_snapshot(host_resources=None):
                 doc = {}
         resources = parse_host_resources("\n".join(sections_lh.get("hostres", [])))
         return {"ok": rc == 0, "rc": rc, "doc": doc, "resources": resources,
+                "raw": text or "",
                 "error": " ".join((err or "").split())[:160]}
 
     def fetch_dh():
@@ -935,6 +1143,20 @@ def backchannel_snapshot(host_resources=None):
         "previous_collected": prev_rf.get("collected"),
         "collected": now_iso(),
     }
+    # Granular link/hardware/driver evidence and radio messages per node
+    local_links = collect_links("ws24", "control/client", "local:/sys+ip",
+                                run_links(LOCAL_LINKS_CMD))
+    dh_links = collect_links("Darkhouse", "host", "ssh:/sys", dh_text)
+    lh_links = collect_links("Lighthouse", "client", "ssh:/sys", lh.get("raw") or "")
+    out["links"] = local_links["links"] + dh_links["links"] + lh_links["links"]
+    out["routes"] = {"ws24": local_links["routes"], "Darkhouse": dh_links["routes"],
+                     "Lighthouse": lh_links["routes"]}
+    out["link_messages"] = {"ws24": local_links["messages"],
+                            "Darkhouse": dh_links["messages"],
+                            "Lighthouse": lh_links["messages"]}
+    out["link_primaries"] = {"ws24": local_links["primary"],
+                             "Darkhouse": dh_links["primary"],
+                             "Lighthouse": lh_links["primary"]}
     # Runtime health flags from the already-collected node snapshot (read-only)
     nodes_doc = read_json(OBS / "node-networks.json")
     out["node_network"] = {n.get("name"): {"overall": n.get("overall"), "mesh_ip": n.get("mesh_ip")}
@@ -1398,6 +1620,48 @@ def self_test():
     check("iw station deltas are computed", moved[0].get("deltas", {}).get("tx_retries_delta") == 2
           and moved[0].get("deltas", {}).get("tx_failed_delta") == 1
           and moved[0].get("deltas", {}).get("window_s") == 30.0)
+    link_text = [
+        "iface=wlp5s0", "mac=aa:bb:cc:dd:ee:ff", "driver=rtl8188ee", "firmware=N/A",
+        "usb_id=:", "usb_authorized=", "signal_dbm=-45", "tx_bitrate=72.2",
+        "route_metric=50", "gateway=192.168.4.1", "addr=192.168.4.21/22",
+        "nm_state=100 (connected)", "nm_connection=belkin2",
+        "tx_packets=1000", "rx_packets=900", "tx_errors=2", "rx_errors=0",
+        "tx_retries=40", "tx_failed=1", "beacon_loss=0", "sta_tx_packets=800",
+        "iface=wlp0s16f0u1", "driver=rtl8xxxu", "firmware=31.0",
+        "usb_id=0bda:8179", "usb_authorized=1", "usb_speed=480.0",
+        "tx_packets=10", "tx_errors=0", "rx_errors=3", "tx_retries=2",
+    ]
+    parsed_links = parse_links(link_text)
+    check("link parser records both radios",
+          len(parsed_links) == 2 and parsed_links[0].get("driver") == "rtl8188ee"
+          and parsed_links[1].get("usb_id") == "0bda:8179")
+    check("link parser coerces numbers",
+          parsed_links[0].get("signal_dbm") == -45 and parsed_links[1].get("usb_speed") == 480.0
+          and parsed_links[0].get("route_metric") == 50)
+    check("link parser derives ratios",
+          parsed_links[0].get("retry_ratio") == 0.05 and parsed_links[0].get("error_total") == 2
+          and parsed_links[1].get("error_total") == 3)
+    routes = parse_default_routes([
+        "default via 192.168.4.1 dev wlp5s0 proto dhcp metric 100",
+        "default via 10.0.0.1 dev wlp0s16f0u2 proto dhcp metric 50",
+    ])
+    check("default routes sort by metric",
+          routes[0].get("iface") == "wlp0s16f0u2" and routes[0].get("metric") == 50
+          and routes[1].get("gateway") == "192.168.4.1")
+    msgs = summarize_link_messages([
+        "journal_unavailable=supplicant",
+        "rtl8188ee: firmware failed to load",
+        "unrelated subsystem noise",
+    ], ["wlp5s0", "rtl8188ee"])
+    check("link messages classify and count",
+          msgs.get("available") is False and msgs.get("unavailable") == "supplicant"
+          and msgs.get("total") == 1 and msgs["items"][0].get("severity") == "error")
+    ledger = parse_ledger_tail(
+        '{"ts":"t1","action":"failover_apply","rc":0,"duration_s":1.5,"requested_by":"owner"}\n'
+        'not json\n{"ts":"t2","action":"nmcli_connect","rc":2}')
+    check("ledger tail parses rows",
+          len(ledger) == 2 and ledger[0].get("action") == "failover_apply"
+          and ledger[1].get("rc") == 2)
     stale = mark_peer_staleness([{"node": "old", "last_received": "2000-01-01T00:00:00-05:00", "stale": False},
                                  {"node": "new", "last_received": now_iso(), "stale": False}],
                                 now=datetime.now().astimezone())

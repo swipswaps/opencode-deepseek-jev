@@ -21,6 +21,7 @@ import { fetchJSON } from "../lib.js";
 import { useD3 } from "../d3Loader.js";
 import { useNetworkLive, liveKey } from "../useNetworkLive.js";
 import NetworkTopology from "./NetworkTopology.jsx";
+import NetworkHero from "./NetworkHero.jsx";
 import AutoHealPanel from "./AutoHealPanel.jsx";
 
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -1292,6 +1293,7 @@ export default function Network() {
         </Stack>
       </Stack>
 
+      <NetworkHero data={data} backchannel={backchannel} />
       <NetworkTopology data={data} />
       <MeshNodesPanel data={data} />
       <RustDeskPanel data={data} />
