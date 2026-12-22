@@ -1724,9 +1724,10 @@
     "id": "choice-gate",
     "title": "Turn a blocking human decision into an explicit choice",
     "where": "container",
-    "purpose": "Most 'human' turns only needed a decision. Reads scripts/choices.json, shows the recommended option, auto-runs safe script options, prints exact commands for browser-only steps, and records the selection in choices.json + the ledger. The dashboard serves the same list at /api/choices.",
+    "purpose": "Most 'human' turns only needed a decision. Reads scripts/choices.json, shows the recommended option, auto-runs safe script options, prints exact commands for browser-only steps, and records the selection in choices.json + the ledger. The dashboard serves the same list at /api/choices. --emit prints the resolved command line (with a verify command) for pending choices; precondition guards block an option that cannot run yet.",
     "commands": [
       "./scripts/choice-gate.py",
+      "./scripts/choice-gate.py --emit",
       "./scripts/choice-gate.py --apply browser-tabs=open-tabs",
       "./scripts/choice-gate.py --auto",
       "./scripts/choice-gate.py --self-test"

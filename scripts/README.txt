@@ -65,8 +65,10 @@ read-only unless explicitly marked armed/recorded.
   Backchannel planning/status (does not change radio state):
     python3 scripts/maintenance/wifi-backchannel.py --plan
     python3 scripts/maintenance/wifi-backchannel.py --status
+    python3 scripts/maintenance/wifi-backchannel.py --spare-iface   # ws24 client iface; exit 3 if none
 
-  Bounded armed run (asks one hidden sudo password; always cleans up; max 3600s):
+  Bounded armed run (asks one hidden sudo password; always cleans up; max 3600s;
+  skips early with RESULT=SKIP when ws24 has no spare Wi-Fi interface):
     python3 scripts/maintenance/run-recorded-operator.py --name wifi-backchannel-use -- python3 scripts/maintenance/backchannel-e2e.py --arm --hold-seconds 600
 
   Playwright UX/API check (loads OPENCODE_SERVER_PASSWORD from .env.local; never echo):
@@ -635,11 +637,14 @@ pulse.py
 choice-gate.py
     Turns a blocking human item into an explicit decision. scripts/choices.json
     is the single source: question, why, recommended option and options with
-    kind=script|human|accept|defer. --auto executes only safe script options;
-    a human option prints its exact commands and is never auto-run. The
-    selection is recorded in data/observability/choices.json and one DECISION
-    ledger row; /api/choices serves the same list. --apply ID=OPTION/--json/
-    --self-test.
+    kind=script|human|accept|defer, optional precondition guards and a verify
+    command. --emit [ID=OPTION] prints the resolved command line plus verify
+    for each pending recommended option without recording anything; a failed
+    precondition prints BLOCKED and exits 2. --auto executes only safe script
+    options; a human option prints its exact commands and is never auto-run.
+    The selection is recorded in data/observability/choices.json and one
+    DECISION ledger row; /api/choices serves the same list. --apply ID=OPTION/
+    --force/--json/--self-test.
 
 usability-suite.py
     Cited usability screen. Static layer: HTTP reachability + a11y-audit.mjs
@@ -2289,7 +2294,7 @@ Catalog backfill — 2026-12-18
   test-system-ux-upgrade.py      Playwright desktop/mobile test for System DuckDB error search, evidence link and responsiveness.
   maintenance/repo-sync-activate.py fast-forward a clean checkout from origin and activate user capture/auto-recovery services.
   maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
-  maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --self-test).
+  maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --spare-iface, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
   maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).

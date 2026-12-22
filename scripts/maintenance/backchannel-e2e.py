@@ -106,11 +106,29 @@ def brief(out, err=""):
     return " | ".join((out or err or "").strip().splitlines())[:300]
 
 
+def resolve_ws_iface(explicit=""):
+    name = explicit or os.environ.get("BACKCHANNEL_WS24_IFACE", "")
+    if name:
+        if not os.path.isdir("/sys/class/net/%s/wireless" % name):
+            return "", "interface not found or not wireless: " + name
+        return name, "explicit"
+    rc, out, err = run([sys.executable, str(SCRIPT), "--spare-iface"], timeout=15, capture=True)
+    if rc == 0 and (out or "").strip():
+        candidate = (out or "").strip().splitlines()[-1].split()[-1]
+        if os.path.isdir("/sys/class/net/%s/wireless" % candidate):
+            return candidate, "auto"
+        return "", "unexpected spare-iface output: " + brief(out, err)
+    return "", brief(out, err) or ("spare-iface rc=%s" % rc)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arm", action="store_true", help="explicitly arm a bounded live backchannel hold")
     parser.add_argument("--hold-seconds", type=int, default=0, help="hold backchannel open after tests (requires --arm, max 3600)")
     parser.add_argument("--rotate-keys", action="store_true", help="rotate local app/Wi-Fi key files before staging (0600)")
+    parser.add_argument("--ws24-iface", default="", help="ws24 client Wi-Fi interface (default: resolve a spare non-uplink iface)")
+    parser.add_argument("--lighthouse-iface", default="", help="Lighthouse client Wi-Fi interface (default: resolve a spare non-uplink iface)")
+    parser.add_argument("--print-iface", action="store_true", help="print the resolved ws24 client iface and exit")
     args = parser.parse_args()
     if args.hold_seconds and not args.arm:
         log("refusing hold: --hold-seconds requires explicit --arm")
@@ -118,13 +136,24 @@ def main():
     if args.hold_seconds > 3600:
         log("refusing hold: max --hold-seconds is 3600")
         return 2
-    log("starting encrypted spare-radio backchannel e2e" + (" (armed hold=%ds)" % args.hold_seconds if args.hold_seconds else ""))
+    ws_iface, detail = resolve_ws_iface(args.ws24_iface)
+    if args.print_iface:
+        if ws_iface:
+            print("iface=%s source=%s" % (ws_iface, detail))
+            return 0
+        print("BLOCKED: " + detail)
+        return 3
+    if not ws_iface:
+        log("RESULT=SKIP blocked=%s (connect the USB adapter or pass --ws24-iface)" % detail)
+        return 3
+    log("starting encrypted spare-radio backchannel e2e ws24_iface=%s" % ws_iface + (" (armed hold=%ds)" % args.hold_seconds if args.hold_seconds else ""))
     password = os.environ.get("BACKCHANNEL_SUDO_PASSWORD") or getpass.getpass(
         "owner sudo password for ws24 + Darkhouse (hidden): ")
     if not password:
         log("no sudo password provided")
         return 2
     ok = False
+    lh_iface = ""
     try:
         key_mode = "--rotate-keys" if args.rotate_keys else "--init-keys"
         rc, out, err = run(["python3", str(SCRIPT), key_mode, "--wifi-psk-file", str(WIFI_LOCAL),
@@ -141,13 +170,28 @@ def main():
             log("stage %s script=%s psk=%s key=%s chmod=%s" % (host, c1, c2, c3, rc_ch))
             if c1 or c2 or c3 or rc_ch:
                 return 1
+        lh_iface = args.lighthouse_iface or os.environ.get("BACKCHANNEL_LIGHTHOUSE_IFACE", "")
+        lh_detail = ""
+        if not lh_iface:
+            rc, out, err = ssh(LH, "python3 ~/.local/bin/wifi-backchannel.py --spare-iface", timeout=20, capture=True)
+            if rc == 0 and (out or "").strip():
+                lh_iface = (out or "").strip().splitlines()[-1].split()[-1]
+            else:
+                lh_detail = brief(out, err) or ("spare-iface rc=%s" % rc)
+        if not lh_iface:
+            log("RESULT=SKIP blocked=Lighthouse: %s (connect a USB adapter or pass --lighthouse-iface)" % lh_detail)
+            return 3
+        if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in lh_iface):
+            log("RESULT=SKIP blocked=invalid Lighthouse iface name: %r" % lh_iface)
+            return 3
+        log("resolved Lighthouse iface=%s" % lh_iface)
         # Preflight cleanup/restore on all nodes (kills stale servers/profiles, resumes watchdog)
         rc, out, err = sudo_local(["python3", str(SCRIPT), "--cleanup"], password, timeout=60, capture=True)
         log("preflight cleanup ws24 rc=%s %s" % (rc, brief(out, err)))
         rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s18u1u1 --prev-profile belkin2-10df-3",
                                 password, timeout=120, capture=True)
         log("preflight cleanup Darkhouse rc=%s %s" % (rc, brief(out, err)))
-        rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s20u1",
+        rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface " + lh_iface,
                            timeout=90, capture=True)
         log("preflight cleanup Lighthouse rc=%s %s" % (rc, brief(out, err)))
         # Ensure wlp5s0 primary is up on Darkhouse (separate sudo calls)
@@ -165,22 +209,28 @@ def main():
             return 1
         rc, out, err = ssh(DH, "python3 ~/.local/bin/wifi-backchannel.py --status", timeout=25, capture=True)
         log("host status " + brief(out, err)[:420])
-        rc, out, err = sudo_local(["python3", str(SCRIPT), "--join", "--iface", "wlp0s16f0u1",
+        rc, out, err = sudo_local(["python3", str(SCRIPT), "--join", "--iface", ws_iface,
                                    "--ssid", "opencode-backchannel", "--address", "10.42.78.124/24",
                                    "--channel", "6", "--wifi-psk-file", str(WIFI_LOCAL),
                                    "--allow-open-link"], password, timeout=150, capture=True)
         log("ws24 join rc=%s %s" % (rc, brief(out, err)))
         if rc != 0:
             return 1
-        rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --join --iface wlp0s20u1 --ssid opencode-backchannel --address 10.42.78.101/24 --channel 6 --wifi-psk-file ~/.config/wifi-backchannel.psk --allow-open-link",
+        rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --join --iface " + lh_iface + " --ssid opencode-backchannel --address 10.42.78.101/24 --channel 6 --wifi-psk-file ~/.config/wifi-backchannel.psk --allow-open-link",
                            timeout=150, capture=True)
         log("Lighthouse join rc=%s %s" % (rc, brief(out, err)))
         if rc != 0:
             return 1
         time.sleep(2)
-        rc, out, err = run(["ping", "-n", "-c", "2", "-W", "1", "-I", "wlp0s16f0u1", "10.42.78.1"], timeout=12, capture=True)
+        rc, out, err = run(["ping", "-n", "-c", "2", "-W", "1", "-I", ws_iface, "10.42.78.1"], timeout=12, capture=True)
         log("ws24 ping host rc=%s loss0=%s" % (rc, "0% packet loss" in out.lower()))
-        rc2, out2, err2 = ssh(LH, "ping -n -c 2 -W 1 -I wlp0s20u1 10.42.78.1", timeout=15, capture=True)
+        rc2, out2, err2 = 1, "", ""
+        for attempt in (1, 2, 3):
+            rc2, out2, err2 = ssh(LH, "ping -n -c 2 -W 1 -I " + lh_iface + " 10.42.78.1", timeout=15, capture=True)
+            if rc2 == 0:
+                break
+            log("Lighthouse ping attempt %d rc=%s %s" % (attempt, rc2, brief(out2, err2)))
+            time.sleep(2)
         log("Lighthouse ping host rc=%s loss0=%s" % (rc2, "0% packet loss" in out2.lower()))
         tcp = tcp_ok("10.42.78.1", 8787)
         log("TCP 8787 from ws24=%s" % tcp)
@@ -267,7 +317,7 @@ def main():
         except Exception as exc:
             log("cleanup Darkhouse error: %s" % str(exc)[:140])
         try:
-            rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s20u1",
+            rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup" + (" --iface " + lh_iface if lh_iface else ""),
                                timeout=90, capture=True)
             log("cleanup Lighthouse rc=%s %s" % (rc, brief(out, err)))
         except Exception as exc:

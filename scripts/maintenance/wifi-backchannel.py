@@ -13,13 +13,14 @@ forward secrecy and certificate authentication without waiting for WPA3 hardware
 Recommended topology:
   host   Darkhouse wlp0s18u1u1 (rt73usb) isolated no-NAT AP 10.42.78.1/24; wl wlp5s0 stays primary uplink
          (WPA2 AP unsupported on wl/rt73usb; AES-256-CBC+HMAC-SHA256 app layer encrypts all status/guidance)
-  client ws24 wlp0s16f0u1 static 10.42.78.124/24 (primary stays belkin2)
+  client ws24 <spare USB iface, resolved by --spare-iface> static 10.42.78.124/24 (primary stays belkin2)
   client Lighthouse wlp0s20u1 static 10.42.78.101/24 (primary stays b43/belkin2)
 The host radio role swap is reversible; stop-host restores the previous primary.
 
 Commands:
   --init-keys --wifi-psk-file F --app-key-file F
   --plan
+  --spare-iface          # print a wireless iface without the default route; exit 3 if none
   --start-host --iface IF --ssid S --address 10.42.78.1/24 --channel 6 \
       --wifi-psk-file W --app-key-file A
   --serve --bind 10.42.78.1 --port 8787 --app-key-file A --store-dir D
@@ -419,6 +420,42 @@ def default_route():
             gw = parts[parts.index("via") + 1] if "via" in parts and parts.index("via") + 1 < len(parts) else ""
             return parts[parts.index("dev") + 1], gw
     return "", ""
+
+
+def wireless_ifaces(root=None):
+    base = Path(root) if root else Path("/sys/class/net")
+    try:
+        names = [p.name for p in base.iterdir() if (p / "wireless").is_dir()]
+    except OSError:
+        return []
+    return sorted(n for n in names if not n.startswith("p2p-"))
+
+
+def primary_iface(route_file=None):
+    path = Path(route_file) if route_file else Path("/proc/net/route")
+    try:
+        rows = path.read_text().splitlines()[1:]
+    except OSError:
+        return ""
+    best = ("", 1 << 30)
+    for ln in rows:
+        f = ln.split()
+        if len(f) >= 8 and f[1] == "00000000" and f[7] == "00000000":
+            try:
+                metric = int(f[6])
+            except ValueError:
+                metric = 1 << 30
+            if metric < best[1]:
+                best = (f[0], metric)
+    return best[0]
+
+
+def spare_iface(root=None, route_file=None):
+    primary = primary_iface(route_file)
+    for name in wireless_ifaces(root):
+        if name != primary:
+            return name
+    return ""
 
 
 def gateway_ok(iface, gw):
@@ -962,8 +999,28 @@ def self_test():
     g_req = guidance_for({"node": "ws24", "overall": "healthy"}, {}, queued_request={"node": "ws24", "action": "mesh_soak_report", "status": "queued_for_operator_review"})
     check("queued request surfaced", g_req.get("queued_request", {}).get("status") == "queued_for_operator_review")
     check("TLS 1.3 mTLS handshake", _tls_self_test())
+    check("spare iface detection", _spare_iface_self_test())
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
+
+
+def _spare_iface_self_test():
+    try:
+        with tempfile.TemporaryDirectory(prefix="wifi-backchannel-spare.") as td:
+            root = Path(td) / "net"
+            route = Path(td) / "route"
+            for n in ("wlp5s0", "wlp0s16f0u1"):
+                (root / n / "wireless").mkdir(parents=True)
+            route.write_text("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+                             "wlp5s0\t00000000\t0104A8C0\t0003\t0\t0\t50\t00000000\t0\t0\t0\n"
+                             "wlp0s16f0u1\t00000000\t0104A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
+            if spare_iface(root, route) != "wlp0s16f0u1":
+                return False
+            (root / "wlp0s16f0u1" / "wireless").rmdir()
+            (root / "wlp0s16f0u1").rmdir()
+            return spare_iface(root, route) == ""
+    except OSError:
+        return False
 
 
 def _tls_self_test():
@@ -1076,10 +1133,19 @@ def main(argv=None):
     parser.add_argument("--tls-key", default="")
     parser.add_argument("--tls-server-name", default="")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--spare-iface", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
+    if args.spare_iface:
+        name = spare_iface()
+        if name:
+            print(name)
+            return 0
+        say("BLOCKED: no spare Wi-Fi interface (wireless=%s default=%s)"
+            % (",".join(wireless_ifaces()) or "none", default_route()[0] or "none"))
+        return 3
     if args.rotate_keys:
         try:
             return rotate_keys(args.wifi_psk_file, args.app_key_file)
