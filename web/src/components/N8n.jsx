@@ -10,6 +10,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import { fetchJSON } from "../lib.js";
 
 function ageLabel(iso) {
@@ -43,13 +44,14 @@ function fmtBytes(bytes) {
 }
 
 function StatusBar({ success, error, waiting, running, other }) {
+  const theme = useTheme();
   const total = Math.max(1, (success || 0) + (error || 0) + (waiting || 0) + (running || 0) + (other || 0));
   const parts = [
-    ["success", success || 0, "#3fb950"],
-    ["error", error || 0, "#f85149"],
-    ["waiting", waiting || 0, "#d29922"],
-    ["running", running || 0, "#58a6ff"],
-    ["other", other || 0, "#8b949e"],
+    ["success", success || 0, theme.palette.success.main],
+    ["error", error || 0, theme.palette.error.main],
+    ["waiting", waiting || 0, theme.palette.warning.main],
+    ["running", running || 0, theme.palette.secondary.main],
+    ["other", other || 0, theme.palette.text.secondary],
   ];
   return (
     <Box>

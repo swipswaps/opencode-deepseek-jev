@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """audit-app-live.py — Playwright live audit of every /app component.
 
-Checks all eight MUI views at desktop and mobile widths, measures navigation
+Checks every MUI /app view at desktop and mobile widths, measures navigation
 latency, DOM size, JS heap, script/layout cost, API traffic, overflow, control
 accessibility, console/page errors, and SSE snapshot/delta activity while the
 session log is moving. Also measures a cold shell load and a live SSE soak.
+The expected unauthenticated n8n editor login (401 from /n8n/rest/), the
+documented optional Fedora 45 helper status 503 (/api/f45/status), and inline
+links inside prose (WCAG 2.5.8 target-size exception) are handled; the Chrome
+channel falls back to Playwright bundled Chromium.
 
 Usage:
   ./scripts/browser-python.sh scripts/audit-app-live.py \
@@ -31,12 +35,21 @@ VIEWS = [
     {"id": "network", "heading": "Network & devices",
      "markers": ["Connection map", "Live network", "Live signal", "Live gateway RTT",
                  "Live throughput", "What the code does with this"]},
+    {"id": "system", "heading": "System & applications",
+     "markers": ["System & applications", "Log error search & fixes (DuckDB)",
+                 "Automated recovery & recurring flags"]},
+    {"id": "evidence", "heading": "Incident evidence explorer",
+     "markers": ["Incident evidence explorer", "Hardware, settings & service evidence graph"]},
+    {"id": "n8n", "heading": "n8n automation",
+     "markers": ["n8n automation", "Execution health", "Workflows"]},
+    {"id": "n8n-editor", "heading": "n8n editor",
+     "markers": ["n8n editor", "Same-origin authenticated proxy", "Open in new tab"]},
     {"id": "activity", "heading": "Activity timeline", "markers": ["Activity timeline"]},
     {"id": "sessions", "heading": "Sessions", "markers": ["Sessions"]},
     {"id": "lineage", "heading": "Failure / win lineage", "markers": ["Failure / win lineage"]},
     {"id": "todos", "heading": "Todos", "markers": ["Todos"]},
-    {"id": "usability", "heading": "Usability", "markers": ["Usability"]},
-    {"id": "settings", "heading": "Settings", "markers": ["Settings"]},
+    {"id": "usability", "heading": "Usability", "markers": ["Usability", "Automated evidence"]},
+    {"id": "settings", "heading": "Settings", "markers": ["Settings", "Keys"]},
 ]
 
 IGNORE_CONSOLE = (
@@ -45,6 +58,24 @@ IGNORE_CONSOLE = (
     "ERR_CONNECTION_RESET", "ERR_NETWORK_CHANGED",
     "fetching the script",
 )
+
+
+def ignored_console(msg, n8n_editor=False):
+    if msg.type != "error":
+        return True
+    text = msg.text or ""
+    if any(k in text for k in IGNORE_CONSOLE):
+        return True
+    url = (msg.location or {}).get("url", "")
+    if "status of 503" in text and "/api/f45/status" in url:
+        return True
+    if n8n_editor and "401" in text and "/n8n/rest/" in url:
+        return True
+    return False
+
+
+def ignored_pageerror(err, n8n_editor=False):
+    return bool(n8n_editor and "Unauthorized" in str(err))
 
 INIT_SSE = """
 (() => {
@@ -157,10 +188,17 @@ def analyze_dom(page, markers: list):
         .map((el) => el.tagName + ' ' + String(el.className).slice(0, 70));
       const targets = controls.map((el) => {
         const r = el.getBoundingClientRect();
-        return { tag: el.tagName, name: nm(el).slice(0, 48), w: Math.round(r.width), h: Math.round(r.height) };
+        const cs = getComputedStyle(el);
+        const text = nm(el);
+        const parentText = (el.parentElement && el.parentElement.innerText) || '';
+        const inlineProse = el.tagName === 'A' && cs.display === 'inline' &&
+          parentText.trim().length > text.length + 12;
+        return { tag: el.tagName, name: text.slice(0, 48), w: Math.round(r.width),
+                 h: Math.round(r.height), inline_prose: inlineProse };
       });
-      const small24 = targets.filter((t) => t.w < 24 || t.h < 24);
-      const small44 = targets.filter((t) => t.w < 44 || t.h < 44);
+      const actionable = targets.filter((t) => !t.inline_prose);
+      const small24 = actionable.filter((t) => t.w < 24 || t.h < 24);
+      const small44 = actionable.filter((t) => t.w < 44 || t.h < 44);
       const text = document.body.innerText || '';
       const heads = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(vis)
         .map((el) => ({ tag: el.tagName, text: (el.innerText || '').trim().slice(0, 80) }));
@@ -247,9 +285,8 @@ def cold_load(browser, args, creds):
     page = ctx.new_page()
     errors = []
     responses = []
-    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
-    page.on("console", lambda m: errors.append("console: " + m.text)
-            if m.type == "error" and not any(k in m.text for k in IGNORE_CONSOLE) else None)
+    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)) if not ignored_pageerror(e) else None)
+    page.on("console", lambda m: errors.append("console: " + m.text) if not ignored_console(m) else None)
     def on_cold_response(r):
         if r.status >= 400:
             responses.append({"path": urlparse(r.url).path, "status": r.status,
@@ -303,17 +340,17 @@ def audit_view(browser, args, creds, view, mode, width, height):
     bad_responses = []
     api_status = Counter()
     api_encoding = {}
-    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
-    page.on("console", lambda m: errors.append("console: " + m.text)
-
-            if m.type == "error" and not any(k in m.text for k in IGNORE_CONSOLE) else None)
+    n8n_editor = view["id"] == "n8n-editor"
+    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)) if not ignored_pageerror(e, n8n_editor) else None)
+    page.on("console", lambda m: errors.append("console: " + m.text) if not ignored_console(m, n8n_editor) else None)
 
     def on_response(r):
         path = urlparse(r.url).path
         if path.startswith("/api/"):
             api_status[path] += 1
             api_encoding[path] = r.headers.get("content-encoding", "")
-        if r.status >= 400 and (path.startswith("/api/") or "/app/assets/" in path):
+        optional_f45_503 = path == "/api/f45/status" and r.status == 503
+        if r.status >= 400 and not optional_f45_503 and (path.startswith("/api/") or "/app/assets/" in path):
             bad_responses.append({"path": path, "status": r.status})
 
     page.on("response", on_response)
@@ -398,9 +435,8 @@ def live_soak(browser, args, creds):
     ctx.add_init_script(INIT_RAF)
     page = ctx.new_page()
     errors = []
-    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
-    page.on("console", lambda m: errors.append("console: " + m.text)
-            if m.type == "error" and not any(k in m.text for k in IGNORE_CONSOLE) else None)
+    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)) if not ignored_pageerror(e) else None)
+    page.on("console", lambda m: errors.append("console: " + m.text) if not ignored_console(m) else None)
     client = ctx.new_cdp_session(page)
     client.send("Performance.enable")
     page.goto(args.base.rstrip("/") + "/app/#overview", wait_until="domcontentloaded", timeout=args.timeout)
@@ -522,8 +558,12 @@ def main() -> int:
         try:
             browser = p.chromium.launch(channel="chrome", headless=not args.headed)
         except Exception as exc:  # noqa: BLE001
-            print("FAIL: cannot launch Chrome channel (%s)" % exc, file=sys.stderr)
-            return 2
+            log("chrome channel unavailable (%s); using bundled Chromium" % str(exc).splitlines()[0])
+            try:
+                browser = p.chromium.launch(headless=not args.headed)
+            except Exception as fallback_exc:  # noqa: BLE001
+                print("FAIL: cannot launch Playwright Chromium (%s)" % fallback_exc, file=sys.stderr)
+                return 2
         try:
             log("cold-load status=measuring")
             report["cold_load"] = cold_load(browser, args, creds)

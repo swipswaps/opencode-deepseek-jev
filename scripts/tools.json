@@ -2113,18 +2113,18 @@
     "id": "audit-app-ux",
     "title": "Playwright UX/a11y audit for the MUI /app",
     "where": "host",
-    "purpose": "Audits the client-rendered React app: one h1 and heading tree, accessible names, first-Tab focus, tap targets (<24 fails WCAG AA, <44 AAA warning), bottom-nav label truncation, aria-current on the active nav, skip link + main landmark, console/page errors, at desktop and mobile widths. Use --base http://172.28.0.2:5099 to bypass caddy under load. Exit 1 on findings.",
+    "purpose": "Audits all 12 client-rendered /app views at desktop (1280x900) and mobile (390x844): one h1 and heading tree, accessible names, first-Tab focus, tap targets (<24 fails WCAG AA, <44 AAA warning; inline prose links use the WCAG 2.5.8 exception), WCAG AA text contrast against the effective solid background, bottom-nav label truncation, aria-current on the active nav, skip link + main landmark, console/page errors (expected optional /api/f45/status 503 and unauthenticated /n8n/rest/ 401 handled), and optional --shots screenshots. Waits for network/animations to settle. Use --base http://172.28.0.2:5099 to bypass caddy under load. Exit 1 on findings.",
     "commands": [
       "./scripts/browser-python.sh scripts/audit-app-ux.py --base http://172.28.0.2:5099 --password \"$OPENCODE_SERVER_PASSWORD\"",
-      "./scripts/browser-python.sh scripts/audit-app-ux.py --json",
-      "./scripts/browser-python.sh scripts/audit-app-ux.py --views settings,usability"
+      "./scripts/browser-python.sh scripts/audit-app-ux.py --json --shots logs/ux-audit",
+      "./scripts/browser-python.sh scripts/audit-app-ux.py --views network,system"
     ]
   },
   {
     "id": "audit-app-live",
     "title": "Playwright live performance and UX audit for every /app component",
     "where": "host",
-    "purpose": "Real Chrome channel audit of all eight MUI views at desktop and mobile widths plus cold shell load and a live SSE soak: navigation latency, DOM/SVG size, JS heap and script/layout deltas, API request count and max latency/payload bytes, overflow, unnamed controls, tap targets <24px, console/page/request failures, SSE snapshot/delta updates while logging proceeds, and full-page screenshots. Writes a JSON report; exits 1 on hard findings. Run with ./scripts/browser-python.sh scripts/audit-app-live.py --base https://127.0.0.1:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json-out logs/ux-live-audit.json --shots logs/ux-live-audit.",
+    "purpose": "Audits all 12 /app views at desktop and mobile widths plus cold shell load and a live SSE soak: navigation latency, DOM/SVG size, JS heap and script/layout deltas, API request count and max latency/payload bytes, overflow, unnamed controls, tap targets <24px (inline prose links use the WCAG 2.5.8 exception), console/page/request failures (expected unauthenticated n8n editor 401 and optional /api/f45/status 503 handled), SSE snapshot/delta updates while logging proceeds, and full-page screenshots. Falls back from the Chrome channel to Playwright bundled Chromium. Writes a JSON report; exits 1 on hard findings. Run with ./scripts/browser-python.sh scripts/audit-app-live.py --base https://127.0.0.1:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json-out logs/ux-live-audit.json --shots logs/ux-live-audit.",
     "commands": [
       "./scripts/browser-python.sh scripts/audit-app-live.py --base https://127.0.0.1:5099 --password \"$OPENCODE_SERVER_PASSWORD\" --json-out logs/ux-live-audit.json --shots logs/ux-live-audit",
       "./scripts/browser-python.sh scripts/audit-app-live.py --views lineage,network --json-out logs/ux-live-subset.json",

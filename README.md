@@ -86,6 +86,32 @@ Measured evidence (2026-12-22):
 - Install the host applier once with `./scripts/network-request-install.sh`
   (no sudo); remove it with `--uninstall`.
 
+### UX/accessibility audit — 2026-12-22
+
+`scripts/audit-app-ux.py` now covers all 12 `/app` views at 1280×900 and
+390×844 (24 checks): headings, accessible names, first-Tab focus visibility,
+tap targets (inline prose links use the WCAG 2.5.8 exception), text contrast
+(WCAG AA 4.5:1 normal / 3:1 large), active-nav state, landmarks, and
+console/page errors. Result: **0 findings**. The pass fixed light-theme
+secondary text (`#0969da`) and moved the n8n status chips onto the MUI theme
+palette instead of hardcoded dark-theme colors; the audit waits for data and
+transitions to settle and treats the expected `/api/f45/status` 503 and
+unauthenticated `/n8n/rest/` 401 login as handled states. The live audit also
+covers all 12 views with bundled-Chromium fallback: **24/24 checks, 0
+findings, 0 console errors, 0 horizontal overflow**.
+
+Fresh Playwright screenshots from the audited build:
+
+![Overview after contrast fix: KPI values, project pulse, and RUM routes](docs/evidence/ux-overview-2026-12-22-desktop.webp)
+
+![Network on mobile at 390 px: diagram-first hero and controls](docs/evidence/ux-network-2026-12-22-mobile.webp)
+
+![System & applications: searchable log errors and automated recovery status](docs/evidence/ux-system-2026-12-22-desktop.webp)
+
+![Incident evidence: recovery flags, stored methods, and evidence graph](docs/evidence/ux-evidence-2026-12-22-desktop.webp)
+
+![n8n automation: theme-aware status chips with WCAG AA contrast](docs/evidence/ux-n8n-2026-12-22-desktop.webp)
+
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
 > **Canonical starting point.** Latest durable handoff:
@@ -2304,10 +2330,10 @@ Anthropic was hard-paused and verified absent from the container environment.
   **Verified 2026-11-11:** **12/12** (desktop 1280×900 + mobile 390×844) in
   10 s; `.24` posture **23/0**; secret scan clean.
 - `scripts/audit-app-ux.py` audits the React DOM (Playwright): h1/heading tree,
-  accessible names, focus, tap targets, nav state, and console errors. The
-  2026-11-11 run found and fixed the missing h1 on every view, then the
-  residual `APP-UX-1` items (search labels, `aria-current`, 44px mobile
-  targets). Current audit: **0 findings**; battery **12/12**.
+  accessible names, focus, tap targets, text contrast, nav state, and console
+  errors. Re-verified 2026-12-22: **12/12 views, 0 findings**;
+  `audit-app-live.py` **24/24 view checks, 0 findings** (bundled Chromium
+  fallback when the Chrome channel is absent).
 
 `web/dist` is a build artifact (gitignored): run `cd web && npm run build` (or
 `./scripts/web-build-restart.sh`) after a checkout.

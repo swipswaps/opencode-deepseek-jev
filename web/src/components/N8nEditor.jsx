@@ -66,7 +66,7 @@ export default function N8nEditor() {
             title="n8n editor"
             src="/n8n/"
             allow="clipboard-read; clipboard-write"
-            sx={{ display: "block", width: "100%", height: { xs: "calc(100vh - 250px)", md: "calc(100vh - 210px)" }, minHeight: 680, border: 0, borderRadius: 1, bgcolor: "background.paper" }}
+            sx={{ display: "block", width: "100%", height: { xs: "calc(100vh - 250px)", md: "calc(100vh - 210px)" }, minHeight: 680, border: 0, borderRadius: 1, bgcolor: "background.paper", "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}
           />
         </CardContent>
       </Card>

@@ -8,7 +8,7 @@ export function makeTheme(mode) {
     palette: {
       mode,
       primary: { main: dark ? "#56d364" : "#1a7f37" },
-      secondary: { main: "#58a6ff" },
+      secondary: { main: dark ? "#58a6ff" : "#0969da" },
       error: { main: dark ? "#ff938a" : "#cf222e" },
       warning: { main: dark ? "#f2cc60" : "#9a6700" },
       success: { main: dark ? "#56d364" : "#1a7f37" },

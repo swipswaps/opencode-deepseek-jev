@@ -1040,13 +1040,17 @@ test-app-playwright.py
 
 audit-app-ux.py
     Playwright UX/accessibility audit for the MUI /app (the React pages are
-    client-rendered, so a11y-audit.mjs cannot see them). For each view at
+    client-rendered, so a11y-audit.mjs cannot see them). For all 12 views at
     1280x900 and 390x844: one h1 and heading tree, accessible names, first-Tab
-    focus, tap targets (<24 px fails WCAG AA, <44 px is the AAA warning),
-    bottom-nav label truncation, aria-current on the active nav, skip link +
-    main landmark, console/page errors. Run with the host browser venv:
+    focus, tap targets (<24 px fails WCAG AA, <44 px is the AAA warning; inline
+    prose links use the WCAG 2.5.8 exception), WCAG AA text contrast against
+    the effective solid background, bottom-nav label truncation, aria-current on
+    the active nav, skip link + main landmark, console/page errors (expected
+    optional /api/f45/status 503 and unauthenticated /n8n/rest/ 401 handled),
+    and optional --shots screenshots. Waits for network/animations to settle.
+    Run with the host browser venv:
     ./scripts/browser-python.sh scripts/audit-app-ux.py --base http://172.28.0.2:5099
-    (--json, --views). Exit 1 on findings.
+    (--json, --views, --shots). Exit 1 on findings.
 
 thinking.sh
     Live view of what the agent is doing while "thinking": tails the opencode
