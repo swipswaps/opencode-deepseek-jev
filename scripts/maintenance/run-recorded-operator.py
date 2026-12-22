@@ -1,8 +1,10 @@
 #!/bin/sh
 ''''exec python3 "$0" "$@" # '''
-"""run-recorded-operator.py — run an operator script under asciinema and save .txt.
+"""run-recorded-operator.py — run an operator script and save .cast + .txt.
 
-Saves both an asciicast recording (.cast) and plain-text transcript (.txt) under
+Uses asciinema when installed; otherwise falls back to the standard-library
+recorder pty-record.py (no package, no network). Saves both an asciicast
+recording (.cast) and a plain-text transcript (.txt) under
 data/observability/asciinema/ and appends an index row to index.jsonl so the
 output can be referenced from chat/log databases without copy-pasting.
 
@@ -26,6 +28,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = REPO / "data/observability/asciinema"
+PTY_RECORD = REPO / "scripts/maintenance/pty-record.py"
 
 
 def now_iso():
@@ -61,13 +64,9 @@ def main(argv=None):
     if not cmd:
         cmd = [sys.executable, str(REPO / "scripts/maintenance/activate-fallback-e2e.py")]
     try:
-        ver_rc = run(["asciinema", "--version"])
-    except OSError as exc:
-        print("[record] asciinema unavailable: %s" % exc, flush=True)
-        return 2
-    if ver_rc != 0:
-        print("[record] asciinema --version failed rc=%s" % ver_rc, flush=True)
-        return 2
+        asciinema_ok = run(["asciinema", "--version"]) == 0
+    except OSError:
+        asciinema_ok = False
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -76,32 +75,37 @@ def main(argv=None):
     txt = out_dir / (base + ".txt")
     cmdline = shlex.join(cmd)
     title = args.name
-    rcfile = out_dir / (base + ".rc")
-    cmdsh = out_dir / (base + ".cmd.sh")
-    cmdsh.write_text("#!/bin/sh\n" + cmdline + "\nrc=$?\nprintf '%s\\n' \"$rc\" > " +
-                     shlex.quote(str(rcfile)) + "\nexit \"$rc\"\n", encoding="utf-8")
-    os.chmod(cmdsh, 0o755)
-    wrapped = "sh " + shlex.quote(str(cmdsh))
     print("[record] starting: %s" % cmdline, flush=True)
-    rc = run(["asciinema", "rec", "--overwrite", "--output-format", "asciicast-v3",
-              "--title", title, "--idle-time-limit", "2.0", "--command", wrapped, str(cast)])
-    rc_int = int(rc)
-    if rcfile.exists():
-        try:
-            rc_int = int(rcfile.read_text(encoding="utf-8").strip() or "0")
-        except (OSError, ValueError):
-            pass
-    if cast.exists():
-        conv_rc = run(["asciinema", "convert", "--overwrite", "-f", "txt", str(cast), str(txt)])
-        if conv_rc != 0:
-            print("[record] txt conversion failed rc=%s (cast retained)" % conv_rc, flush=True)
+    if not asciinema_ok:
+        print("[record] asciinema unavailable; using stdlib pty recorder", flush=True)
+        rc_int = int(run([sys.executable, str(PTY_RECORD), "--out", str(out_dir / base),
+                          "--title", title, "--"] + cmd))
     else:
-        print("[record] no cast file written", flush=True)
-    for temp in (cmdsh, rcfile):
-        try:
-            temp.unlink()
-        except OSError:
-            pass
+        rcfile = out_dir / (base + ".rc")
+        cmdsh = out_dir / (base + ".cmd.sh")
+        cmdsh.write_text("#!/bin/sh\n" + cmdline + "\nrc=$?\nprintf '%s\\n' \"$rc\" > " +
+                         shlex.quote(str(rcfile)) + "\nexit \"$rc\"\n", encoding="utf-8")
+        os.chmod(cmdsh, 0o755)
+        wrapped = "sh " + shlex.quote(str(cmdsh))
+        rc = run(["asciinema", "rec", "--overwrite", "--output-format", "asciicast-v3",
+                  "--title", title, "--idle-time-limit", "2.0", "--command", wrapped, str(cast)])
+        rc_int = int(rc)
+        if rcfile.exists():
+            try:
+                rc_int = int(rcfile.read_text(encoding="utf-8").strip() or "0")
+            except (OSError, ValueError):
+                pass
+        if cast.exists():
+            conv_rc = run(["asciinema", "convert", "--overwrite", "-f", "txt", str(cast), str(txt)])
+            if conv_rc != 0:
+                print("[record] txt conversion failed rc=%s (cast retained)" % conv_rc, flush=True)
+        else:
+            print("[record] no cast file written", flush=True)
+        for temp in (cmdsh, rcfile):
+            try:
+                temp.unlink()
+            except OSError:
+                pass
     row = {
         "ts": now_iso(),
         "name": args.name,

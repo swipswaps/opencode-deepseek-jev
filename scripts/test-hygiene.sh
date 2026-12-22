@@ -115,6 +115,13 @@ main() {
         tail -6 "$work/sd.txt"
     fi
 
+    if python3 "$REPO/scripts/check-autonomy.py" --self-test > "$work/ca.txt" 2>&1; then
+        ok 'check-autonomy: guard self-test'
+    else
+        bad 'check-autonomy: guard self-test'
+        tail -6 "$work/ca.txt"
+    fi
+
     if "$REPO/scripts/install-source-guard.sh" --self-test > "$work/isg.txt" 2>&1; then
         ok 'install-source-guard: hook + CI installer self-test'
     else
@@ -291,7 +298,7 @@ PY
     done
 
     local maint_tool
-    for maint_tool in backchannel-failover wifi-backchannel; do
+    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record; do
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/maintenance/$maint_tool.py" --self-test > "$work/${maint_tool}_st.txt" 2>&1; then
             ok "$maint_tool: self-test"
         else

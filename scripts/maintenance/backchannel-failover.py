@@ -27,10 +27,18 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
-BC = REPO / "scripts/maintenance/wifi-backchannel.py"
-WD = REPO / "scripts/maintenance/node-net-watchdog.py"
-USB = REPO / "scripts/maintenance/wifi-usb-recover.sh"
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+
+
+def tool(name):
+    local = HERE / name
+    return local if local.is_file() else REPO / "scripts/maintenance" / name
+
+
+BC = tool("wifi-backchannel.py")
+WD = tool("node-net-watchdog.py")
+USB = tool("wifi-usb-recover.sh")
 SSID = "opencode-backchannel"
 ADDRESS = "10.42.78.124/24"
 CHANNEL = "6"
@@ -125,6 +133,9 @@ def gateway_ok(iface, gw):
 
 def pick_primary(rows, joined_state, override=""):
     if override:
+        for row in rows:
+            if row["iface"] == override:
+                return override, row["gw"], "override"
         return override, "", "override"
     if joined_state and joined_state.get("primary_if"):
         return joined_state["primary_if"], joined_state.get("primary_gw") or "", "backchannel-state"
@@ -138,6 +149,22 @@ def recovered_now(primary_iface):
     if primary_iface:
         return iface == primary_iface and gateway_ok(iface, gw)
     return bool(iface) and gateway_ok(iface, gw)
+
+
+def probe_state(rows, client, override, ping):
+    iface, gw, source = pick_primary(rows, client, override)
+    joined = bool(client)
+    if joined and iface and iface == client.get("iface"):
+        iface, gw, source = "", "", "backchannel-only"
+    up = bool(iface) and bool(gw) and ping(iface, gw)
+    return {"iface": iface, "gw": gw, "up": up, "source": source, "joined": joined}
+
+
+def probe(primary_iface=""):
+    doc = probe_state(default_rows(), bc_status().get("client_state") or {}, primary_iface, gateway_ok)
+    doc["addr"] = iface_addr(doc["iface"]) if doc["iface"] else ""
+    print(json.dumps(doc, sort_keys=True))
+    return 0 if doc["up"] else 1
 
 
 def spare_iface():
@@ -173,7 +200,9 @@ def ladder(iface, usb):
 
 
 def ledger(resource, verdict, detail):
-    script = REPO / "scripts/ledger.py"
+    script = HERE / "ledger.py"
+    if not script.is_file():
+        script = REPO / "scripts/ledger.py"
     if not script.is_file():
         return
     try:
@@ -223,6 +252,8 @@ def self_test():
     check("pick primary from backchannel state",
           pick_primary(rows, {"primary_if": "wlpX", "primary_gw": "g"}) == ("wlpX", "g", "backchannel-state"))
     check("pick primary override", pick_primary(rows, {"primary_if": "wlpX"}, "wlpY")[0] == "wlpY")
+    check("pick primary override keeps gateway",
+          pick_primary(rows, {}, "wlp5s0") == ("wlp5s0", "192.168.4.1", "override"))
     check("owner home under sudo", resolve_home("owner", lambda n: "/home/owner", "/root") == Path("/home/owner"))
     check("owner home for root", resolve_home("root", lambda n: "/home/root", "/root") == Path("/root"))
     check("owner home fallback", resolve_home("", lambda n: "", "/root") == Path("/root"))
@@ -230,6 +261,12 @@ def self_test():
     check("ladder order usb", names == ["nmcli-connect", "watchdog-recover", "usb-recover", "rfkill-unblock"])
     names = [s[0] for s in ladder("", False)]
     check("ladder without primary", names == ["watchdog-recover", "rfkill-unblock"])
+    doc = probe_state(rows, {}, "", lambda i, g: True)
+    check("probe up via lowest metric", doc["up"] and doc["iface"] == "wlp5s0" and doc["source"] == "default-route")
+    doc = probe_state(rows, {}, "", lambda i, g: False)
+    check("probe down when ping fails", not doc["up"])
+    doc = probe_state([], {"iface": "wlp0s16f0u2", "primary_if": "wlp0s16f0u2"}, "", lambda i, g: True)
+    check("probe backchannel-only", not doc["up"] and doc["source"] == "backchannel-only" and doc["joined"])
     print("backchannel-failover: self-test " + ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 
@@ -243,10 +280,13 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--simulate-primary-down", action="store_true")
     ap.add_argument("--primary-iface", default="")
+    ap.add_argument("--probe", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.probe:
+        return probe(args.primary_iface)
     if not args.plan and not args.apply:
         args.plan = True
     if args.simulate_primary_down and args.apply and not args.dry_run:

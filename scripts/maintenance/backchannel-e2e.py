@@ -2,19 +2,20 @@
 ''''exec python3 "$0" "$@" # '''
 """backchannel-e2e.py — recorded one-command encrypted spare-radio backchannel.
 
-Asks owner sudo password once (hidden; used via sudo -S for local ws24 and
-Darkhouse; Lighthouse uses sudo -n), stages keys/script, cleans stale state,
-starts Darkhouse rt73usb isolated no-NAT AP while wl stays uplink, joins
-ws24/Lighthouse static clients, exchanges AES-256-CBC+HMAC-SHA256 encrypted
-status/guidance (WPA2 attempted first), verifies simulated-down guidance, then
-always cleans up/restores primaries and watchdog.
+Never asks for a password: privileged local and Darkhouse work is delegated to
+the root request agent (priv-agent.py via priv-request.py); Lighthouse uses
+sudo -n. Stages keys/script, cleans stale state, starts Darkhouse rt73usb
+isolated no-NAT AP while wl stays uplink, joins ws24/Lighthouse static clients,
+exchanges AES-256-CBC+HMAC-SHA256 encrypted status/guidance (WPA2 attempted
+first), verifies simulated-down guidance, then always cleans up/restores
+primaries and watchdog.
 """
 
 import argparse
 import fcntl
-import getpass
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -25,6 +26,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/maintenance/wifi-backchannel.py"
 FAILOVER = REPO / "scripts/maintenance/backchannel-failover.py"
+PRIV = REPO / "scripts/maintenance/priv-request.py"
+PRIV_REMOTE = ["python3", "/home/owner/.local/bin/priv-request.py"]
 DH = "owner@10.100.0.25"
 LH = "owner@10.100.0.1"
 WIFI_LOCAL = Path.home() / ".config/wifi-backchannel.psk"
@@ -93,14 +96,25 @@ def run(argv, timeout=120, capture=False):
     return run_input(argv, timeout=timeout, capture=capture)
 
 
-def sudo_local(args, password, timeout=120, capture=False):
-    return run_input(["sudo", "-S", "-p", ""] + list(args), input_text=password + "\n",
-                     timeout=timeout, capture=capture)
+def priv_argv(action, timeout=180, **kwargs):
+    argv = [action, "--wait-timeout", str(timeout + 60)]
+    for key, value in kwargs.items():
+        if value in (None, ""):
+            continue
+        if isinstance(value, bool):
+            value = "1" if value else "0"
+        argv += ["--arg", "%s=%s" % (key, value)]
+    return argv
 
 
-def ssh_sudo(host, cmd, password, timeout=150, capture=False):
-    return run_input(["ssh", "-o", "ConnectTimeout=6", host, "sudo -S -p '' " + cmd],
-                     input_text=password + "\n", timeout=timeout, capture=capture)
+def priv(action, timeout=180, **kwargs):
+    return run([sys.executable, str(PRIV)] + priv_argv(action, timeout, **kwargs),
+               timeout=timeout + 90, capture=True)
+
+
+def ssh_priv(host, action, timeout=180, **kwargs):
+    remote = " ".join(shlex.quote(part) for part in PRIV_REMOTE + priv_argv(action, timeout, **kwargs))
+    return ssh(host, remote, timeout=timeout + 90, capture=True)
 
 
 def ssh(host, cmd, timeout=120, capture=False):
@@ -119,6 +133,14 @@ def tcp_ok(host, port=8787):
             return True
     except OSError:
         return False
+
+
+def tcp_wait(host, port=8787, attempts=6, delay=1.0):
+    for attempt in range(1, attempts + 1):
+        if tcp_ok(host, port):
+            return True, attempt
+        time.sleep(delay)
+    return False, attempts
 
 
 def brief(out, err=""):
@@ -177,11 +199,6 @@ def main():
             log("RESULT=SKIP blocked=%s unreachable over SSH: %s" % (label, brief(out, err)))
             return 3
     log("starting encrypted spare-radio backchannel e2e ws24_iface=%s" % ws_iface + (" (armed hold=%ds)" % args.hold_seconds if args.hold_seconds else ""))
-    password = os.environ.get("BACKCHANNEL_SUDO_PASSWORD") or getpass.getpass(
-        "owner sudo password for ws24 + Darkhouse (hidden): ")
-    if not password:
-        log("no sudo password provided")
-        return 2
     ok = False
     lh_iface = ""
     try:
@@ -193,8 +210,11 @@ def main():
             return 1
         for host in (DH, LH):
             c1, e1 = copy_file(SCRIPT, host, "/home/owner/.local/bin/wifi-backchannel.py")
+            c1b, e1b = copy_file(PRIV, host, "/home/owner/.local/bin/priv-request.py")
             c2, e2 = copy_file(WIFI_LOCAL, host, "/home/owner/.config/wifi-backchannel.psk")
             c3, e3 = copy_file(APP_LOCAL, host, "/home/owner/.config/wifi-backchannel.key")
+            c1 = c1 or c1b
+            e1 = e1 or e1b
             rc_ch, o_ch, e_ch = ssh(host, "chmod 755 ~/.local/bin/wifi-backchannel.py; chmod 600 ~/.config/wifi-backchannel.*",
                                     timeout=20, capture=True)
             log("stage %s script=%s psk=%s key=%s chmod=%s" % (host, c1, c2, c3, rc_ch))
@@ -216,33 +236,34 @@ def main():
             return 3
         log("resolved Lighthouse iface=%s" % lh_iface)
         # Preflight cleanup/restore on all nodes (kills stale servers/profiles, resumes watchdog)
-        rc, out, err = sudo_local(["python3", str(SCRIPT), "--cleanup"], password, timeout=60, capture=True)
+        rc, out, err = priv("backchannel_cleanup", timeout=60)
         log("preflight cleanup ws24 rc=%s %s" % (rc, brief(out, err)))
-        rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s18u1u1 --prev-profile belkin2-10df-3",
-                                password, timeout=120, capture=True)
+        rc, out, err = ssh_priv(DH, "backchannel_cleanup", timeout=120, iface="wlp0s18u1u1",
+                                prev_profile="belkin2-10df-3")
         log("preflight cleanup Darkhouse rc=%s %s" % (rc, brief(out, err)))
         rc, out, err = ssh(LH, "sudo -n python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface " + lh_iface,
                            timeout=90, capture=True)
         log("preflight cleanup Lighthouse rc=%s %s" % (rc, brief(out, err)))
-        # Ensure wlp5s0 primary is up on Darkhouse (separate sudo calls)
-        rc, out, err = ssh_sudo(DH, "nmcli connection modify belkin2-10df-18 connection.autoconnect yes",
-                                password, timeout=30, capture=True)
+        # Ensure wlp5s0 primary is up on Darkhouse (agent actions)
+        rc, out, err = ssh_priv(DH, "nmcli_autoconnect", timeout=30, connection="belkin2-10df-18")
         log("preflight wlp5s0 autoconnect rc=%s %s" % (rc, brief(out, err)))
-        rc, out, err = ssh_sudo(DH, "nmcli connection up belkin2-10df-18 ifname wlp5s0",
-                                password, timeout=45, capture=True)
+        rc, out, err = ssh_priv(DH, "nmcli_connection_up", timeout=45, connection="belkin2-10df-18",
+                                ifname="wlp5s0")
         log("preflight wlp5s0 up rc=%s %s" % (rc, brief(out, err)))
         # Start host AP
-        rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --start-host --iface wlp0s18u1u1 --ssid opencode-backchannel --address 10.42.78.1/24 --channel 6 --wifi-psk-file ~/.config/wifi-backchannel.psk --app-key-file ~/.config/wifi-backchannel.key --allow-open-link --prev-profile belkin2-10df-3",
-                                password, timeout=180, capture=True)
+        rc, out, err = ssh_priv(DH, "backchannel_start_host", timeout=180, iface="wlp0s18u1u1",
+                                ssid="opencode-backchannel", address="10.42.78.1/24", channel=6,
+                                psk_file="/home/owner/.config/wifi-backchannel.psk",
+                                app_key_file="/home/owner/.config/wifi-backchannel.key",
+                                allow_open_link=True, prev_profile="belkin2-10df-3")
         log("host start rc=%s %s" % (rc, brief(out, err)))
         if rc != 0:
             return 1
         rc, out, err = ssh(DH, "python3 ~/.local/bin/wifi-backchannel.py --status", timeout=25, capture=True)
         log("host status " + brief(out, err)[:420])
-        rc, out, err = sudo_local(["python3", str(SCRIPT), "--join", "--iface", ws_iface,
-                                   "--ssid", "opencode-backchannel", "--address", "10.42.78.124/24",
-                                   "--channel", "6", "--wifi-psk-file", str(WIFI_LOCAL),
-                                   "--allow-open-link"], password, timeout=150, capture=True)
+        rc, out, err = priv("backchannel_join", timeout=150, iface=ws_iface,
+                            ssid="opencode-backchannel", address="10.42.78.124/24", channel=6,
+                            psk_file=str(WIFI_LOCAL), allow_open_link=True)
         log("ws24 join rc=%s %s" % (rc, brief(out, err)))
         if rc != 0:
             return 1
@@ -262,8 +283,11 @@ def main():
             log("Lighthouse ping attempt %d rc=%s %s" % (attempt, rc2, brief(out2, err2)))
             time.sleep(2)
         log("Lighthouse ping host rc=%s loss0=%s" % (rc2, "0% packet loss" in out2.lower()))
-        tcp = tcp_ok("10.42.78.1", 8787)
-        log("TCP 8787 from ws24=%s" % tcp)
+        tcp, tcp_attempt = tcp_wait("10.42.78.1", 8787)
+        log("TCP 8787 from ws24=%s attempt=%s" % (tcp, tcp_attempt))
+        if not tcp:
+            rc3, out3, err3 = ssh(DH, "ss -ltn", timeout=15, capture=True)
+            log("host listeners rc=%s %s" % (rc3, brief(out3, err3)[:300]))
         if rc != 0 or rc2 != 0 or not tcp:
             return 1
         rc, out, err = run(["python3", str(SCRIPT), "--client", "--node", "ws24", "--server", "10.42.78.1",
@@ -291,7 +315,7 @@ def main():
         log("ws24 simulated-down guidance rc=%s %s" % (rc, brief(out, err)))
         if rc != 0 or "action=recover_primary" not in (out or ""):
             return 1
-        rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --status", password, timeout=30, capture=True)
+        rc, out, err = ssh(DH, "python3 ~/.local/bin/wifi-backchannel.py --status", timeout=30, capture=True)
         log("host peers/status rc=%s %s" % (rc, brief(out, err)[:500]))
         if args.hold_seconds > 0:
             log("BACKCHANNEL_ARMED host=10.42.78.1 ws24=10.42.78.124 Lighthouse=10.42.78.101 tcp/8787 duration=%ds (Ctrl-C to stop early)" % args.hold_seconds)
@@ -342,18 +366,21 @@ def main():
                 log("failover proof: no primary_if in client state")
                 return 1
             log("failover proof: primary=%s gw=%s; disconnecting" % (prim, pwg or "-"))
-            rc, out, err = sudo_local(["nmcli", "device", "disconnect", prim], password, timeout=60, capture=True)
+            rc, out, err = priv("nmcli_disconnect", timeout=60, device=prim)
             log("failover proof: disconnect rc=%s %s" % (rc, brief(out, err)))
-            rc, out, err = sudo_local(["python3", str(FAILOVER), "--apply", "--primary-iface", prim],
-                                      password, timeout=600, capture=True)
+            rc, out, err = priv("failover_apply", timeout=600, primary_iface=prim)
             log("failover proof: apply rc=%s %s" % (rc, brief(out, err)[:400]))
             if rc not in (0, 3):
                 return 1
-            prc, pout, perr = run(["ping", "-n", "-c", "2", "-W", "1", "-I", prim, pwg or "192.168.4.1"],
-                                  timeout=12, capture=True)
-            log("failover proof: primary ping rc=%s" % prc)
+            prc, pout, perr = 1, "", ""
+            for attempt in (1, 2, 3):
+                prc, pout, perr = priv("failover_probe", timeout=60, primary_iface=prim)
+                log("failover proof: probe attempt %d rc=%s %s" % (attempt, prc, brief(pout, perr)))
+                if prc == 0:
+                    break
+                time.sleep(2)
             if rc == 0 and prc != 0:
-                log("failover proof: script claimed recovery but primary ping failed")
+                log("failover proof: script claimed recovery but the shared probe says down")
                 return 1
             log("failover proof: %s" % ("RECOVERED" if rc == 0 else "FAILOVER_ACTIVE (kept backchannel)"))
         ok = True
@@ -362,13 +389,13 @@ def main():
     finally:
         # Always clean/restore all nodes regardless of phase failure/timeout.
         try:
-            rc, out, err = sudo_local(["python3", str(SCRIPT), "--cleanup"], password, timeout=90, capture=True)
+            rc, out, err = priv("backchannel_cleanup", timeout=90)
             log("cleanup ws24 rc=%s %s" % (rc, brief(out, err)))
         except Exception as exc:
             log("cleanup ws24 error: %s" % str(exc)[:140])
         try:
-            rc, out, err = ssh_sudo(DH, "python3 ~/.local/bin/wifi-backchannel.py --cleanup --iface wlp0s18u1u1 --prev-profile belkin2-10df-3",
-                                    password, timeout=120, capture=True)
+            rc, out, err = ssh_priv(DH, "backchannel_cleanup", timeout=120, iface="wlp0s18u1u1",
+                                    prev_profile="belkin2-10df-3")
             log("cleanup Darkhouse rc=%s %s" % (rc, brief(out, err)))
         except Exception as exc:
             log("cleanup Darkhouse error: %s" % str(exc)[:140])

@@ -2297,7 +2297,11 @@ Catalog backfill — 2026-12-18
   maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --spare-iface, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
-  maintenance/backchannel-failover.py  when the primary path is dead: join the backchannel, run a bounded recovery ladder, leave it on success (--plan/--apply/--dry-run/--self-test).
+  maintenance/backchannel-failover.py  when the primary path is dead: join the backchannel, run a bounded recovery ladder, leave it on success (--plan/--apply/--dry-run/--probe/--self-test).
+  maintenance/priv-agent.py            root-owned request agent for allowlisted privileged actions via a systemd .path unit (--install-service/--install-peer/--status/--once/--self-test).
+  maintenance/priv-request.py          non-root client that enqueues an action and waits for the agent result (no sudo prompt; --arg k=v/--json/--self-test).
+  maintenance/pty-record.py            stdlib-only asciicast v2 + txt recorder used when asciinema is absent (--out PREFIX/--self-test).
+  check-autonomy.py                    lint guard: autonomous scripts must not use getpass, sudo without -n, pkexec, or nmcli writes (--check/--self-test).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
   maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
   maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).
