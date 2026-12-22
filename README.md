@@ -62,6 +62,21 @@ README title names the stack; this line supplies the expansion that
 - **Fleet audit:** `python3 scripts/maintenance/fleet-baseline.py --audit`
   reports `ws24`, `Lighthouse`, and `Darkhouse` all online with
   `findings=none`; `errors=0`. Baseline captured `2026-12-21T14:30:19-05:00`.
+- **Backchannel (encrypted spare-radio link), on demand only:** the 3-node
+  armed run on 2026-12-21 18:25 Eastern Standard Time (EST) passed with
+  Darkhouse as host (`wlp0s18u1u1`, rt73usb) and ws24 (`wlp0s16f0u2`,
+  rtl8xxxu) plus Lighthouse (`wlp0s20u2`) as static clients. WPA2 access-point
+  activation fails on the rt73usb hardware, so the link is an isolated no-NAT
+  open AP with AES-256-CBC + HMAC-SHA256 application encryption, and the host
+  server accepts only tcp/8787 from the two peer addresses. Interface names are
+  hardware-dependent and changed twice on 2026-12-21; `wifi-backchannel.py
+  --spare-iface` resolves them, and the run skips before arming when a node has
+  no spare radio.
+- **Decision surface:** `./scripts/choice-gate.py --emit` prints the resolved
+  command line plus a verify command for each pending choice
+  (`--emit ID=OPTION` for one; `--apply ID=OPTION` records it). An option may
+  carry a read-only `precondition` (a failing guard prints BLOCKED) and a
+  `verify`. Ten choices are pending, covering the residuals below.
 - **Known residuals:** GitGuardian historical false positive (incident
   `43442536`, PR #8; `gate`, `lint`, and `static` pass); optional units
   `rustdesk-hbbs.service`, `rustdesk-hbbr.service`, `yggdrasil.service` skipped
@@ -70,14 +85,17 @@ README title names the stack; this line supplies the expansion that
   a video is put fullscreen; two omitted Fedora 43 worktrees
   (`Documents/98ea97de-ba0a-4f10-bc3e-d8ef5372b007/repo` and
   `Documents/d565411ff353dd7f/repo/proxmox-dual-plane-mesh`) remain on the
-  disconnected rollback disk.
+  disconnected rollback disk. `asciinema` is absent, so the passing backchannel
+  run exists only in the chat database; the earlier failed run is in
+  `data/observability/backchannel-e2e.log`.
 
 ### How we got here
 
 1. **Nov–Dec 2026:** built the Nebula mesh, RustDesk remote access, dashboard,
    observability, guard/gates, and foil.cfd project work. The chat database
-   holds 210 sessions / 34,776 messages / 141,826 parts; foil.cfd has nine
-   sessions from 2026-11-15 through 2026-12-06.
+   holds 211 sessions / 34,811 messages / 141,991 parts (measured 2026-12-21
+   20:14 UTC); foil.cfd has nine titled sessions from 2026-11-15 through
+   2026-12-07 (America/New_York).
 2. **2026-12-18/19:** added USB-root recovery, kernel console capture, DuckDB
    error evidence, fleet baseline, and the auto-recovery ledger.
 3. **2026-12-20:** booted Fedora 45 from the internal SSD; restored node parity
@@ -89,6 +107,11 @@ README title names the stack; this line supplies the expansion that
    disconnected; set static hostname `ws24`; cleared recurring peer fullscreen
    warnings; recaptured the baseline; fixed PR `lint` and `gate` failures.
    `foil-cfd-site` is present and clean at `origin/main` commit `6ccbc5b`.
+5. **2026-12-21 (later):** made the backchannel end-to-end script
+   hardware-aware (`--spare-iface`, per-node interface resolution, early SKIP
+   before arming), ran the 3-node armed hold to a pass, upgraded
+   `choice-gate.py` with `--emit`/preconditions/verify, and brought the
+   dashboard gate to 168 pass / 0 fail (`lint.sh` 555 pass).
 
 ### How to use — end to end
 
@@ -96,6 +119,19 @@ Run commands from the repository root:
 
 ```bash
 cd /home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo
+```
+
+0. **From a fresh clone (new machine):**
+
+```bash
+git clone https://github.com/swipswaps/opencode-deepseek-jev.git
+cd opencode-deepseek-jev
+npm ci                      # root deps for the OCR self-test (tesseract.js, pngjs)
+( cd web && npm ci && npm run build )
+[ -e data/opencode ] || ln -s ~/.local/share/opencode data/opencode  # chat store; on ws24 -> /mnt/nvme/opencode-data
+# create .env.local (mode 0600) with OPENCODE_SERVER_PASSWORD; never commit or print it
+./scripts/preflight.sh      # a STOP line is fail-closed: fix the named cause first
+./scripts/harness.sh --fast # gates + telemetry + cost + TODO summary
 ```
 
 1. **Open the dashboard.** Browse `https://10.100.0.24:5099/`; obtain the
@@ -137,6 +173,13 @@ systemctl --user --failed
      or `sudo python3 scripts/maintenance/f45-migration-review.py --apply --deep`;
      use `f45-migration-apply.py --plan`/`--apply` for the reviewed minimal
      manifest and `--fix-ownership` if needed. Never write to `/dev/sdb3`.
+   - Backchannel (on demand; needs a spare USB Wi-Fi radio on ws24 and
+     Lighthouse): `python3 scripts/maintenance/wifi-backchannel.py
+     --plan|--status|--spare-iface`; `python3 scripts/maintenance/backchannel-e2e.py
+     --arm --hold-seconds 120` asks one hidden sudo password and always cleans up;
+     `--print-iface` resolves the client radio without touching the radio.
+   - Decisions: `./scripts/choice-gate.py --emit` for the resolved command line
+     of each pending choice, `--apply ID=OPTION` to record or run one.
 4. **Before declaring work complete:** run `bash scripts/lint.sh`,
    `python3 scripts/handoff-validate.py --check`,
    `python3 scripts/acronym-lint.py <file>`,
@@ -162,6 +205,14 @@ systemctl --user --failed
 | Fedora 43 disk not visible / recovery needed | `lsblk`; `findmnt /dev/sdb3` | Power off; reconnect `/dev/sdb`; use read-only `f45-migration-preflight.py`/`f45-migration-review.py`/`f45-migration-apply.py` | report under `/mnt/nvme/ws24-logs/`; mounts `ro` |
 | PR check fails | `gh pr checks 8`; inspect failed job | Fix lint/gate in code/docs; for GitGuardian incident `43442536` dismiss false positive in dashboard or get explicit history-rewrite approval | `gate`, `lint`, `static` pass |
 | Failed system unit | `systemctl --failed`; `journalctl -u accounts-daemon.service -n 50` | Fix/reset the unit; Lighthouse `accounts-daemon` stays disabled after its NSS/utmp timeout | failed list empty |
+| Backchannel prints `RESULT=SKIP blocked=no spare Wi-Fi interface` | `wifi-backchannel.py --spare-iface` on ws24 and Lighthouse | Connect a USB Wi-Fi adapter (or pass `--ws24-iface`/`--lighthouse-iface`) | `backchannel-e2e.py --print-iface` prints the iface |
+| Backchannel join says `interface not found: [backchannel] wlp…` | `backchannel-e2e.py --print-iface` | A stale script parsed the prefixed log line; `--spare-iface` now prints the bare name and the e2e validates `/sys/class/net/<if>/wireless` | join rc=0 |
+| `AP security=rsn failed … 802.1X supplicant` | `journalctl -u NetworkManager -n 50` | Expected on rt73usb; the run continues on the isolated open link with AES-CBC/HMAC encryption | log shows `link_security open-…` and the run continues |
+| `asciinema unavailable` | `command -v asciinema` | Install asciinema, or run the e2e directly and tee its output | a row appears in `data/observability/asciinema/index.jsonl` |
+| `strptime … %d must be preceded by …` | `python3 --version` | Fixed: `tunnel-link-probe.sh` now parses `%Y %b %d %H:%M:%S` | `bash scripts/tunnel-link-probe.sh --self-test` PASS |
+| OCR self-test fails / `Cannot find module 'tesseract.js'` | `ls node_modules/tesseract.js` | `npm ci` at the repository root | `node scripts/ocr-tesseractjs.mjs --self-test` rc=0 |
+| `web-build-restart.sh` ends `/app/ 400 FAIL` | `curl -sk -u "$OPENCODE_SERVER_USERNAME:…" https://127.0.0.1:5099/app/` | Expected: the script verifies over plain HTTP without auth while `:5099` is HTTPS + Basic auth; verify manually | `/api/rev` shows served == HEAD |
+| `app bundle stale` right after a web build | `grep -l 'pending host apply' web/dist/assets/*.js` | Expected fixed: the check now scans every served chunk, not only `index-*.js` | `test-dashboard.sh` PASS |
 
 ## Historical state — 2026-12-18 and earlier
 
