@@ -11,6 +11,7 @@ always cleans up/restores primaries and watchdog.
 """
 
 import argparse
+import fcntl
 import getpass
 import json
 import os
@@ -28,6 +29,7 @@ LH = "owner@10.100.0.1"
 WIFI_LOCAL = Path.home() / ".config/wifi-backchannel.psk"
 APP_LOCAL = Path.home() / ".config/wifi-backchannel.key"
 LOG = REPO / "data/observability/backchannel-e2e.log"
+LOCK = Path(os.environ.get("BACKCHANNEL_LOCK", "/tmp/wifi-backchannel-e2e.lock"))
 
 
 def now_iso():
@@ -43,6 +45,22 @@ def log(msg):
             fh.write(line + "\n")
     except OSError:
         pass
+
+
+def acquire_lock():
+    try:
+        fh = open(LOCK, "w")
+    except OSError as exc:
+        log("lock file unreadable (%s); continuing unlocked" % exc)
+        return True
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    fh.write("%s %s\n" % (os.getpid(), now_iso()))
+    fh.flush()
+    return fh
 
 
 def run_input(argv, input_text="", timeout=120, capture=False):
@@ -143,9 +161,19 @@ def main():
             return 0
         print("BLOCKED: " + detail)
         return 3
+    lock = acquire_lock()
+    if lock is None:
+        log("RESULT=SKIP blocked=another backchannel e2e holds %s" % LOCK)
+        return 3
     if not ws_iface:
         log("RESULT=SKIP blocked=%s (connect the USB adapter or pass --ws24-iface)" % detail)
         return 3
+    for label, host in (("Darkhouse", DH), ("Lighthouse", LH)):
+        rc, out, err = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", host, "true"],
+                           timeout=15, capture=True)
+        if rc != 0:
+            log("RESULT=SKIP blocked=%s unreachable over SSH: %s" % (label, brief(out, err)))
+            return 3
     log("starting encrypted spare-radio backchannel e2e ws24_iface=%s" % ws_iface + (" (armed hold=%ds)" % args.hold_seconds if args.hold_seconds else ""))
     password = os.environ.get("BACKCHANNEL_SUDO_PASSWORD") or getpass.getpass(
         "owner sudo password for ws24 + Darkhouse (hidden): ")

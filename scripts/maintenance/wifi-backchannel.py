@@ -744,6 +744,9 @@ def join_client(args):
     cleanup_old_profiles(["wifi-backchannel-client-"])
     kill_stale_servers()
     primary_if, primary_gw = default_route()
+    prev_profile = active_profile_for(args.iface)
+    if prev_profile.startswith("wifi-backchannel-"):
+        prev_profile = ""
     pause_watchdog()
     conn_id = ""
     rc = 1
@@ -768,7 +771,7 @@ def join_client(args):
         return 1
     state = {"role": "client", "iface": args.iface, "profile": conn_id, "ssid": args.ssid,
              "address": args.address, "primary_if": primary_if, "primary_gw": primary_gw,
-             "link_security": link_security, "started": now_iso()}
+             "prev_profile": prev_profile, "link_security": link_security, "started": now_iso()}
     CLIENT_STATE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(CLIENT_STATE, 0o644)
     say("backchannel client joined iface=%s addr=%s primary_route=%s" % (args.iface, args.address, primary_if))
@@ -787,6 +790,7 @@ def leave_client(args=None):
         run(["nmcli", "connection", "down", conn_id], timeout=15)
         run(["nmcli", "connection", "delete", conn_id], timeout=15)
         remove_keyfile(conn_id)
+    restore_prev_profile(state.get("iface") or "", state.get("prev_profile") or "")
     resume_watchdog()
     try:
         if CLIENT_STATE.exists():

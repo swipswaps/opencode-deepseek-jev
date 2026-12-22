@@ -85,9 +85,9 @@ README title names the stack; this line supplies the expansion that
   a video is put fullscreen; two omitted Fedora 43 worktrees
   (`Documents/98ea97de-ba0a-4f10-bc3e-d8ef5372b007/repo` and
   `Documents/d565411ff353dd7f/repo/proxmox-dual-plane-mesh`) remain on the
-  disconnected rollback disk. `asciinema` is absent, so the passing backchannel
-  run exists only in the chat database; the earlier failed run is in
-  `data/observability/backchannel-e2e.log`.
+  disconnected rollback disk. `asciinema` is absent, so there is no `.cast`
+  recording or asciinema index row; the e2e's own log, failed and passing runs
+  alike, is `data/observability/backchannel-e2e.log`.
 
 ### How we got here
 
