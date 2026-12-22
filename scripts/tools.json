@@ -2380,5 +2380,18 @@
       "python3 scripts/stack-diagnostics.py --watch 10",
       "python3 scripts/stack-diagnostics.py --self-test"
     ]
+  },
+  {
+    "id": "backchannel-failover",
+    "title": "Keep a path via the backchannel and recover the primary",
+    "where": "host",
+    "purpose": "When the primary IPv4 path is dead, join the encrypted spare-radio backchannel, run a bounded recovery ladder (nmcli connect/up, node-net-watchdog, USB radio recover, rfkill), and leave the backchannel once the gateway answers. --plan is read-only, --apply needs root, --dry-run prints the ladder.",
+    "commands": [
+      "./scripts/maintenance/backchannel-failover.py --plan",
+      "./scripts/maintenance/backchannel-failover.py --plan --simulate-primary-down",
+      "./scripts/maintenance/backchannel-failover.py --apply --dry-run",
+      "sudo ./scripts/maintenance/backchannel-failover.py --apply",
+      "./scripts/maintenance/backchannel-failover.py --self-test"
+    ]
   }
 ]

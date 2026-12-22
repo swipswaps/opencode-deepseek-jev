@@ -66,6 +66,7 @@ read-only unless explicitly marked armed/recorded.
     python3 scripts/maintenance/wifi-backchannel.py --plan
     python3 scripts/maintenance/wifi-backchannel.py --status
     python3 scripts/maintenance/wifi-backchannel.py --spare-iface   # ws24 client iface; exit 3 if none
+    python3 scripts/maintenance/backchannel-failover.py --plan      # primary path + recovery ladder (read-only)
 
   Bounded armed run (asks one hidden sudo password; always cleans up; max 3600s;
   skips early with RESULT=SKIP when ws24 has no spare Wi-Fi interface):
@@ -2296,6 +2297,7 @@ Catalog backfill — 2026-12-18
   maintenance/observability-extras.py 30s read-only collector for backchannel + n8n JSON snapshots incl. per-node resource-contention flags (--once, --self-test, --install-user-timer).
   maintenance/wifi-backchannel.py      on-demand isolated AES-CBC+HMAC backchannel server/client/cleanup (--plan, --status, --spare-iface, --self-test).
   maintenance/backchannel-e2e.py       recorded armed-host/client e2e with bounded hold and cleanup (through run-recorded-operator.py).
+  maintenance/backchannel-failover.py  when the primary path is dead: join the backchannel, run a bounded recovery ladder, leave it on success (--plan/--apply/--dry-run/--self-test).
   maintenance/llm-operator.py          allowlisted Unix-socket operator console for LLM queries (--start/--send/--stop).
   maintenance/n8n-observability.py     install/verify loopback n8n-metrics.service + Prometheus/Grafana stack (--up/--status/--down/--self-test).
   maintenance/timer-stagger.py         add RandomizedDelaySec/idle IO to heavy user timers/services (--plan/--apply/--self-test).

@@ -290,6 +290,16 @@ PY
         fi
     done
 
+    local maint_tool
+    for maint_tool in backchannel-failover wifi-backchannel; do
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/maintenance/$maint_tool.py" --self-test > "$work/${maint_tool}_st.txt" 2>&1; then
+            ok "$maint_tool: self-test"
+        else
+            bad "$maint_tool: self-test"
+            cat "$work/${maint_tool}_st.txt"
+        fi
+    done
+
     if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/usability-suite.py" --self-test > "$work/usability_st.txt" 2>&1; then
         ok 'usability-suite: self-test'
     else

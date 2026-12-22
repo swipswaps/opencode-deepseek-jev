@@ -177,7 +177,9 @@ systemctl --user --failed
      Lighthouse): `python3 scripts/maintenance/wifi-backchannel.py
      --plan|--status|--spare-iface`; `python3 scripts/maintenance/backchannel-e2e.py
      --arm --hold-seconds 120` asks one hidden sudo password and always cleans up;
-     `--print-iface` resolves the client radio without touching the radio.
+     `--print-iface` resolves the client radio without touching the radio;
+     `backchannel-failover.py --plan|--apply` joins the backchannel when the
+     primary path is lost and runs a bounded recovery ladder (exit 3 keeps it).
    - Decisions: `./scripts/choice-gate.py --emit` for the resolved command line
      of each pending choice, `--apply ID=OPTION` to record or run one.
 4. **Before declaring work complete:** run `bash scripts/lint.sh`,
