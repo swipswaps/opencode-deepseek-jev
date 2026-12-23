@@ -4,25 +4,18 @@ Living backlog so momentum survives a session boundary. **HANDOFF.md** holds
 the durable state; **this file holds the queue.** Update the statuses and the
 date each session. Legend: `[x]` done · `[~]` in progress · `[ ]` todo.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-23
 
 ## Done
 
 Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
 
-- [x] **NETWORK-HERO-U3 — 2026-12-22.** Hero diagnosis + ledger + allowlisted
-      controls via the root agent; see the handoff doc.
-
-- [x] **F45-GATE-CLOSEOUT — 2026-12-21.** OCR deps installed, Python 3.15
-      journal-date parse fixed, `docker-install.sh` executable, settings/bundle
-      gate checks de-raced: `test-dashboard.sh` 168 pass / 0 fail, `lint.sh`
-      555 pass. Residual: `web-build-restart.sh` verifies over plain HTTP
-      without auth (false FAIL on HTTPS `:5099`).
-
-- [x] **MONITORING-CLEANUP-1 — 2026-12-01.** Adopted the orphan Prometheus into
-      `repo-monitoring` (explicit `repo_prom-data` volume), set the compose
-      Grafana default to the running 3002, and trimmed tier-1 under budget. See
-      `docs/HANDOFF-2026-12-01-monitoring-cleanup.md`.
+- [x] **RTK-OSS-1 / RTK-DOCKER-1 — 2026-12-23.** Guard-first Apache-2.0
+      rtk-oss 1.4.0 integration (`OPENCODE_RTK=on|shadow|off`, fail-open
+      validated rewrites, repo-local DBs, telemetry/audit off). Host source
+      install, pinned Dockerfile rebuild, container hook and `--verify`
+      (managed/`RTK_BIN`/PATH) passed; `web-restart.sh` requires a fresh
+      matching guard-loaded marker. Full harness 5/0; tier-1 docs under budget.
 
 - [x] **FTS-WATERMARK — 2026-12-01.** Incremental FTS was still O(N): the
       `time_created` predicate ran `SCAN part` (no index). Switched the builder

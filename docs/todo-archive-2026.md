@@ -1843,3 +1843,17 @@ tier-1 read-first budget stays under 35,000 tokens.
       **(3) drill-down on the remaining session-bearing sections: DONE
       2026-10-19** (health · patterns · pivot · word cloud; see Done). Residual:
       (4) Grafana+SQLite offer (host).
+
+- [x] **NETWORK-HERO-U3 — 2026-12-22.** Hero diagnosis + ledger + allowlisted
+      controls via the root agent; see the handoff doc.
+
+- [x] **F45-GATE-CLOSEOUT — 2026-12-21.** OCR deps installed, Python 3.15
+      journal-date parse fixed, `docker-install.sh` executable, settings/bundle
+      gate checks de-raced: `test-dashboard.sh` 168 pass / 0 fail, `lint.sh`
+      555 pass. Residual: `web-build-restart.sh` verifies over plain HTTP
+      without auth (false FAIL on HTTPS `:5099`).
+
+- [x] **MONITORING-CLEANUP-1 — 2026-12-01.** Adopted the orphan Prometheus into
+      `repo-monitoring` (explicit `repo_prom-data` volume), set the compose
+      Grafana default to the running 3002, and trimmed tier-1 under budget. See
+      `docs/HANDOFF-2026-12-01-monitoring-cleanup.md`.
