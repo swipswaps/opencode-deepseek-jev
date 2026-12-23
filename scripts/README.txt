@@ -1663,6 +1663,18 @@ litellm-db.sh
     + litellm, wait for both, and verify admin login + /v1/models. --status,
     --dry-run, --apply. Values are never printed.
 
+secret-file-mode.py
+    Prepare one secret file without sudo when that is safe: owner-only mode,
+    atomic creation, and reclaiming only a foreign-owned EMPTY regular file in
+    a directory you own. Refuses symlinks and never reads or prints contents;
+    a foreign-owned non-empty file gets the exact operator sudo command.
+    --check, --apply, --mode OCTAL, --self-test.
+
+fix-secret-modes.sh
+    Run secret-file-mode.py over .env.local, docker/litellm-db.env, and the
+    local CA/TLS keys. --check is read-only; --apply repairs only what is safe
+    without privilege and exits 3 when an operator sudo step is required.
+
 red-team.sh
     Falsifiable adversarial gate: blacklist self-test (including host-secret
     reads), .env read-block rules, and live jev-guard/SubQ classification

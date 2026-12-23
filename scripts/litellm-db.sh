@@ -19,6 +19,7 @@ SCRIPT_NAME="litellm-db.sh"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENVF="$REPO/.env.local"
 DBENV="$REPO/docker/litellm-db.env"
+SECRET_HELPER="$REPO/scripts/secret-file-mode.py"
 COMPOSE_DIR="$REPO/docker"
 COMPOSE_FILE="docker-compose.litellm.yml"
 WAIT_SECONDS="${WAIT_SECONDS:-60}"
@@ -61,9 +62,21 @@ read_env_value() {
   awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$2"
 }
 
+ensure_secret_file() {
+  local path="$1" rc=0
+  python3 "$SECRET_HELPER" --apply --mode 600 "$path" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) die "$path needs operator privilege; run the printed sudo command" ;;
+    *) die "cannot prepare $path" ;;
+  esac
+}
+
 ensure_env_files() {
   [ -f "$ENVF" ] || die "missing $ENVF"
   have python3 || die "python3 required"
+  ensure_secret_file "$ENVF"
+  ensure_secret_file "$DBENV"
   local master
   master=$(read_env_value LITELLM_MASTER_KEY "$ENVF")
   [ -n "$master" ] || die "LITELLM_MASTER_KEY missing from $ENVF; run rotate-provider-keys.sh"
@@ -78,12 +91,10 @@ ensure_env_files() {
       'POSTGRES_USER=litellm' \
       'POSTGRES_DB=litellm' \
       "POSTGRES_PASSWORD=$pw" > "$DBENV" || die "cannot write $DBENV"
-    chmod 600 "$DBENV"
     pass "created $DBENV (0600)"
   else
     pass "reuse $DBENV (0600)"
   fi
-  chmod 600 "$DBENV"
   local url="postgresql://litellm:${pw}@postgres:5432/litellm"
   python3 - "$ENVF" "$url" <<'PY'
 import os, sys, tempfile

@@ -17,11 +17,12 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       (DOC-1 closed), security-posture 22/1.
       - **Operator/external:** SSH-CVE-1 (patch OpenSSH), B43-1 (24–48 h
         beacon-watch), TUNNEL-1 (#5), SESS-1 (stale sessions, DB read-only),
-        KEY-1, ENV-1, G4/G6/G7, G5, SSH-AUDIT-1 (pip), `litellm-db.env`
-        mode 644 (root-owned; needs host `chmod 600`).
+        KEY-1, ENV-1, G4/G6/G7, G5, SSH-AUDIT-1 (pip).
       - **Locally doable (done 2026-12-23):** EVAL-1 (no `eval`/`bash -c`),
         PIN-1 (image digests + Action SHAs), TOOL-1 (catalog refreshed),
-        AGENT-1 (destructive bash ask/deny).
+        AGENT-1 (destructive bash ask/deny), SFM-1 (`secret-file-mode.py` +
+        `fix-secret-modes.sh`; empty root-owned `litellm-db.env` reclaimed
+        without sudo, posture 23/0).
       - **Fixed/accepted:** SH-1, IB-1, SEC-3, NOTES-SEC-1, JEV-1, DOC-1,
         HIST-1, TOOL-2, COST-1, UPSTREAM-1.
 

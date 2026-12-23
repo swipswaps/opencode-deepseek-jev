@@ -1290,6 +1290,13 @@ PY
         bad 'models.py present'
     fi
 
+    if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/secret-file-mode.py" --self-test > "$work/sfm.txt" 2>&1; then
+        ok 'secret-file-mode: self-test'
+    else
+        bad 'secret-file-mode: self-test'
+        cat "$work/sfm.txt"
+    fi
+
     if [ -f "$REPO/models.policy.json" ]; then
         if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert "max_input_per_m_usd" in d' "$REPO/models.policy.json"; then
             ok 'models.policy.json valid'
