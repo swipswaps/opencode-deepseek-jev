@@ -207,6 +207,8 @@ def apply_choice(cfg: dict, state: dict, cid: str, oid: str, note: str, execute:
     elif execute and kind == "human":
         result["instruction"] = "run the printed command(s) yourself; the decision is still recorded"
     status = {"script": "done", "accept": "accepted", "defer": "deferred"}.get(kind, "pending-human")
+    if result.get("ran") and not result.get("ok"):
+        status = "failed"
     state.setdefault("choices", {})[cid] = {
         "selected": oid, "label": opt.get("label"), "status": status,
         "at": now_iso(), "note": note or "",
@@ -240,7 +242,7 @@ def render(rows: list[dict], show_all: bool) -> str:
     lines = ["=== choice-gate ==="]
     n = 0
     for r in rows:
-        if not show_all and r.get("selected"):
+        if not show_all and r.get("selected") and r.get("status") != "failed":
             continue
         n += 1
         lines.append("[%s] %s" % (r["id"], r.get("question")))
@@ -253,7 +255,7 @@ def render(rows: list[dict], show_all: bool) -> str:
             for cmd in o.get("commands") or []:
                 lines.append("           $ %s" % cmd)
         if r.get("selected"):
-            lines.append("     decided: %s at %s (%s)" % (r["selected"], r.get("at"), r.get("status")))
+            lines.append("     last selection: %s at %s (%s)" % (r["selected"], r.get("at"), r.get("status")))
         lines.append("     apply: ./scripts/choice-gate.py --apply %s=<option>" % r["id"])
         lines.append("")
     if n == 0:
@@ -277,6 +279,8 @@ def self_test() -> int:
                     {"id": "blocked", "label": "needs disk", "kind": "script", "auto": True,
                      "commands": ["printf never"], "precondition": ["false"],
                      "blocked_reason": "disk absent"},
+                    {"id": "fails", "label": "fails", "kind": "script", "auto": True,
+                     "commands": ["false"]},
                 ],
             }]
         }))
@@ -300,6 +304,9 @@ def self_test() -> int:
             print("FAIL blocked option must not run"); fail = 1
         if (load(STATE).get("choices") or {}).get("x", {}).get("selected") != "human":
             print("FAIL blocked option must not overwrite state"); fail = 1
+        rf = apply_choice(cfg, load(STATE), "x", "fails", "", execute=True)
+        if rf.get("ok") or (load(STATE).get("choices") or {}).get("x", {}).get("status") != "failed":
+            print("FAIL failed script must record failed status"); fail = 1
         em = emit_one(cfg, "x", "go")
         if not em.get("ok") or em.get("verify") != ["printf verified"]:
             print("FAIL emit carries verify"); fail = 1
@@ -372,7 +379,8 @@ def main() -> int:
         results = []
         decided = state.get("choices") or {}
         for c in cfg.get("choices", []):
-            if c.get("id") in decided:
+            rec = decided.get(c.get("id")) or {}
+            if rec and rec.get("status") != "failed":
                 continue
             oid = c.get("recommended")
             opt = option_of(c, oid) or {}

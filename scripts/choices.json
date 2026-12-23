@@ -271,6 +271,190 @@
           "kind": "defer"
         }
       ]
+    },
+    {
+      "id": "ssh-cve-patch",
+      "question": "Patch OpenSSH on the host now?",
+      "why": "SSH-CVE-1: the host is glibc + PAM, so the musl/no-PAM CVE form does not apply, but the CVE is still exploited. The upgrade needs sudo.",
+      "recommended": "patch-now",
+      "options": [
+        {
+          "id": "patch-now",
+          "label": "Upgrade OpenSSH server and client (needs sudo)",
+          "kind": "human",
+          "commands": ["sudo dnf upgrade --refresh openssh-server openssh-clients"],
+          "verify": ["ssh -V"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer to a host maintenance window",
+          "kind": "defer"
+        },
+        {
+          "id": "accepted",
+          "label": "Accept the residual with the glibc/PAM rationale",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "authorized-keys-tighten",
+      "question": "Add OpenSSH restrict to the one unrestricted authorized_keys line?",
+      "why": "KEY-1: an older host key entry may lack restrict. authorize-container-key.sh --tighten-unrestricted edits only that line and verifies the result.",
+      "recommended": "tighten-now",
+      "options": [
+        {
+          "id": "tighten-now",
+          "label": "Tighten the unrestricted line on the host",
+          "kind": "human",
+          "commands": ["./scripts/authorize-container-key.sh --tighten-unrestricted"],
+          "verify": ["ssh-keygen -lf /home/owner/.ssh/authorized_keys"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer; keep the finding visible",
+          "kind": "defer"
+        },
+        {
+          "id": "accepted",
+          "label": "Accept the current authorized_keys state",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "stale-sessions",
+      "question": "What should happen to the stale running/blank sessions?",
+      "why": "SESS-1: opencode owns the session DB and it is read-only by contract; deleting rows would break the audit trail. Ignore them or restart the server at a quiet moment.",
+      "recommended": "ignore",
+      "options": [
+        {
+          "id": "ignore",
+          "label": "Leave them; they are harmless read-only state",
+          "kind": "accept"
+        },
+        {
+          "id": "restart-web",
+          "label": "Restart the web server at a quiet moment",
+          "kind": "human",
+          "commands": ["./scripts/web-restart.sh"],
+          "verify": ["node scripts/session-health.mjs --json"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer the cleanup decision",
+          "kind": "defer"
+        }
+      ]
+    },
+    {
+      "id": "notes-secret-rotation",
+      "question": "Rotate the 4 secret values found in ../notes and scrub the copies?",
+      "why": "NOTES-SEC-1: rotation makes a leaked value worthless; scrubbing removes the historical copies. Values are never printed, and rotation happens in each provider console.",
+      "recommended": "defer",
+      "options": [
+        {
+          "id": "rotate-and-scrub",
+          "label": "Rotate in the consoles, then scrub the notes copies",
+          "kind": "human",
+          "commands": ["./scripts/open-rotation-pages.sh --list", "./scripts/scrub-secrets.sh --apply --yes --include-notes"],
+          "verify": ["./scripts/secret-scan.sh"]
+        },
+        {
+          "id": "scrub-only",
+          "label": "Scrub the copies now (rotate first; the values stay valid)",
+          "kind": "human",
+          "commands": ["./scripts/scrub-secrets.sh --apply --yes --include-notes"],
+          "verify": ["./scripts/secret-scan.sh"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer; keep the finding visible",
+          "kind": "defer"
+        },
+        {
+          "id": "accepted",
+          "label": "Accept the host-notes residual (outside the repo)",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "jev-key-verify",
+      "question": "Verify the JEV key or leave it as accepted?",
+      "why": "JEV-1: JEV cloud is disabled and preflight accepts the present-but-unused key. Rotate only if it is still rejected when JEV is re-enabled.",
+      "recommended": "defer",
+      "options": [
+        {
+          "id": "inspect",
+          "label": "Inspect presence and length without printing the value",
+          "kind": "script",
+          "auto": true,
+          "commands": ["./scripts/env-inspect.sh --check JEV_API_KEY"],
+          "verify": ["./scripts/env-inspect.sh --check JEV_API_KEY"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer until JEV cloud is re-enabled",
+          "kind": "defer"
+        },
+        {
+          "id": "accepted",
+          "label": "Accept; JEV cloud is disabled by policy",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "env-provider-keys",
+      "question": "Keep provider keys in the container environment or invest in LiteLLM virtual keys?",
+      "why": "ENV-1: the app needs a provider key, so the exposure is bounded by masked .env.local and loopback-only services. Virtual keys are the longer path (G4).",
+      "recommended": "keep-masked",
+      "options": [
+        {
+          "id": "keep-masked",
+          "label": "Keep the masked .env.local + loopback-only services",
+          "kind": "accept"
+        },
+        {
+          "id": "inspect",
+          "label": "Inspect key names and lengths only",
+          "kind": "script",
+          "auto": true,
+          "commands": ["./scripts/env-inspect.sh --json"],
+          "verify": ["./scripts/env-inspect.sh --json"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer the virtual-key migration",
+          "kind": "defer"
+        }
+      ]
+    },
+    {
+      "id": "ssh-audit-install",
+      "question": "Install ssh-audit so the SSH audit can run?",
+      "why": "SSH-AUDIT-1: ssh-audit.sh skips when the tool is absent. A user-level pip install avoids touching system packages.",
+      "recommended": "install-now",
+      "options": [
+        {
+          "id": "install-now",
+          "label": "Install for this user",
+          "kind": "human",
+          "commands": ["python3 -m pip install --user ssh-audit"],
+          "verify": ["./scripts/ssh-audit.sh 127.0.0.1"]
+        },
+        {
+          "id": "defer",
+          "label": "Defer the install",
+          "kind": "defer"
+        },
+        {
+          "id": "accepted",
+          "label": "Accept the SKIP; document the requirement",
+          "kind": "accept"
+        }
+      ]
     }
   ]
 }

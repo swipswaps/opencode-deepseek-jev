@@ -644,8 +644,9 @@ choice-gate.py
     precondition prints BLOCKED and exits 2. --auto executes only safe script
     options; a human option prints its exact commands and is never auto-run.
     The selection is recorded in data/observability/choices.json and one
-    DECISION ledger row; /api/choices serves the same list. --apply ID=OPTION/
-    --force/--json/--self-test.
+    DECISION ledger row; /api/choices serves the same list. A failed auto
+    command is recorded as `failed` and retried by --auto, not marked done.
+    --apply ID=OPTION/--force/--json/--self-test.
 
 usability-suite.py
     Cited usability screen. Static layer: HTTP reachability + a11y-audit.mjs
@@ -1707,7 +1708,8 @@ security-posture.sh
     Read-only gate for the residual invariants: no whole-host-home mount,
     no-new-privileges + cap_drop ALL + non-root, LiteLLM loopback and an
     internal Postgres, secret-file modes, clean artifacts, TLS, and the
-    offline red-team layer. --offline skips live docker checks.
+    offline red-team layer. A secret-mode failure points at
+    fix-secret-modes.sh. --offline skips live docker checks.
 
 verify-rotation-go.sh
     Host-side one-command proof for the 2026-11-05 rotation: preflight,

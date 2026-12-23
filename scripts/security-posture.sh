@@ -150,7 +150,7 @@ print("PUBLISHED" if (d.get("5432/tcp") or []) else "OK")
 
 file_modes() {
   log "=== secret-file modes ==="
-  local f m
+  local f m start_fail=$FAIL
   for f in "$REPO/.env.local" "$REPO/docker/litellm-db.env"; do
     if [ -f "$f" ]; then
       m=$(stat -c %a "$f" 2>&1)
@@ -167,6 +167,10 @@ file_modes() {
       bad "missing $f"
     fi
   done
+  if [ "$FAIL" -ne "$start_fail" ]; then
+    log "  hint: ./scripts/fix-secret-modes.sh --check   # read-only diagnosis"
+    log "        ./scripts/fix-secret-modes.sh --apply   # safe unprivileged repair; prints any sudo step"
+  fi
 }
 
 artifact_checks() {

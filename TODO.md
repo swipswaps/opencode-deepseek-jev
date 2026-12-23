@@ -15,16 +15,21 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       Re-measured: `secret-scan.sh` clean (0/946; NOTES-SEC-1 closed),
       `preflight.sh` JEV key present/unused (JEV-1 accepted), doc-budget OK
       (DOC-1 closed), security-posture 22/1.
-      - **Operator/external:** SSH-CVE-1 (patch OpenSSH), B43-1 (24–48 h
-        beacon-watch), TUNNEL-1 (#5), SESS-1 (stale sessions, DB read-only),
-        KEY-1, ENV-1, G4/G6/G7, G5, SSH-AUDIT-1 (pip).
+      - **Operator/external:** SSH-CVE-1 (approved; sudo password required),
+        B43-1 (watch), TUNNEL-1 (#5 watch), SESS-1 (ignored; DB read-only),
+        KEY-1 (approved; guard blocks host `authorized_keys`), ENV-1 (accepted
+        masked), JEV-1 (deferred), G4/G6/G7, G5 (queued), SSH-AUDIT-1
+        (approved; `pip` missing).
       - **Locally doable (done 2026-12-23):** EVAL-1 (no `eval`/`bash -c`),
         PIN-1 (image digests + Action SHAs), TOOL-1 (catalog refreshed),
         AGENT-1 (destructive bash ask/deny), SFM-1 (`secret-file-mode.py` +
         `fix-secret-modes.sh`; empty root-owned `litellm-db.env` reclaimed
-        without sudo, posture 23/0).
-      - **Fixed/accepted:** SH-1, IB-1, SEC-3, NOTES-SEC-1, JEV-1, DOC-1,
-        HIST-1, TOOL-2, COST-1, UPSTREAM-1.
+        without sudo, posture 23/0), CH-1 (choices for the audit items;
+        `choice-gate` now records a failed auto run as `failed` and retries it).
+      - **Fixed/accepted:** SH-1, IB-1, SEC-3, DOC-1, HIST-1, TOOL-2, COST-1,
+        UPSTREAM-1; NOTES-SEC-1 (deferred), JEV-1 (deferred), chat-DB residual
+        (accepted), console token (revoke pending browser), GitGuardian
+        (dismiss pending dashboard).
 
 - [x] **RTK-OSS-1 / RTK-DOCKER-1 — 2026-12-23.** Guard-first Apache-2.0
       rtk-oss 1.4.0 integration (`OPENCODE_RTK=on|shadow|off`, fail-open
