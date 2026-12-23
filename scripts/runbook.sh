@@ -52,12 +52,44 @@ elif mode == "commands":
         if r["id"] == rid:
             for c in r["commands"]:
                 print(c)
+elif mode == "argv":
+    import shlex
+    rid, idx = args[1], int(args[2])
+    for r in data:
+        if r["id"] == rid:
+            cmds = r.get("commands", [])
+            if 0 <= idx < len(cmds):
+                for a in shlex.split(cmds[idx]):
+                    sys.stdout.write(a + "\0")
 elif mode == "manual":
     rid = args[1]
     for r in data:
         if r["id"] == rid:
             print("1" if r.get("manual") else "0")
 PY
+}
+
+allowed_command() {
+    local p="${1:-}"
+    shift || true
+    case "$p" in
+        ./scripts/*) [ -x "$p" ] ;;
+        node) [ "${1:-}" = "scripts/cdp-tab.mjs" ] ;;
+        docker)
+            [ "${1:-}" = "compose" ] && [ "${2:-}" = "-f" ] || return 1
+            case "${3:-}" in
+                docker/docker-compose*.yml) return 0 ;;
+                *) return 1 ;;
+            esac
+            ;;
+        xdg-open)
+            case "${1:-}" in
+                http://127.0.0.1:5099/*) return 0 ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
 }
 
 run_one() {
@@ -102,9 +134,17 @@ run_one() {
     esac
 
     cd "$REPO" || return 1
+    local idx=0
+    local -a argv=()
     while IFS= read -r cmd; do
         printf '\n$ %s\n' "$cmd"
-        bash -c "$cmd"
+        mapfile -d '' -t argv < <(py argv "$id" "$idx")
+        idx=$((idx + 1))
+        if ! allowed_command "${argv[@]}"; then
+            printf 'REFUSED: command is not on the runbook allow-list: %s\n' "$cmd"
+            return 2
+        fi
+        "${argv[@]}"
         local rc=$?
         if [ "$rc" -ne 0 ]; then
             printf 'FAIL: exited %d; stopping.\n' "$rc"

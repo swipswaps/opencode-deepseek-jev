@@ -91,7 +91,7 @@ _tt_status() {
 
 _tt_run() {
     local label="$1"
-    local cmd="$2"
+    shift
     local log="$TT_LOGS_DIR/${label}.log"
     mkdir -p "$TT_LOGS_DIR"
     : > "$log"
@@ -99,10 +99,10 @@ _tt_run() {
     _tt_status "start $label"
 
     if [ -n "${TEST_TOOLS_VERBOSE:-}" ]; then
-        ( eval "$cmd" ) 2>&1 | tee -a "$log"
+        ( "$@" ) 2>&1 | tee -a "$log"
         local rc=${PIPESTATUS[0]}
     else
-        ( eval "$cmd" ) > "$log" 2>&1 &
+        ( "$@" ) > "$log" 2>&1 &
         local pid=$!
         local start=$SECONDS
         while kill -0 "$pid" 2>&1; do
@@ -206,7 +206,7 @@ test_scanner_default() {
         return
     fi
 
-    _tt_run "step" "python3 \"$scanner\" \"$SCRIPTS\" --exclude-dir archive --quiet 2>&1"
+    _tt_run "step" python3 "$scanner" "$SCRIPTS" --exclude-dir archive --quiet
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/step.log" 2>&1)
@@ -230,7 +230,7 @@ test_scanner_pattern() {
         return
     fi
 
-    _tt_run "step" "python3 \"$scanner\" \"$SCRIPTS\" --pattern 'Docker Root Dir' --show-all --quiet 2>&1"
+    _tt_run "step" python3 "$scanner" "$SCRIPTS" --pattern "Docker Root Dir" --show-all --quiet
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/step.log" 2>&1)
@@ -253,7 +253,7 @@ test_doctor() {
         return
     fi
 
-    _tt_run "doctor" "cd \"$REPO_DIR\" && \"$doctor\" 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "doctor" "$doctor" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/doctor.log" 2>&1)
@@ -287,7 +287,7 @@ test_chatlog_list() {
         return
     fi
 
-    _tt_run "chatlog" "cd \"$REPO_DIR\" && \"$chatlog\" list 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "chatlog" "$chatlog" list )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/chatlog.log" 2>&1)
@@ -316,7 +316,7 @@ test_chatlog_find() {
         return
     fi
 
-    _tt_run "chatlog" "cd \"$REPO_DIR\" && \"$chatlog\" find '.txt' 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "chatlog" "$chatlog" find ".txt" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/chatlog.log" 2>&1)
@@ -342,7 +342,7 @@ test_chatlog_search() {
         return
     fi
 
-    _tt_run "chatlog" "cd \"$REPO_DIR\" && \"$chatlog\" search \"no fail\" 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "chatlog" "$chatlog" search "no fail" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/chatlog.log" 2>&1)
@@ -373,7 +373,7 @@ test_chatlog_usage() {
         return
     fi
 
-    _tt_run "chatlog" "cd \"$REPO_DIR\" && \"$chatlog\" 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "chatlog" "$chatlog" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/chatlog.log" 2>&1)
@@ -400,7 +400,7 @@ test_ask() {
         return
     fi
 
-    _tt_run "ask" "cd \"$REPO_DIR\" && \"$ask\" --quiet --timeout 180 \"Reply with the single word OK\" 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "ask" "$ask" --quiet --timeout 180 "Reply with the single word OK" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/ask.log" 2>&1)
@@ -438,7 +438,7 @@ test_chatlog_summarize() {
     fi
 
     info "summarizing: $(basename "$smallest")"
-    _tt_run "chatlog" "cd \"$REPO_DIR\" && \"$SCRIPTS/chatlog.sh\" summarize \"$smallest\" 2>&1"
+    ( cd "$REPO_DIR" && _tt_run "chatlog" "$SCRIPTS/chatlog.sh" summarize "$smallest" )
     local rc=$?
     local out
     out=$(cat "$TT_LOGS_DIR/chatlog.log" 2>&1)
