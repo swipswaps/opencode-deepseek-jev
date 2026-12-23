@@ -5,6 +5,12 @@ budget (RULE #77). `HANDOFF.md` keeps the current state; this file is reference
 history (tier-2, not budgeted). Newest first among the archived blocks is the
 2026-11-15 settings/UX + audit set.
 
+## Archived 2026-12-22 (moved from HANDOFF.md 2026-12-23)
+
+> **Network hero (PIN) 2026-12-22:** `/app/#network` leads with link
+> diagnosis, the recovery ledger, and allowlisted controls through
+> `ws24-priv-agent`; see `docs/HANDOFF-2026-12-22-autonomy-priv-agent.md`.
+
 ## Archived 2026-11-15 (moved from HANDOFF.md)
 
 Moved to hold the tier-1 budget after the 2026-11-15 harness work. Newest first.

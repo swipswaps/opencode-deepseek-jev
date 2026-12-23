@@ -1,11 +1,12 @@
 # Handoff — opencode-deepseek-jev
 
-> **Network hero (PIN) 2026-12-22:** `/app/#network` leads with link
-> diagnosis, the recovery ledger, and allowlisted controls through
-> `ws24-priv-agent`; see `docs/HANDOFF-2026-12-22-autonomy-priv-agent.md`.
+> **RTK OSS + guard restart (PIN) 2026-12-23:** guarded RTK 1.4.0 is installed
+> on host and in the rebuilt container; `web-restart.sh` requires a fresh
+> guard-loaded marker. See `docs/HANDOFF-2026-12-23-rtk-oss.md`; six local
+> commits unpushed.
 
-> **Earlier PIN blocks** (2026-11-15 silence≠hang, 2026-11-20 placeholders)
-> moved to `docs/handoff-archive-2026.md` on 2026-12-22 to hold the tier-1
+> **Earlier PIN blocks** (2026-12-22 network hero, 2026-11-15 silence≠hang, 2026-11-20 placeholders)
+> moved to `docs/handoff-archive-2026.md` on 2026-12-23/22 to hold the tier-1
 > read-first budget. Current invariants live in `RULES.md`.
 
 > **Wi-Fi (11c):** H1 rejected; next H2/H3, see
