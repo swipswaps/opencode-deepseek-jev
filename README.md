@@ -188,6 +188,29 @@ from bash output, not provider-billed tokens or USD; T1/T4 remain authoritative
 for DeepSeek spend. Guard telemetry records only verdict/reason metadata for
 RTK (never command text).
 
+### RTK guard hardening and blocked-action guide — 2026-12-23
+
+The guard now unwraps `rtk` before matching, the same way it unwraps `sudo` and
+`xargs`. `rtk sed` and `rtk rm -rf` are blocked; `rtk grep sed x` stays allowed.
+The earlier test only proved RTK's rewrite validator rejected `rtk sed`, not
+that a typed `rtk sed` reached the guard's blocked-command rule; inspect-level
+cases now cover that gap.
+
+`scripts/unblock-guide.py` turns a blocked host action into a measured choice.
+Recipes in `scripts/unblock-recipes.json` declare read-only checks (command,
+module, path, `sudo -n`, terminal), exact argv commands, and verification.
+`--guide ID` runs only in a terminal: it can authenticate sudo with `sudo -v`
+(the password never reaches the agent), requires a typed `YES`, and writes
+run/defer/accept to `data/observability/unblock.json` plus a DECISION ledger
+row. `--list`, `--check ID`, and `--plan ID` are noninteractive.
+
+Measured 2026-12-23: pip 26.1.2 and ssh-audit 3.9.0 are installed for owner, and
+`ssh-audit.sh` now passes HOST positionally (not the `-T` targets-file option)
+and propagates the tool exit code. OpenSSH 10.6p1 was already current, so the
+approved upgrade returned "Nothing to do". Harness `--fast`: 4/0; lint 570/0;
+hygiene 147/0; guard self-test PASS. The guard-first ordering and repo-local
+RTK telemetry are unchanged.
+
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
 > **Canonical starting point.** Latest durable handoff:

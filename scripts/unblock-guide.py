@@ -176,6 +176,10 @@ def eval_check(check: dict) -> dict:
             rc, out, err = run_capture(["sudo", "-n", "true"], timeout=10)
             ok = rc == 0
             detail = "passwordless sudo" if ok else bounded((err or out).strip() or "sudo needs a password", 200)
+    elif kind == "path":
+        path = pathlib.Path(str(check.get("path") or ""))
+        ok = path.exists()
+        detail = "%s %s" % (path, "exists" if ok else "missing")
     elif kind == "tty":
         ok = sys.stdin.isatty()
         detail = "interactive terminal attached" if ok else "no terminal: run this from your terminal"
@@ -451,6 +455,8 @@ def self_test() -> int:
                 {"id": "no", "kind": "command", "command": "definitely-missing-command-xyz"},
                 {"id": "json", "kind": "module", "module": "json"},
                 {"id": "missing", "kind": "module", "module": "definitely_missing_module_xyz"},
+                {"id": "repo", "kind": "path", "path": "opencode.json"},
+                {"id": "absent", "kind": "path", "path": "definitely-missing-path-xyz"},
             ],
             "options": [
                 {"id": "ok", "label": "run true", "kind": "run",
@@ -470,6 +476,8 @@ def self_test() -> int:
             case("missing command is blocked", not checks["no"]["ok"])
             case("module check passes", checks["json"]["ok"])
             case("missing module is blocked", not checks["missing"]["ok"])
+            case("path check passes", checks["repo"]["ok"])
+            case("missing path is blocked", not checks["absent"]["ok"])
             case("successful run records done", run_option(recipe, option_of(recipe, "ok"), True, False) == 0
                  and (load_json(state_path).get("recipes") or {}).get("fixture", {}).get("status") == "done")
             case("failed run records failed", run_option(recipe, option_of(recipe, "bad"), True, False) == 1

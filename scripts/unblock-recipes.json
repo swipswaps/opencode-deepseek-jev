@@ -87,6 +87,40 @@
           "kind": "accept"
         }
       ]
+    },
+    {
+      "id": "authorized-keys-tighten",
+      "title": "Add OpenSSH restrict to the one unrestricted authorized_keys line",
+      "why": "KEY-1: an older host key entry may lack restrict. The agent guard blocks host authorized_keys access, so run this in your own terminal; the helper edits only the one unrestricted line and verifies it.",
+      "recommended": "tighten-now",
+      "checks": [
+        {"id": "authorized_keys", "kind": "path", "path": "/home/owner/.ssh/authorized_keys", "label": "authorized_keys exists"},
+        {"id": "ssh-keygen", "kind": "command", "command": "ssh-keygen", "label": "ssh-keygen is on PATH"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"}
+      ],
+      "options": [
+        {
+          "id": "tighten-now",
+          "label": "Tighten the unrestricted line on the host",
+          "kind": "run",
+          "commands": [
+            {"argv": ["./scripts/authorize-container-key.sh", "--tighten-unrestricted"], "why": "add restrict to exactly one loose key line"}
+          ],
+          "verify": [
+            ["ssh-keygen", "-lf", "/home/owner/.ssh/authorized_keys"]
+          ]
+        },
+        {
+          "id": "defer",
+          "label": "Defer; keep the finding visible",
+          "kind": "defer"
+        },
+        {
+          "id": "accept",
+          "label": "Accept the current authorized_keys state",
+          "kind": "accept"
+        }
+      ]
     }
   ]
 }
