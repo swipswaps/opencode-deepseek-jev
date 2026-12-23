@@ -1077,14 +1077,17 @@ app-ux-audit.sh
     inventory. OPENCODE_CONTAINER and APP_BASE override the defaults.
 
 audit-view-components.py
-    Per-component UX inventory for one /app view: headings, landmarks,
+    Per-component UX inventory for /app views: headings, landmarks,
     sections, interactive controls, images, and iframes with role, name,
     bounds, and state; flags unnamed controls, <24 px and <44 px targets,
     heading jumps, unlabeled images/iframes, and missing main landmarks.
     Redaction is not needed here (it reads the rendered page, not secrets).
     --keyboard walks the Tab order and checks :focus-visible, accessible names,
     positive tabindex, and focus cycles. --viewport desktop|mobile, --json,
-    --limit, --shot, --self-test.
+    --limit, --shot, --self-test. --view selects a comma list (default: all
+    12 app views). Tap-target size applies to real interactive controls;
+    inline prose links (WCAG 2.5.8), MUI chips, SVG child nodes, and
+    checkbox/radio/switch widgets are exempt.
 
 thinking.sh
     Live view of what the agent is doing while "thinking": tails the opencode

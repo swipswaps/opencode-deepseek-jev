@@ -290,7 +290,7 @@ export default function Settings() {
         <CardContent>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
             <KeyIcon fontSize="small" />
-            <Typography variant="h6">Set a key</Typography>
+            <Typography variant="h6" component="h2">Set a key</Typography>
           </Stack>
           <Alert severity="info" sx={{ mb: 1.5 }}>
             Paste a key from the vendor console. It is sent once over HTTPS to a 0600 host queue and is not shown
@@ -334,7 +334,7 @@ export default function Settings() {
         <CardContent>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
             <KeyIcon fontSize="small" />
-            <Typography variant="h6">Keys</Typography>
+            <Typography variant="h6" component="h2">Keys</Typography>
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             Use the Set key form above to queue a key, or rotate at the console and run the matching script on the

@@ -62,7 +62,7 @@ export default function Usability() {
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.1fr .9fr" }, gap: 2 }}>
         <Card>
           <CardContent>
-            <Typography variant="h6" sx={{ mb: 1 }}>Automated evidence</Typography>
+            <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Automated evidence</Typography>
             {!run && (
               <Alert severity="info">
                 No automated run yet. Run <code>./scripts/usability-suite.py --static-only</code> on the host.
@@ -114,7 +114,7 @@ export default function Usability() {
 
         <Card>
           <CardContent>
-            <Typography variant="h6" sx={{ mb: 1 }}>How the guided test works</Typography>
+            <Typography variant="h6" component="h2" sx={{ mb: 1 }}>How the guided test works</Typography>
             <Typography variant="body2" component="ol" sx={{ pl: 2.5, m: 0, "& li": { mb: 0.75 } }}>
               <li>Open the guided runner on <code>/usability</code>.</li>
               <li>Label the participant (a pseudonym is fine; no personal data).</li>
@@ -133,7 +133,7 @@ export default function Usability() {
       <Card sx={{ mt: 2 }}>
         <CardContent>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-            <Typography variant="h6">Recent guided sessions</Typography>
+            <Typography variant="h6" component="h2">Recent guided sessions</Typography>
             <Chip size="small" variant="outlined" label={`${sessions.length} shown`} />
           </Stack>
           {!sessions.length && (

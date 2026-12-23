@@ -10,6 +10,7 @@
 #   bash scripts/app-ux-audit.sh --views network
 #   bash scripts/app-ux-audit.sh --views network --json
 #   bash scripts/app-ux-audit.sh --views network --shots logs/ux-closeout/network
+#   bash scripts/app-ux-audit.sh --inventory
 #   bash scripts/app-ux-audit.sh --inventory --view network
 # Env:
 #   OPENCODE_CONTAINER  web container name (default opencode-deepseek-web)

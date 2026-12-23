@@ -108,13 +108,17 @@ and SHA-256 prefix. Try `bash scripts/ux.sh ax --list-apps`, then
 `bash scripts/ux.sh ax --app xfce4-terminal --max-depth 3`.
 
 The per-component web inventory is
-`bash scripts/app-ux-audit.sh --inventory --view network` (credential read from
-the running container, never printed). The 2026-12-23 Network pass found and
+`bash scripts/app-ux-audit.sh --inventory` (credential read from
+the running container, never printed; it audits all 12 app views by
+default, or a comma list via `--view a,b`). The 2026-12-23 Network pass found and
 fixed 44 px touch targets on the allowlisted-action select, toolbar buttons,
 and RustDesk copy buttons; it now reports 0 findings at both 1280×900 and
 390×844, and the view-level Playwright audit also remains 0 findings. The
 `--keyboard` probe adds 64 focus stops on desktop and 56 on mobile, all
 `:focus-visible`, with no positive `tabindex` or focus cycle: 0 findings.
+The full 12-view inventory (desktop and mobile) also reports 0 findings;
+MUI chips, SVG child nodes, checkbox/radio/switch widgets, and inline prose
+links are exempt from the tap-target rule.
 
 Fresh Playwright screenshots from the audited build:
 

@@ -534,7 +534,7 @@ export default function Lineage({ lineageRev }) {
                 <Box sx={{ flexGrow: 1 }} />
                 <IconButton onClick={() => setSelected(null)} aria-label="Close"><CloseIcon /></IconButton>
               </Stack>
-              <Typography variant="h6">{selected.sig || selected.kind}</Typography>
+              <Typography variant="h6" component="div">{selected.sig || selected.kind}</Typography>
               <Typography variant="body2" color="text.secondary">{selected.summary}</Typography>
               <Divider />
               <Stack spacing={0.5} component="dl" sx={{ m: 0 }}>

@@ -67,18 +67,23 @@ export function makeTheme(mode) {
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {
-          root: { "@media (max-width:600px)": { minHeight: 44 } },
-          sizeSmall: { minHeight: 40, "@media (max-width:600px)": { minHeight: 44 } },
+          root: { minHeight: 44, minWidth: 44 },
+          sizeSmall: { minHeight: 44 },
         },
       },
       MuiIconButton: {
-        styleOverrides: { root: { "@media (max-width:600px)": { minWidth: 44, minHeight: 44 } } },
+        styleOverrides: { root: { minWidth: 44, minHeight: 44 } },
+      },
+      MuiSelect: {
+        styleOverrides: {
+          select: { minHeight: 44 },
+        },
       },
       MuiInputBase: {
-        styleOverrides: { input: { "@media (max-width:600px)": { minHeight: 44 } } },
+        styleOverrides: { input: { minHeight: 44 } },
       },
       MuiOutlinedInput: {
-        styleOverrides: { root: { "@media (max-width:600px)": { minHeight: 44 } } },
+        styleOverrides: { root: { minHeight: 44 } },
       },
       MuiChip: { styleOverrides: { root: { fontWeight: 600 } } },
       MuiTableCell: {

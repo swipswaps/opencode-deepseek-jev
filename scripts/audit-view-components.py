@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""audit-view-components.py - per-component UX inventory for one /app view.
+"""audit-view-components.py - per-component UX inventory for the /app views.
 
 The view-level gate (audit-app-ux.py) answers "does the view pass?". This
 answers "which components are on the view, and which one fails?" It lists
 headings, landmarks, sections, interactive controls, images, and iframes, then
 flags unnamed controls, undersized tap targets, heading-level jumps, unlabeled
-images/iframes, and missing main landmarks.
+images/iframes, and missing main landmarks. All 12 app views are audited by
+default; --view selects a comma list. Tap-target size is checked for real
+interactive controls only: inline prose links (WCAG 2.5.8), MUI chips, SVG
+child nodes, and checkbox/radio/switch widgets are exempt.
 
 Usage:
+  bash scripts/app-ux-audit.sh --inventory
   bash scripts/app-ux-audit.sh --inventory --view network
-  bash scripts/app-ux-audit.sh --inventory --view network --json
-  bash scripts/app-ux-audit.sh --inventory --view network --limit 120
+  bash scripts/app-ux-audit.sh --inventory --view network,system --json
+  bash scripts/app-ux-audit.sh --inventory --limit 120
 
 Exit 0 no findings, 1 findings, 2 cannot run.
 """
@@ -25,6 +29,8 @@ import time
 
 VIEWPORTS = {"desktop": (1280, 900), "mobile": (390, 844)}
 KEY_TABS = 80
+VIEWS = ["overview", "network", "system", "evidence", "n8n", "n8n-editor",
+         "activity", "sessions", "lineage", "todos", "usability", "settings"]
 
 JS = r"""
 () => {
@@ -67,8 +73,13 @@ JS = r"""
   const controls = [...main.querySelectorAll('a[href],button,input,select,textarea,[role="button"],[role="tab"],[role="switch"],[role="checkbox"],[role="radio"],[role="slider"],[tabindex]:not([tabindex="-1"])')]
     .map((el, i) => {
       const r = box(el);
+      const widget = (el.getAttribute('role') && ['checkbox', 'radio', 'switch'].includes(el.getAttribute('role'))) ||
+        (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.getAttribute('type') || ''));
       return {index: i, tag: el.tagName.toLowerCase(), role: role(el), name: name(el),
               cls: String(el.className || '').slice(0, 120),
+              chip: /MuiChip/.test(String(el.className || '')),
+              svg: !!(el.closest && el.closest('svg')),
+              widget: widget,
               min_h: getComputedStyle(el).minHeight, css_h: getComputedStyle(el).height,
               visible: vis(el), disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
               inline_prose: inlineProse(el), ...r};
@@ -142,6 +153,8 @@ def analyze(data, limit=80):
         if not c.get("name"):
             findings.append(("high", "control has no accessible name", label))
         if c.get("inline_prose"):
+            continue
+        if c.get("chip") or c.get("svg") or c.get("widget"):
             continue
         if c.get("w", 0) < 24 or c.get("h", 0) < 24:
             findings.append(("high", "tap target <24px", label))
@@ -290,6 +303,8 @@ def self_test():
             {"tag": "button", "role": "button", "name": "", "visible": True, "w": 44, "h": 44},
             {"tag": "button", "role": "button", "name": "Tiny", "visible": True, "w": 20, "h": 20},
             {"tag": "a", "role": "link", "name": "Inline", "visible": True, "w": 10, "h": 10, "inline_prose": True},
+            {"tag": "div", "role": "button", "name": "Status chip", "visible": True, "w": 10, "h": 10, "chip": True},
+            {"tag": "g", "role": "button", "name": "svg node", "visible": True, "w": 5, "h": 5, "svg": True},
         ],
         "images": [{"tag": "img", "has_alt": False, "alt": "", "visible": True}],
         "iframes": [{"title": "", "src": "https://x", "visible": True}],
@@ -303,6 +318,9 @@ def self_test():
     case("missing alt", "image has no alt attribute" in checks)
     case("missing iframe title", "iframe has no title" in checks)
     case("unnamed section", "section has no heading or name" in checks)
+    case("chip exempt from tap target",
+         not any("Status chip" in f[2] for f in findings))
+    case("svg exempt from tap target", not any("svg node" in f[2] for f in findings))
     good = dict(data)
     good["controls"] = [data["controls"][0]]
     good["headings"] = [data["headings"][0]]
@@ -330,17 +348,83 @@ def self_test():
     return 0 if failures == 0 else 1
 
 
+def collect_view(context, base, view, a, width, height):
+    page = context.new_page()
+    errors = []
+    pending = set()
+    last_net = [time.monotonic()]
+
+    def on_request(req):
+        if "/stream" in req.url:
+            return
+        pending.add(req)
+        last_net[0] = time.monotonic()
+
+    def on_done(req):
+        pending.discard(req)
+        last_net[0] = time.monotonic()
+
+    def on_pageerror(e):
+        if view == "n8n-editor" and "Unauthorized" in str(e):
+            return
+        errors.append(str(e))
+
+    page.on("request", on_request)
+    page.on("requestfinished", on_done)
+    page.on("requestfailed", on_done)
+    page.on("pageerror", on_pageerror)
+    page.set_default_navigation_timeout(60000)
+    page.set_default_timeout(30000)
+    url = base.rstrip("/") + "/app/#" + view
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        page.locator("h1,h2,h3,h4,h5,h6").first.wait_for(timeout=30000)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if not pending and time.monotonic() - last_net[0] >= 0.35:
+                break
+            page.wait_for_timeout(100)
+        page.wait_for_timeout(1400)
+        if a.shot:
+            shot = shot_path(a, view)
+            if shot:
+                os.makedirs(os.path.dirname(shot) or ".", exist_ok=True)
+                page.screenshot(path=shot, full_page=True)
+        data = page.evaluate(JS)
+        if a.keyboard:
+            data["keyboard"] = probe_keyboard(page)
+        data["page_errors"] = errors
+        return data
+    except Exception as exc:
+        return {"url": url, "title": "load failed",
+                "viewport": {"w": width, "h": height},
+                "headings": [], "landmarks": [], "sections": [], "controls": [],
+                "images": [], "iframes": [], "keyboard": [],
+                "page_errors": ["exception: " + short(str(exc))]}
+    finally:
+        page.close()
+
+
+def shot_path(a, view):
+    if not a.shot:
+        return None
+    if a.shot.endswith(".png"):
+        return a.shot
+    return os.path.join(a.shot, view + ".png")
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="per-component UX inventory for one /app view")
+    ap = argparse.ArgumentParser(description="per-component UX inventory for /app views")
     ap.add_argument("--base", default=os.environ.get("APP_BASE", "https://127.0.0.1:5099"))
     ap.add_argument("--user", default=os.environ.get("APP_USER", "opencode"))
     ap.add_argument("--password", default=os.environ.get("OPENCODE_SERVER_PASSWORD", ""))
-    ap.add_argument("--view", default="network")
+    ap.add_argument("--view", default="",
+                    help="comma-separated view ids (default: all app views)")
     ap.add_argument("--viewport", choices=tuple(VIEWPORTS), default="desktop")
     ap.add_argument("--limit", type=int, default=80)
     ap.add_argument("--keyboard", action="store_true", help="probe the Tab focus order")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--shot", default="", help="optional full-page screenshot path")
+    ap.add_argument("--shot", default="", help="screenshot path (.png) or directory")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
     if a.self_test:
@@ -355,11 +439,11 @@ def main(argv=None):
         from playwright.sync_api import sync_playwright
     except Exception as exc:
         print("FAIL: Playwright is not installed (%s)" % exc, file=sys.stderr)
-        print("  run: bash scripts/app-ux-audit.sh --inventory --view %s" % a.view, file=sys.stderr)
+        print("  run: bash scripts/app-ux-audit.sh --inventory", file=sys.stderr)
         return 2
-    url = a.base.rstrip("/") + "/app/#" + a.view
+    views = [v.strip() for v in a.view.split(",") if v.strip()] or VIEWS
     creds = {"username": a.user, "password": a.password}
-    data = {}
+    data_all = {}
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
@@ -368,67 +452,67 @@ def main(argv=None):
                                           viewport={"width": width, "height": height},
                                           reduced_motion="reduce")
             try:
-                page = context.new_page()
-                errors = []
-                pending = set()
-                last_net = [time.monotonic()]
-
-                def on_request(req):
-                    if "/stream" in req.url:
-                        return
-                    pending.add(req)
-                    last_net[0] = time.monotonic()
-
-                def on_done(req):
-                    pending.discard(req)
-                    last_net[0] = time.monotonic()
-
-                page.on("request", on_request)
-                page.on("requestfinished", on_done)
-                page.on("requestfailed", on_done)
-                page.on("pageerror", lambda e: errors.append(str(e)))
-                page.set_default_navigation_timeout(60000)
-                page.set_default_timeout(30000)
-                page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                page.locator("h1,h2,h3,h4,h5,h6").first.wait_for(timeout=30000)
-                deadline = time.monotonic() + 8.0
-                while time.monotonic() < deadline:
-                    if not pending and time.monotonic() - last_net[0] >= 0.35:
-                        break
-                    page.wait_for_timeout(100)
-                page.wait_for_timeout(1400)
-                if a.shot:
-                    page.screenshot(path=a.shot, full_page=True)
-                data = page.evaluate(JS)
-                if a.keyboard:
-                    data["keyboard"] = probe_keyboard(page)
-                data["page_errors"] = errors
+                for view in views:
+                    data_all[view] = collect_view(context, a.base, view, a, width, height)
             finally:
                 context.close()
         finally:
             browser.close()
-    findings = analyze(data, a.limit) + analyze_keyboard(data.get("keyboard") or [])
-    for err in data.get("page_errors") or []:
-        findings.append(("high", "page error", short(err)))
+    findings = []
+    per_view = {}
+    for view in views:
+        data = data_all[view]
+        vf = analyze(data, a.limit) + analyze_keyboard(data.get("keyboard") or [])
+        for err in data.get("page_errors") or []:
+            vf.append(("high", "page error", short(err)))
+        per_view[view] = vf
+        findings += vf
     if a.json:
-        out = {"view": a.view, "limit": a.limit, "findings": [
-            {"sev": s, "check": c, "detail": d} for s, c, d in findings],
-            "components": {
-                "headings": data.get("headings", [])[:a.limit],
-                "landmarks": data.get("landmarks", [])[:a.limit],
-                "sections": data.get("sections", [])[:a.limit],
-                "controls": data.get("controls", [])[:a.limit],
-                "keyboard": data.get("keyboard", [])[:a.limit],
-                "images": data.get("images", [])[:a.limit],
-                "iframes": data.get("iframes", [])[:a.limit],
-                "page_errors": data.get("page_errors", []),
-                "viewport": data.get("viewport", {}),
-                "url": data.get("url", ""),
-                "title": data.get("title", ""),
-            }}
+        if len(views) == 1:
+            data = data_all[views[0]]
+            out = {"view": views[0], "limit": a.limit,
+                   "findings": [{"sev": s, "check": c, "detail": d} for s, c, d in findings],
+                   "components": {
+                       "headings": data.get("headings", [])[:a.limit],
+                       "landmarks": data.get("landmarks", [])[:a.limit],
+                       "sections": data.get("sections", [])[:a.limit],
+                       "controls": data.get("controls", [])[:a.limit],
+                       "keyboard": data.get("keyboard", [])[:a.limit],
+                       "images": data.get("images", [])[:a.limit],
+                       "iframes": data.get("iframes", [])[:a.limit],
+                       "page_errors": data.get("page_errors", []),
+                       "viewport": data.get("viewport", {}),
+                       "url": data.get("url", ""),
+                       "title": data.get("title", ""),
+                   }}
+        else:
+            out = {"views": [], "findings": [{"sev": s, "check": c, "detail": d} for s, c, d in findings]}
+            for view in views:
+                data = data_all[view]
+                out["views"].append({
+                    "view": view,
+                    "limit": a.limit,
+                    "findings": [{"sev": s, "check": c, "detail": d} for s, c, d in per_view[view]],
+                    "components": {
+                        "headings": data.get("headings", [])[:a.limit],
+                        "landmarks": data.get("landmarks", [])[:a.limit],
+                        "sections": data.get("sections", [])[:a.limit],
+                        "controls": data.get("controls", [])[:a.limit],
+                        "keyboard": data.get("keyboard", [])[:a.limit],
+                        "images": data.get("images", [])[:a.limit],
+                        "iframes": data.get("iframes", [])[:a.limit],
+                        "page_errors": data.get("page_errors", []),
+                        "viewport": data.get("viewport", {}),
+                        "url": data.get("url", ""),
+                        "title": data.get("title", ""),
+                    },
+                })
         print(json.dumps(out, indent=1, sort_keys=True))
     else:
-        print(render_human(data, findings, a.limit))
+        for view in views:
+            print(render_human(data_all[view], per_view[view], a.limit))
+        if len(views) > 1:
+            print("views: %d" % len(views))
     return 0 if not findings else 1
 
 

@@ -198,7 +198,7 @@ function MetricTile({ metric, value, series, theme }) {
           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>{metric.short}</Typography>
           <Chip size="small" label={status === "na" ? "n/a" : status} color={status === "good" ? "success" : status === "improve" ? "warning" : status === "poor" ? "error" : "default"} variant={status === "good" ? "outlined" : "filled"} sx={{ height: 20, fontSize: 10 }} />
         </Stack>
-        <Typography variant="h6" sx={{ mt: 0.5, color: colorFor(status), fontVariantNumeric: "tabular-nums" }}>
+        <Typography variant="h6" component="div" sx={{ mt: 0.5, color: colorFor(status), fontVariantNumeric: "tabular-nums" }}>
           {fmtMetric(metric, value)}
         </Typography>
         <Box sx={{ mt: 0.5 }}>
