@@ -450,6 +450,28 @@ PY
         bad 'rtk-gain.sh present'
     fi
 
+    if [ -f "$REPO/scripts/unblock-guide.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/unblock-guide.py" --self-test > "$work/ug_st.txt" 2>&1; then
+            ok 'unblock-guide: self-test (checks + run/defer state + bounded output)'
+        else
+            bad 'unblock-guide: self-test (checks + run/defer state + bounded output)'
+            cat "$work/ug_st.txt"
+        fi
+    else
+        bad 'unblock-guide.py present'
+    fi
+
+    if [ -f "$REPO/scripts/ssh-audit.sh" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/ssh-audit.sh" --self-test > "$work/ssha_st.txt" 2>&1; then
+            ok 'ssh-audit: self-test (host positional + port + rc propagation)'
+        else
+            bad 'ssh-audit: self-test (host positional + port + rc propagation)'
+            cat "$work/ssha_st.txt"
+        fi
+    else
+        bad 'ssh-audit.sh present'
+    fi
+
     if [ -f "$REPO/scripts/re-extract-session.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/re-extract-session.sh" --self-test > "$work/rx_st.txt" 2>&1; then
             ok 're-extract-session: self-test (stub node + fixtures)'

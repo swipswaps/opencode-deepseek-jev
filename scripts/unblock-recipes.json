@@ -1,0 +1,92 @@
+{
+  "recipes": [
+    {
+      "id": "ssh-audit-install",
+      "title": "Install ssh-audit so the SSH audit can run",
+      "why": "ssh-audit.sh skips when the tool is absent. pip may be missing even though ensurepip is available, and the system package route needs sudo. The guide measures both, then lets the operator choose, run, defer, or accept.",
+      "recommended": "bootstrap-user",
+      "checks": [
+        {"id": "python3", "kind": "command", "command": "python3", "label": "python3 is on PATH"},
+        {"id": "pip", "kind": "module", "module": "pip", "label": "python3 can import pip"},
+        {"id": "ssh-audit", "kind": "command", "command": "ssh-audit", "label": "ssh-audit is on PATH"},
+        {"id": "sudo", "kind": "sudo", "label": "sudo works without a password prompt"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"}
+      ],
+      "options": [
+        {
+          "id": "bootstrap-user",
+          "label": "Bootstrap pip for this user with ensurepip, then install ssh-audit",
+          "kind": "run",
+          "commands": [
+            {"argv": ["python3", "-m", "ensurepip", "--user"], "why": "seed pip in the user site without sudo"},
+            {"argv": ["python3", "-m", "pip", "install", "--user", "ssh-audit"], "why": "install ssh-audit for this user only"}
+          ],
+          "verify": [
+            ["python3", "-c", "import ssh_audit; print('ssh_audit import ok')"],
+            ["./scripts/ssh-audit.sh", "--self-test"]
+          ]
+        },
+        {
+          "id": "system-pip",
+          "label": "Install python3-pip with sudo, then install ssh-audit",
+          "kind": "run",
+          "needs_sudo": true,
+          "commands": [
+            {"argv": ["sudo", "dnf", "install", "-y", "python3-pip"], "why": "install the system pip package"},
+            {"argv": ["python3", "-m", "pip", "install", "--user", "ssh-audit"], "why": "install ssh-audit for this user"}
+          ],
+          "verify": [
+            ["python3", "-c", "import ssh_audit; print('ssh_audit import ok')"],
+            ["./scripts/ssh-audit.sh", "--self-test"]
+          ]
+        },
+        {
+          "id": "defer",
+          "label": "Defer; keep the dependency finding visible",
+          "kind": "defer"
+        },
+        {
+          "id": "accept",
+          "label": "Accept the missing dependency; the SSH audit stays SKIP",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "openssh-patch",
+      "title": "Patch OpenSSH on the host",
+      "why": "The host is glibc + PAM, so the musl/no-PAM CVE form does not apply, but the CVE is still exploited. The upgrade needs sudo, and the agent cannot type a password; an interactive terminal can.",
+      "recommended": "patch-now",
+      "checks": [
+        {"id": "ssh", "kind": "command", "command": "ssh", "label": "ssh is on PATH"},
+        {"id": "sudo", "kind": "sudo", "label": "sudo works without a password prompt"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"}
+      ],
+      "options": [
+        {
+          "id": "patch-now",
+          "label": "Authenticate sudo in this terminal, then upgrade OpenSSH",
+          "kind": "run",
+          "needs_sudo": true,
+          "commands": [
+            {"argv": ["sudo", "dnf", "upgrade", "--refresh", "openssh-server", "openssh-clients"], "why": "install the current OpenSSH packages"}
+          ],
+          "verify": [
+            ["ssh", "-V"],
+            ["rpm", "-q", "openssh-server", "openssh-clients"]
+          ]
+        },
+        {
+          "id": "defer",
+          "label": "Defer to a host maintenance window",
+          "kind": "defer"
+        },
+        {
+          "id": "accept",
+          "label": "Accept the residual with the glibc/PAM rationale",
+          "kind": "accept"
+        }
+      ]
+    }
+  ]
+}

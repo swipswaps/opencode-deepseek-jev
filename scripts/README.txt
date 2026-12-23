@@ -648,6 +648,16 @@ choice-gate.py
     command is recorded as `failed` and retried by --auto, not marked done.
     --apply ID=OPTION/--force/--json/--self-test.
 
+unblock-guide.py
+    Transparent resolution of blocked host actions. scripts/unblock-recipes.json
+    is the registry: each recipe names read-only checks, options, exact argv
+    commands, and verify commands. --guide asks the operator to choose in a
+    terminal, runs sudo -v only there (the password never reaches the agent),
+    requires a typed YES before mutation, and records run/defer/accept in
+    data/observability/unblock.json plus one DECISION ledger row. --check and
+    --plan are noninteractive; --apply ID=OPTION --yes runs a non-sudo option;
+    --defer/--accept record a decision; --self-test uses temporary fixtures.
+
 usability-suite.py
     Cited usability screen. Static layer: HTTP reachability + a11y-audit.mjs
     (WCAG 2.2 automated subset). Browser layer (Playwright): seven scripted
@@ -1863,8 +1873,10 @@ net-capture.sh / net-rst.sh / ssh-audit.sh
     filter, 10 MB rotate, logs/ only) after an mtr baseline; net-rst.sh lists
     every RST with timestamp/direction/ports from a PCAP (read-only); ssh-audit.sh
     reports the target's SSH banner and algorithm lists (no credentials, no auth
-    attempts). All print SKIP with the exact install/run line when the host tool
-    or capability (CAP_NET_RAW) is absent.
+    attempts; HOST is positional, PORT optional, and the tool's exit code is
+    propagated). All print SKIP with the exact install/run line when the host tool
+    or capability (CAP_NET_RAW) is absent. ssh-audit.sh --self-test proves the
+    invocation shape with a fake binary.
 
 test-jev-laya-ab.sh
     A/B the same typed-decision payload through TypeSafe Jev and a self-hosted
