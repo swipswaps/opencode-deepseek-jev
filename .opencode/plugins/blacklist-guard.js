@@ -44,10 +44,12 @@
 // name -> { pattern, sev, fix, rule }. Patterns are strings compiled to RegExp
 // so the file keeps no escaped regex literals.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 
 // The observability directory must be the REPO's, not wherever this module
 // happens to live. Two load paths exist: the repo file (<repo>/.opencode/
@@ -674,6 +676,192 @@ function mode() {
   return (m === "off" || m === "warn" || m === "strict") ? m : "block";
 }
 
+
+// ---------------------------------------------------------------------------
+// RTK OSS integration. The blacklist guard runs first and remains authoritative:
+// RTK is consulted only after the original command passed inspection and any
+// 2>/dev/null remediation. The rewrite must be a pure `rtk ` prefix inserted at
+// shell segment starts; any other transform is rejected. Output is never logged
+// here (command text can contain secrets), only verdict metadata.
+// ---------------------------------------------------------------------------
+const execFileAsync = promisify(execFile);
+const RTK_BASE_ALLOW = new Set([
+  "git", "ls", "tree", "grep", "rg", "find", "wc", "cat", "head", "tail",
+  "gh", "docker", "kubectl", "cargo", "npm", "pnpm", "yarn", "bun",
+  "pytest", "go",
+]);
+
+export function rtkModeFromEnv(env = process.env) {
+  const raw = String((env && env.OPENCODE_RTK) || "").toLowerCase();
+  if (raw === "off" || raw === "shadow" || raw === "on") return raw;
+  return "on";
+}
+
+export function rtkRepoMarked(root) {
+  if (!root) return "";
+  const r = String(root).replace(/\/+$/, "");
+  return existsSync(r + "/opencode.json") && existsSync(r + "/docker/Dockerfile") ? r : "";
+}
+
+export function rtkEnvForRepo(repo) {
+  const r = String(repo || "").replace(/\/+$/, "");
+  const base = r + "/data/observability/rtk";
+  return {
+    RTK_DB_PATH: base + "/history.db",
+    RTK_RECALL_DB: base + "/recall.db",
+    RTK_TEE_DIR: base + "/tee",
+    RTK_TELEMETRY_DISABLED: "1",
+    RTK_HOOK_AUDIT: "0",
+    RTK_NO_TOML: "1",
+    RTK_PRO_HINT: "0",
+  };
+}
+
+function splitShellLine(src) {
+  const text = String(src || "");
+  if (text.includes("$(") || text.includes("`")) return null;
+  const segments = [];
+  const seps = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+      } else {
+        if (ch === "\\" && i + 1 < text.length) {
+          cur += text[++i];
+        } else if (ch === '"') {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      if (text[i + 1] === "\n" || i + 1 >= text.length) return null;
+      cur += ch + text[++i];
+      continue;
+    }
+    if (ch === "#") return null;
+    if ("<>(){}".includes(ch)) return null;
+    if (ch === "&") {
+      if (text[i + 1] === "&") {
+        segments.push(cur);
+        seps.push("&&");
+        cur = "";
+        i++;
+        continue;
+      }
+      return null;
+    }
+    if (ch === "|") {
+      if (text[i + 1] === "|") {
+        segments.push(cur);
+        seps.push("||");
+        cur = "";
+        i++;
+        continue;
+      }
+      segments.push(cur);
+      seps.push("|");
+      cur = "";
+      continue;
+    }
+    if (ch === ";" || ch === "\n") {
+      segments.push(cur);
+      seps.push(ch);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (quote) return null;
+  segments.push(cur);
+  return { segments, seps };
+}
+
+export function validateRtkRewrite(original, rewritten) {
+  // RTK trims outer whitespace (common after the guard's   rewrite);
+  // interior tokens, quoting and separators must still match exactly.
+  const orig = String(original || "").trim();
+  const rew = String(rewritten || "").trim();
+  if (!orig || !rew || orig === rew) return { ok: false, reason: "no-change" };
+  const a = splitShellLine(orig);
+  const b = splitShellLine(rew);
+  if (!a || !b) return { ok: false, reason: "unsupported-shell-syntax" };
+  if (a.seps.length !== b.seps.length) return { ok: false, reason: "separator-changed" };
+  for (let i = 0; i < a.seps.length; i++) {
+    if (a.seps[i] !== b.seps[i]) return { ok: false, reason: "separator-changed" };
+  }
+  let changed = 0;
+  for (let i = 0; i < a.segments.length; i++) {
+    const os = a.segments[i];
+    const rs = b.segments[i];
+    if (os === rs) continue;
+    const start = os.search(/\S/);
+    if (start < 0) return { ok: false, reason: "empty-segment" };
+    const expected = os.slice(0, start) + "rtk " + os.slice(start);
+    if (rs !== expected) return { ok: false, reason: "not-pure-rtk-prefix" };
+    const token = (os.slice(start).match(/^[^\s]+/) || [""])[0];
+    const base = token.replace(/^["']|["']$/g, "");
+    if (!RTK_BASE_ALLOW.has(base)) return { ok: false, reason: "command-not-allowlisted" };
+    changed++;
+  }
+  if (!changed) return { ok: false, reason: "no-change" };
+  return { ok: true, command: rew, changed };
+}
+
+function rtkBinCandidate(options) {
+  if (options && options.rtkBin) return String(options.rtkBin);
+  if (options && typeof options.rtkRunner === "function") return "";
+  const exts = process.platform === "win32"
+    ? (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").split(";")
+    : [""];
+  const probe = (dirs) => {
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const full = join(dir, "rtk" + ext);
+        try {
+          if (existsSync(full) && !statSync(full).isDirectory()) return full;
+        } catch { /* ignore */ }
+      }
+    }
+    return "";
+  };
+  const pathDirs = String(process.env.PATH || "").split(delimiter).filter(Boolean);
+  const onPath = probe(pathDirs);
+  if (onPath) return onPath;
+  const envBin = process.env.RTK_BIN;
+  if (envBin && isAbsolute(envBin) && basename(envBin) === "rtk") {
+    try { if (existsSync(envBin) && !statSync(envBin).isDirectory()) return envBin; } catch { /* ignore */ }
+  }
+  const home = homedir();
+  return probe([
+    join(home, ".cargo", "bin"),
+    join(home, ".local", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+  ]);
+}
+
+function appendRtkDirToPath(env, bin) {
+  if (!bin) return;
+  const dir = dirname(bin);
+  const pathKey = Object.keys(env).find((k) => (process.platform === "win32" ? k.toUpperCase() === "PATH" : k === "PATH")) ||
+    (Object.keys(process.env).find((k) => (process.platform === "win32" ? k.toUpperCase() === "PATH" : k === "PATH")) || "PATH");
+  const current = env[pathKey] != null ? env[pathKey] : (process.env[pathKey] || "");
+  const parts = String(current).split(delimiter).filter(Boolean);
+  if (!parts.includes(dir)) env[pathKey] = current ? current + delimiter + dir : dir;
+}
+
 export const BlacklistGuard = async ({ client, directory }, options) => {
   // Relative script targets resolve against the session's project directory,
   // which is also the shell's working directory for bash tool calls.
@@ -701,6 +889,118 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
     } catch {
       // logging must never break a tool call
     }
+  }
+
+  // RTK bridge state is per plugin instance. A capability probe runs once per
+  // binary; a missing binary is recorded once per process, never per command.
+  let rtkProbe = { bin: "", ok: false };
+  let rtkMissingLogged = false;
+  function rtkRepoFor(inputCwd) {
+    if (options && Object.prototype.hasOwnProperty.call(options, "rtkRepo")) {
+      return rtkRepoMarked(options.rtkRepo);
+    }
+    const cands = [
+      process.env.OPENCODE_RTK_REPO,
+      inputCwd,
+      SESSION_DIR,
+      process.env.OPENCODE_GUARD_REPO,
+      process.env.OPENCODE_REPO,
+      "/workspace",
+      REPO,
+    ];
+    for (const c of cands) {
+      const r = rtkRepoMarked(c);
+      if (r) return r;
+    }
+    return "";
+  }
+  function parseRtkAnswer(stdout) {
+    const raw = String(stdout == null ? "" : stdout).trim();
+    if (!raw) return { kind: "empty" };
+    let answer;
+    try { answer = JSON.parse(raw); } catch { return { kind: "error", reason: "malformed-json" }; }
+    if (!answer || typeof answer !== "object") return { kind: "error", reason: "malformed-json" };
+    if (answer.command === undefined) return { kind: "empty" };
+    if (typeof answer.command !== "string") return { kind: "error", reason: "malformed-json" };
+    return { kind: "command", command: answer.command };
+  }
+  async function rtkAttempt(input, output, command) {
+    const rm = rtkModeFromEnv();
+    if (rm === "off" || process.env.RTK_DISABLED === "1") return;
+    if (typeof command !== "string" || !command) return;
+    const repo = rtkRepoFor(input && input.cwd);
+    if (!repo) return;
+    const bin = rtkBinCandidate(options);
+    const hasRunner = !!(options && typeof options.rtkRunner === "function");
+    if (!hasRunner && !bin) {
+      if (!rtkMissingLogged) {
+        rtkMissingLogged = true;
+        record("rtk-skip", "rtk binary not found; command passed through", { mode: rm, reason: "missing-binary" });
+      }
+      return;
+    }
+    if (!hasRunner && bin) {
+      if (rtkProbe.bin === bin && !rtkProbe.ok) return;
+      if (rtkProbe.bin !== bin) {
+        let ok = false;
+        try {
+          await execFileAsync(bin, ["hook", "opencode", "--help"], { timeout: 3000, windowsHide: true });
+          ok = true;
+        } catch { /* unavailable */ }
+        rtkProbe = { bin, ok };
+        if (!ok) {
+          record("rtk-skip", "rtk hook opencode unavailable; command passed through", { mode: rm, reason: "unsupported-binary" });
+          return;
+        }
+      }
+    }
+    let stdout;
+    try {
+      if (hasRunner) {
+        const res = await options.rtkRunner(command, repo);
+        stdout = res && typeof res === "object" ? res.stdout : res;
+      } else {
+        const env = Object.assign({}, process.env, rtkEnvForRepo(repo));
+        const res = await execFileAsync(bin, ["hook", "opencode", command], {
+          cwd: repo,
+          env,
+          timeout: 3000,
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+        });
+        stdout = res.stdout;
+      }
+    } catch (err) {
+      const code = err && err.code != null ? String(err.code) : "exec-error";
+      record("rtk-skip", "rtk hook failed; command passed through", { mode: rm, reason: "exec-failed", code });
+      await log("warn", "rtk hook failed; command passed through", { mode: rm, code });
+      return;
+    }
+    const parsed = parseRtkAnswer(stdout);
+    if (parsed.kind === "empty") return;
+    if (parsed.kind === "error") {
+      record("rtk-reject", "malformed rtk answer; command passed through", { mode: rm, reason: parsed.reason });
+      await log("warn", "malformed rtk answer; command passed through", { mode: rm, reason: parsed.reason });
+      return;
+    }
+    if (parsed.command === command) return;
+    const verdict = validateRtkRewrite(command, parsed.command);
+    if (!verdict.ok) {
+      const detail = { mode: rm, reason: verdict.reason };
+      record("rtk-reject", "rtk rewrite rejected; command passed through", detail);
+      await log("warn", "rtk rewrite rejected; command passed through", detail);
+      return;
+    }
+    if (rm === "shadow") {
+      const detail = { mode: rm, changed: verdict.changed };
+      record("rtk-shadow", "valid rtk rewrite observed in shadow mode", detail);
+      await log("info", "valid rtk rewrite observed in shadow mode", detail);
+      return;
+    }
+    output.args.command = verdict.command;
+    const detail = { mode: rm, changed: verdict.changed };
+    record("rtk-rewrite", "validated rtk rewrite applied", detail);
+    await log("info", "rtk command rewrite applied", detail);
   }
 
   // Heartbeat: a load marker proves the plugin is wired, independent of
@@ -857,8 +1157,8 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
       let bodyHits = [];
       try { bodyHits = inspectScriptTargets(command, SESSION_DIR); } catch { /* fail open */ }
 
-      if (!hits.length && !bodyHits.length) return;
-
+      const hadHits = hits.length > 0 || bodyHits.length > 0;
+      if (hadHits) {
       const blocking = m === "block" || m === "strict";
 
       if (blocking && bodyHits.length) {
@@ -930,6 +1230,28 @@ export const BlacklistGuard = async ({ client, directory }, options) => {
         await log("warn", "blacklist warning (not blocked)", { patterns: names, command: command.slice(0, 200) });
         record("warn", "blacklist warning (not blocked)", { patterns: names, command: command.slice(0, 200) });
       }
+      }
+
+      // Guard verdicts are complete: only a command that was not blocked reaches
+      // RTK. Any RTK error leaves the (possibly remediated) command unchanged.
+      try {
+        await rtkAttempt(input, output, output && output.args && output.args.command);
+      } catch { /* fail open */ }
+    },
+    "shell.env": async (input, output) => {
+      const rm = rtkModeFromEnv();
+      if (rm === "off" || process.env.RTK_DISABLED === "1") return;
+      try {
+        const repo = rtkRepoFor(input && input.cwd);
+        if (!repo) return;
+        const bin = rtkBinCandidate(options);
+        const hasRunner = !!(options && typeof options.rtkRunner === "function");
+        if (!hasRunner && !bin) return;
+        if (!output || typeof output !== "object") return;
+        if (!output.env || typeof output.env !== "object") output.env = {};
+        Object.assign(output.env, rtkEnvForRepo(repo));
+        if (bin) appendRtkDirToPath(output.env, bin);
+      } catch { /* fail open */ }
     },
     "tool.execute.after": async (input, output) => {
       // Feedback loop for `fix`: tell the MODEL what was rewritten, so the

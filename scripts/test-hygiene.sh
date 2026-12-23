@@ -428,6 +428,28 @@ PY
         bad 'install-global-guard.sh present'
     fi
 
+    if [ -f "$REPO/scripts/install-rtk.sh" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/install-rtk.sh" --self-test > "$work/irtk_st.txt" 2>&1; then
+            ok 'install-rtk: self-test (artifact mapping + checksums + binary verify + install/uninstall)'
+        else
+            bad 'install-rtk: self-test (artifact mapping + checksums + binary verify + install/uninstall)'
+            cat "$work/irtk_st.txt"
+        fi
+    else
+        bad 'install-rtk.sh present'
+    fi
+
+    if [ -f "$REPO/scripts/rtk-gain.sh" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/rtk-gain.sh" --self-test > "$work/rtkg_st.txt" 2>&1; then
+            ok 'rtk-gain: self-test (repo-local env + args + missing binary)'
+        else
+            bad 'rtk-gain: self-test (repo-local env + args + missing binary)'
+            cat "$work/rtkg_st.txt"
+        fi
+    else
+        bad 'rtk-gain.sh present'
+    fi
+
     if [ -f "$REPO/scripts/re-extract-session.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/re-extract-session.sh" --self-test > "$work/rx_st.txt" 2>&1; then
             ok 're-extract-session: self-test (stub node + fixtures)'

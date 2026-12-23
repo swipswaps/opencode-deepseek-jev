@@ -137,6 +137,54 @@ verification exit codes in `data/observability/choices-guide.json`, plus the
 manual `choice-gate.py --apply` sync command. See
 [`docs/CHOICES-GUIDE.md`](docs/CHOICES-GUIDE.md).
 
+### RTK OSS command filtering — 2026-12-22
+
+The Apache-2.0 `rtk-oss` 1.4.0 rewrite layer is wired **behind** the existing
+blacklist guard rather than replacing it. The guard inspects and blocks the
+original command first; only commands that pass reach `rtk hook opencode`.
+Rewrites are applied only when they are a pure `rtk ` insertion at shell
+segment starts with an allowlisted base command (`git`, `ls`, `rg`, `grep`,
+`cargo`, `pytest`, `go`, and peers). Renames, dropped/changed options,
+redirections, command substitution, malformed JSON, timeouts, and runner errors
+all **fail open** and never rewrite.
+
+| setting | behaviour |
+|---------|-----------|
+| `OPENCODE_RTK=on` (default) | validate and apply rewrites only in marked repo/container sessions |
+| `OPENCODE_RTK=shadow` | log valid rewrites without mutating the command |
+| `OPENCODE_RTK=off` | disable the RTK bridge |
+
+Scope is limited to roots containing `opencode.json` + `docker/Dockerfile`, so
+the global guard copy does not touch unrelated host projects. The `shell.env`
+hook pins `RTK_DB_PATH` and `RTK_RECALL_DB` under the repository's
+`data/observability/rtk/` (ignored by git), points `RTK_TEE_DIR` there, and sets
+`RTK_TELEMETRY_DISABLED=1`, `RTK_HOOK_AUDIT=0`, `RTK_NO_TOML=1`, and
+`RTK_PRO_HINT=0`. Built-in defaults keep recall bounded (200 entries, 30-day
+retention, 10 MiB max entry) and tracking at the default 90-day history. Do
+**not** run `rtk init -g`; the repository guard is the integration point, and
+the BUSL-1.1 `engine` crate is excluded by `--no-default-features`.
+
+**Host CPU caveat:** the official v1.4.0 x86_64 musl binary requires AVX2 and
+dies with `SIGILL` (exit 132) on this host's AMD A6-5200 APU. Build from pinned
+source with baseline x86-64 codegen instead:
+
+```bash
+./scripts/install-rtk.sh --check
+./scripts/install-rtk.sh --apply --from-source   # pinned rust:1.91-bookworm
+./scripts/install-rtk.sh --verify
+```
+
+`docker/Dockerfile` repeats that pinned source build in a builder stage, so
+container images do not ship the AVX2-only artifact. The host copy is installed
+at `~/.local/bin/rtk`; `--uninstall` removes only the managed binary/license.
+
+**Telemetry caveat:** `./scripts/rtk-gain.sh` runs `rtk gain` on the
+repo-local databases, and `./scripts/cost.sh` exposes the same summary as a
+clearly labeled **T5 estimate**. RTK computes `bytes / 4` as estimated tokens
+from bash output, not provider-billed tokens or USD; T1/T4 remain authoritative
+for DeepSeek spend. Guard telemetry records only verdict/reason metadata for
+RTK (never command text).
+
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
 > **Canonical starting point.** Latest durable handoff:

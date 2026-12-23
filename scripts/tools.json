@@ -2497,5 +2497,26 @@
       "python3 scripts/check-autonomy.py --check",
       "python3 scripts/check-autonomy.py --self-test"
     ]
+  },
+  {
+    "id": "install-rtk",
+    "title": "Install checksum-pinned Apache-2.0 rtk-oss",
+    "where": "both",
+    "purpose": "Check, verify, install, or remove rtk-oss with pinned release checksums and a source-build fallback (baseline x86-64, no BUSL-1.1 engine) for CPUs without AVX2.",
+    "commands": [
+      "./scripts/install-rtk.sh --check",
+      "./scripts/install-rtk.sh --apply --from-source",
+      "./scripts/install-rtk.sh --self-test"
+    ]
+  },
+  {
+    "id": "rtk-gain",
+    "title": "Show repository-local RTK savings estimate",
+    "where": "both",
+    "purpose": "Run rtk gain against repo-local data/observability/rtk databases with telemetry and hook audit disabled; output-byte tokens/4 is labeled as an estimate, not billed USD.",
+    "commands": [
+      "./scripts/rtk-gain.sh --daily",
+      "./scripts/rtk-gain.sh --self-test"
+    ]
   }
 ]

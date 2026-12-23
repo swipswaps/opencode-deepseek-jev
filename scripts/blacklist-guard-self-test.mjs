@@ -3,11 +3,13 @@
 // Imported by test-hygiene.sh. Kept as .mjs (not .sh) so the literal patterns
 // under test do not trip lint.sh's RULES grep over scripts/*.sh. The plugin
 // file is ESM (see .opencode/package.json {"type":"module"}).
-import { inspect, stripQuotes, remediate2devnull, innerScripts, BlacklistGuard, injectionVerdict, remediateProse, actionableAdvice } from "../.opencode/plugins/blacklist-guard.js";
+import { inspect, stripQuotes, remediate2devnull, innerScripts, BlacklistGuard, injectionVerdict, remediateProse, actionableAdvice, rtkEnvForRepo, rtkModeFromEnv, rtkRepoMarked, validateRtkRewrite } from "../.opencode/plugins/blacklist-guard.js";
 import { readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const has = (cmd, name) => inspect(cmd).some((h) => h.name === name);
+
+process.env.OPENCODE_RTK = "off"; // existing fixture hooks are blacklist-only; RTK has its own section below
 
 const cases = [
   ["sed -n '1,3p' file", "sed", true],
@@ -459,5 +461,142 @@ console.log((adviceOk ? "  PASS " : "  FAIL ") +
   "prose: actionable bullets without a command are detected (3/3)");
 
 
+// RTK OSS bridge: pure-prefix validation, guard-first ordering, modes, scope,
+// repo-local env, fail-open, and log redaction.
+const rtkValidation = [
+  ["git status", "rtk git status", true],
+  ["cd /tmp && git status", "cd /tmp && rtk git status", true],
+  ["git status && ls -la", "rtk git status && rtk ls -la", true],
+  ["git status | grep x", "git status | rtk grep x", true],
+  ["git status", "rtk git status --short", false],
+  ["git status", "rtk  git status", false],
+  ["git status", "rtk read file", false],
+  ["cat README.md", "rtk read README.md", false],
+  ["echo hi", "rtk echo hi", false],
+  ["sed -n 1p f", "rtk sed -n 1p f", false],
+  ["git status 2>&1", "rtk git status 2>&1", false],
+  ["git status > out", "rtk git status > out", false],
+  ["git status # note", "rtk git status # note", false],
+  ["echo $(git status)", "echo $(rtk git status)", false],
+  ["git status", "rtk git status && echo x", false],
+];
+for (const [orig, rew, expectOk] of rtkValidation) {
+  const v = validateRtkRewrite(orig, rew);
+  const ok = v.ok === expectOk;
+  if (!ok) fail++;
+  console.log((ok ? "  PASS " : "  FAIL ") + "rtk validation: " + JSON.stringify(orig) + " -> " + JSON.stringify(rew) + " ok=" + v.ok + " reason=" + (v.reason || ""));
+}
+const modeChecks = [
+  ["default on", rtkModeFromEnv({}), "on"],
+  ["explicit shadow", rtkModeFromEnv({ OPENCODE_RTK: "shadow" }), "shadow"],
+  ["explicit off", rtkModeFromEnv({ OPENCODE_RTK: "off" }), "off"],
+];
+for (const [name, got, want] of modeChecks) {
+  const ok = got === want;
+  if (!ok) fail++;
+  console.log((ok ? "  PASS " : "  FAIL ") + "rtk mode: " + name);
+}
+
+const rtkRoot = "/tmp/opencode/guardtest-rtk";
+try { rmSync(rtkRoot, { recursive: true, force: true }); } catch {}
+mkdirSync(rtkRoot + "/repo/docker", { recursive: true });
+mkdirSync(rtkRoot + "/logs", { recursive: true });
+mkdirSync(rtkRoot + "/other", { recursive: true });
+writeFileSync(rtkRoot + "/repo/opencode.json", "{}\n");
+writeFileSync(rtkRoot + "/repo/docker/Dockerfile", "FROM scratch\n");
+let rtkCalls = 0;
+let rtkSeenRepo = "";
+const rtkRunner = async (cmd, repo) => {
+  rtkCalls++;
+  rtkSeenRepo = repo;
+  const bare = String(cmd || "").trim();
+  if (bare === "git status") return JSON.stringify({ command: "rtk git status" });
+  if (bare === "ls -la") return JSON.stringify({ command: "rtk ls -la  " });
+  if (bare === "git diff") return JSON.stringify({ command: "rtk read file" });
+  if (bare === "echo hi") return JSON.stringify({ command: "rtk echo hi" });
+  if (bare === "go test") return "not json";
+  if (bare === "docker ps") throw new Error("boom");
+  return "{}";
+};
+const rtkHooks = await BlacklistGuard(
+  { client: { app: { log: async () => {} } }, directory: rtkRoot + "/repo" },
+  { logDir: rtkRoot + "/logs", rtkRepo: rtkRoot + "/repo", rtkRunner }
+);
+const rtkBefore = rtkHooks["tool.execute.before"];
+process.env.OPENCODE_RTK = "on";
+const rr1 = { args: { command: "git status" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr1);
+const rr2 = { args: { command: "ls -la 2>/dev/null" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr2);
+const rr3 = { args: { command: "git diff" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr3);
+const rr4 = { args: { command: "echo hi" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr4);
+const rr5 = { args: { command: "go test" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr5);
+const rr6 = { args: { command: "docker ps" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr6);
+let blockedCallsBefore = rtkCalls;
+let rtkBlockedThrew = false;
+try { await rtkBefore({ tool: "bash", sessionID: "rtk" }, { args: { command: "sed -n 1p f" } }); } catch { rtkBlockedThrew = true; }
+const blockedDidNotCallRtk = rtkBlockedThrew && rtkCalls === blockedCallsBefore;
+
+process.env.OPENCODE_RTK = "shadow";
+const rr7 = { args: { command: "git status" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr7);
+process.env.OPENCODE_RTK = "off";
+const rr8 = { args: { command: "git status" } };
+await rtkBefore({ tool: "bash", sessionID: "rtk" }, rr8);
+process.env.OPENCODE_RTK = "on";
+
+let otherCalls = 0;
+const scopedRunner = async (cmd, repo) => { otherCalls++; return JSON.stringify({ command: "rtk " + cmd }); };
+const scopeHooks = await BlacklistGuard(
+  { client: { app: { log: async () => {} } }, directory: rtkRoot + "/other" },
+  { logDir: rtkRoot + "/logs-other", rtkRepo: rtkRoot + "/other", rtkRunner: scopedRunner }
+);
+const rs = { args: { command: "git status" } };
+await scopeHooks["tool.execute.before"]({ tool: "bash", sessionID: "rtk" }, rs);
+const scopeOk = otherCalls === 0 && rs.args.command === "git status" && rtkRepoMarked(rtkRoot + "/other") === "";
+
+const envOut = { env: {} };
+const envHooks = await BlacklistGuard(
+  { client: { app: { log: async () => {} } }, directory: rtkRoot + "/repo" },
+  { logDir: rtkRoot + "/logs", rtkRepo: rtkRoot + "/repo", rtkRunner }
+);
+await envHooks["shell.env"]({ cwd: rtkRoot + "/repo" }, envOut);
+const wantEnv = rtkEnvForRepo(rtkRoot + "/repo");
+const envOk = typeof envHooks["shell.env"] === "function" &&
+  envOut.env.RTK_DB_PATH === wantEnv.RTK_DB_PATH &&
+  envOut.env.RTK_RECALL_DB === wantEnv.RTK_RECALL_DB &&
+  envOut.env.RTK_TELEMETRY_DISABLED === "1" &&
+  envOut.env.RTK_HOOK_AUDIT === "0" &&
+  envOut.env.RTK_NO_TOML === "1" &&
+  envOut.env.RTK_DB_PATH.startsWith(rtkRoot + "/repo/data/observability/rtk/");
+
+let rtkLogText = "";
+try { rtkLogText = readFileSync(rtkRoot + "/logs/guard.log", "utf8"); } catch {}
+const rtkLogLines = rtkLogText.split("\n").filter((l) => l.includes('"verdict":"rtk-'));
+const rtkLogLeaks = rtkLogLines.some((l) => l.includes("git status") || l.includes("ls -la") || l.includes("docker ps") || l.includes("echo hi"));
+const rtkChecks = [
+  ["rtk applies a validated pure rewrite", rr1.args.command === "rtk git status"],
+  ["rtk runs after guard remediation", String(rr2.args.command).trim() === "rtk ls -la" && rtkCalls >= 2],
+  ["rtk passes through with a non-allowlisted base", rr3.args.command === "git diff" && rr4.args.command === "echo hi"],
+  ["rtk rejects an invalid transform", rr3.args.command === "git diff"],
+  ["rtk fails open on malformed JSON", rr5.args.command === "go test"],
+  ["rtk fails open on runner error", rr6.args.command === "docker ps"],
+  ["blocked command never invokes rtk", blockedDidNotCallRtk],
+  ["rtk shadow logs without mutating", rr7.args.command === "git status"],
+  ["rtk off does not invoke runner", rr8.args.command === "git status"],
+  ["rtk scope rejects unmarked repo", scopeOk],
+  ["rtk env pins repo-local DBs and disables telemetry/audit", envOk],
+  ["rtk guard log contains verdicts", rtkLogText.includes('"verdict":"rtk-rewrite"') && rtkLogText.includes('"verdict":"rtk-reject"') && rtkLogText.includes('"verdict":"rtk-shadow"') && rtkLogText.includes('"verdict":"rtk-skip"')],
+  ["rtk guard log never stores command text", rtkLogLines.length > 0 && !rtkLogLeaks],
+  ["rtk runner received marked repo cwd", rtkSeenRepo === rtkRoot + "/repo"],
+];
+for (const [name, ok] of rtkChecks) {
+  if (!ok) fail++;
+  console.log((ok ? "  PASS " : "  FAIL ") + name);
+}
 console.log("result: " + (fail ? "FAIL" : "PASS"));
 process.exit(fail ? 1 : 0);

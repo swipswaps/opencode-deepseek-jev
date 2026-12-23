@@ -28,7 +28,9 @@ the contained exposure, the 2026-09-29 head-of-line-blocking addendum — moved 
 | Script | Purpose |
 |--------|---------|
 | `doctor.sh [--full]` | health check; `--full` Tier 9 = Jev functional proof, Tier 10 = repo gates (hygiene + patterns) |
-| `cost.sh [--estimate IN OUT [REAS]]` | DeepSeek cost/balance + Jev invocation count |
+| `cost.sh [--estimate IN OUT [REAS]]` | DeepSeek cost/balance + Jev invocation count; T5 is a labeled RTK output-byte estimate (not USD) |
+| `rtk-gain.sh [--daily ...]` | repo-local `rtk gain` using `data/observability/rtk/` DBs, telemetry/audit off; estimated tokens = output bytes/4, never billed USD (`--self-test`) |
+| `install-rtk.sh [--check\|--verify\|--apply [--from-source\|--binary FILE]\|--uninstall\|--self-test]` | checksum-pinned Apache-2.0 `rtk-oss` installer; official v1.4.0 musl needs AVX2 (SIGILL on host), so `--from-source` compiles pinned commit with baseline x86-64 and `--no-default-features` |
 | `thinking.sh` | live agent activity (tail -F over the DB) |
 | `dashboard.sh` | read-only observability web UI (http://127.0.0.1:5099) |
 | `audit-config.sh [--json]` | actual-vs-expected settings audit + remediation hints |
@@ -80,7 +82,7 @@ the contained exposure, the 2026-09-29 head-of-line-blocking addendum — moved 
 | `doc-budget.sh [--json] [--fail]` | token size + content-hash of the read-first doc corpus (RULES/HANDOFF/README/TODO/DESIGN/skills); budget `DOC_BUDGET_TOKENS`; unchanged hash = nothing new to re-learn |
 | `test-tooling.sh` | contract test for the tooling's `--json` interfaces (preflight/doc-budget/learn-rules/issue-solutions/audit-tool-calls/prompt-lint/models/logs); wired into `test-hygiene.sh`, never calls `harness.sh` |
 | `scan-constraints.py` | code-vs-string/comment blacklist scan of shell files; now run by `lint.sh` |
-| `.opencode/plugins/blacklist-guard.js` | execution-time guard on the agent's own bash calls: blocks `sed`/`subprocess.run`/`rm -rf`, **removes `2>/dev/null`** so stderr (the proof) flows, warns `echo`; auto-loaded, reload with `docker compose -f docker/docker-compose.yml restart opencode-web` |
+| `.opencode/plugins/blacklist-guard.js` | execution-time guard on the agent's own bash calls: blocks `sed`/`subprocess.run`/`rm -rf`, **removes `2>/dev/null`** so stderr (the proof) flows, warns `echo`; auto-loaded, reload with `docker compose -f docker/docker-compose.yml restart opencode-web`; also bridges validated `rtk hook opencode` rewrites (repo-scoped, `OPENCODE_RTK=off\|shadow\|on`, pure-prefix validation, fail-open, no command text in RTK logs) |
 | `ux-audit.py [url] [outdir]` | host-side Playwright UX audit of `/explore` (page height, panel/tab counts, tab toggle, page errors, full-page screenshot); needs `pip install playwright` on host |
 | `ux-test.py [url] [--check]` | host-side Playwright UX **test** (assertions: console, 390px overflow, tab toggles, compact overview); `--check` reports readiness; SKIP without a browser; runbook `ux-test` |
 | `ux-trace.py [url] [--out DIR] [--db DB] [--ocr] [--json] [--self-test]` | host-side Playwright **interaction trace**: injects a recorder so every click/drag/scroll is logged (element + coords + per-step screenshot), enumerates interactive hotspots with bounding boxes + an overlay screenshot, and persists `ux_run`/`ux_event`/`ux_hotspot`/`ux_finding` to `data/observability/ux.db` + `logs/ux/report.md` — the database is the handoff substrate; `--ocr` also reads each shot back to text into `ux_shot` (tesseract, opt-in/slow); `--self-test` is offline and gated in `test-hygiene.sh` |
@@ -354,6 +356,18 @@ Policy / operation:
 | unset / `block` | block destructive, fix `2>/dev/null`, warn `echo` |
 | `warn` | log every match; never block or rewrite |
 | `off` | disabled |
+
+**RTK OSS bridge.** The guard runs first; only unblocked commands reach
+`rtk hook opencode`, and only pure `rtk ` segment-prefix rewrites over an
+allowlisted base command are accepted. `OPENCODE_RTK` defaults to `on` in
+marked repo/container roots (`opencode.json` + `docker/Dockerfile`), `shadow`
+logs without mutating, `off` disables. `shell.env` pins repo-local
+`data/observability/rtk/{history,recall}.db`, disables telemetry/audit, and
+keeps built-in bounded retention. The official v1.4.0 musl binary is AVX2-only
+(SIGILL exit 132 on the host AMD A6-5200); use `install-rtk.sh --apply
+--from-source` or the pinned Dockerfile builder. `rtk-gain.sh` and `cost.sh` T5
+report `bytes/4` estimated output tokens, not billed USD; test coverage is in
+`blacklist-guard-self-test.mjs` and the new script self-tests.
 
 **Reloading** (config is read once at startup, not hot-reloaded) — restart
 just the web service, not the whole stack:

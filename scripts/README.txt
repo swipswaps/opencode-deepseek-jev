@@ -2325,3 +2325,9 @@ Catalog backfill — 2026-12-22
 
   radio-best-practices.py       SQLite-backed cited Wi-Fi/RF practices, measured lessons, data rules, read-only fix plans, and before/after evaluation deltas (--init/--import/--evaluate/--report/--fix-plan/--compare/--record-fix/--practices/--lessons/--self-test).
   choices-guide.py              Full-disclosure interactive guide over scripts/choices.json: never runs action/verify commands, probes read-only preconditions only, persists answers/progress/manual verify exit codes and prints choice-gate sync command (--list/--choice/--interactive/--answer/--record-exit/--self-test).
+
+RTK OSS integration — 2026-12-22
+------------------------------
+
+  install-rtk.sh                checksum-pinned Apache-2.0 rtk-oss installer/verifier/uninstaller (--check/--verify/--apply [--from-source|--binary FILE]/--uninstall/--self-test). Official v1.4.0 musl needs AVX2; --from-source builds pinned commit with baseline x86-64 for non-AVX2 hosts.
+  rtk-gain.sh                   repository-local `rtk gain` (data/observability/rtk/{history,recall}.db), telemetry/audit off; estimated tokens = output bytes/4, NOT billed USD (--self-test).

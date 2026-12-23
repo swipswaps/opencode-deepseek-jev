@@ -10,6 +10,8 @@
 #       separate and has no public balance API).
 #   T4  pricing + estimate — your effective blended $/1M-token rate,
 #       plus a projected cost for a planned run.
+#   T5  RTK savings estimate — repository-local command-output bytes/4,
+#       clearly labeled as an estimate (never billed tokens or USD).
 #
 # Usage:
 #   ./scripts/cost.sh
@@ -172,6 +174,28 @@ NODE_EOF
     return 0
 }
 
+t5_rtk_estimate() {
+    section "T5  RTK output-byte estimate (NOT USD; NOT billed tokens)"
+    local gain out rc
+    gain="$REPO/scripts/rtk-gain.sh"
+    if [ ! -x "$gain" ]; then
+        printf 'SKIP: %s is missing or not executable\n' "$gain"
+        return 0
+    fi
+    if out=$(RTK_REPO="$REPO" "$gain" 2>&1); then
+        rc=0
+    else
+        rc=$?
+    fi
+    printf '%s\n' "$out" | tail -n 20
+    if [ "$rc" -ne 0 ]; then
+        printf 'SKIP: rtk-gain unavailable (exit %s); install with scripts/install-rtk.sh --apply --from-source\n' "$rc"
+    fi
+    printf 'NOTE: rtk gain estimates tokens as output bytes/4, a bash-output proxy; it is not billed input tokens or USD.\n'
+    printf '      T1/T4 above remain the authoritative DeepSeek spend figures.\n'
+    return 0
+}
+
 main() {
     local est_in="" est_out="" est_reas="0"
     if [ "${1:-}" = "--estimate" ]; then
@@ -200,6 +224,7 @@ main() {
     t2_balance
     t3_jev_usage
     t4_estimate "$est_in" "$est_out" "$est_reas"
+    t5_rtk_estimate
     return 0
 }
 
