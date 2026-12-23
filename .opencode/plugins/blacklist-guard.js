@@ -314,7 +314,7 @@ export function segments(command) {
 // Wrapper programs that prefix the real executable, plus the flags that take
 // a separate value. Kept small on purpose: over-skipping would hide the
 // command we are trying to inspect.
-const WRAPPERS = new Set(["sudo", "doas", "command", "builtin", "exec", "nohup", "nice", "time", "stdbuf", "xargs", "busybox", "env"]);
+const WRAPPERS = new Set(["sudo", "doas", "command", "builtin", "exec", "nohup", "nice", "time", "stdbuf", "xargs", "busybox", "env", "rtk"]);
 const VALUE_FLAGS = new Set(["-u", "-g", "-n", "-I", "-L", "-P", "-s", "-e", "-C", "-t", "-c", "-o"]);
 
 // Resolve one segment to its executable word: unwrap wrappers, drop
