@@ -2329,5 +2329,5 @@ Catalog backfill — 2026-12-22
 RTK OSS integration — 2026-12-22
 ------------------------------
 
-  install-rtk.sh                checksum-pinned Apache-2.0 rtk-oss installer/verifier/uninstaller (--check/--verify/--apply [--from-source|--binary FILE]/--uninstall/--self-test). Official v1.4.0 musl needs AVX2; --from-source builds pinned commit with baseline x86-64 for non-AVX2 hosts.
+  install-rtk.sh                checksum-pinned Apache-2.0 rtk-oss installer/verifier/uninstaller (--check/--verify/--apply [--from-source|--binary FILE]/--uninstall/--self-test). Official v1.4.0 musl needs AVX2; --from-source builds pinned commit with baseline x86-64 for non-AVX2 hosts. --verify accepts the managed path, RTK_BIN, or a working rtk on PATH (container /usr/local/bin/rtk).
   rtk-gain.sh                   repository-local `rtk gain` (data/observability/rtk/{history,recall}.db), telemetry/audit off; estimated tokens = output bytes/4, NOT billed USD (--self-test).

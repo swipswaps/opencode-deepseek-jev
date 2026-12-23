@@ -363,11 +363,12 @@ allowlisted base command are accepted. `OPENCODE_RTK` defaults to `on` in
 marked repo/container roots (`opencode.json` + `docker/Dockerfile`), `shadow`
 logs without mutating, `off` disables. `shell.env` pins repo-local
 `data/observability/rtk/{history,recall}.db`, disables telemetry/audit, and
-keeps built-in bounded retention. The official v1.4.0 musl binary is AVX2-only
-(SIGILL exit 132 on the host AMD A6-5200); use `install-rtk.sh --apply
---from-source` or the pinned Dockerfile builder. `rtk-gain.sh` and `cost.sh` T5
-report `bytes/4` estimated output tokens, not billed USD; test coverage is in
-`blacklist-guard-self-test.mjs` and the new script self-tests.
+keeps built-in bounded retention. Official v1.4.0 musl needs AVX2 (SIGILL on
+AMD A6-5200); use `install-rtk.sh --apply --from-source` or the Dockerfile
+builder. `rtk-gain.sh`/`cost.sh` T5 report bytes/4 estimates, not USD; tests:
+`blacklist-guard-self-test.mjs` + script self-tests. Verified 2026-12-22: host
+`--from-source`+`--verify`, image rebuild, container `--verify`, live
+container hook (`git status`→`rtk git status`).
 
 **Reloading** (config is read once at startup, not hot-reloaded) — restart
 just the web service, not the whole stack:
@@ -386,37 +387,12 @@ those stay uncommitted. Kill switch if the guard misbehaves:
 matcher and the `2>/dev/null` rewriter are unit-tested by
 `scripts/blacklist-guard-self-test.mjs` (in `test-hygiene.sh`).
 
-**Proving the guard is actually loaded (do not trust "it's configured").** An
-interactive session's project `directory` is not always `/workspace`: the web
-UI boots sessions at `$HOME/.opencode` (`booting location services
-directory=/home/node/.opencode`), so the project-scoped
-`{plugin,plugins}/*.{ts,js}` glob under `/workspace/.opencode/` is **never
-scanned** for those sessions — the guard silently never loads, `sed` /
-`2>/dev/null` / `subprocess.run` pass through, and there is no telemetry. The
-fix is in `docker/web-entrypoint.sh`: it symlinks the guard into the **global**
-plugin dir (`$XDG_CONFIG_HOME/opencode/plugins/blacklist-guard.js`), which
-opencode scans for every project (verified: a fresh `opencode run` from
-`/home/node/.opencode` writes the heartbeat only after the symlink exists).
-
-The plugin (1) anchors its log to `<repo>/data/observability/guard.log` via
-`import.meta.url` (not the session directory), and (2) writes a
-`{"verdict":"loaded"}` **heartbeat** at registration plus a one-time
-`{"verdict":"hook"}` on the first `bash` call. After a restart:
-
-    grep -h '"verdict":"loaded"' data/observability/guard.log
-    grep -h '"verdict":"hook"'   data/observability/guard.log   # after any bash tool call
-
-No `loaded` line ⇒ not loaded (check the symlink: `readlink -f
-~/.config/opencode/plugins/blacklist-guard.js`), then restart. `loaded` but no
-`hook` ⇒ the hook is not wired (opencode version mismatch). This is the
-falsifiable check that was missing — on 2026-09-27 neither line existed and
-`2>/dev/null` was flowing unmodified.
-
-**Session root gotcha.** Interactive (web/TUI) sessions can have
-`session.directory = /home/node/.opencode` (HOME) while `opencode run` from the
-container is rooted at `/workspace`. Project-scoped config/plugins therefore
-differ between them; anything that must apply everywhere (the guard) belongs in
-the global config dir or the global plugin dir, not only `.opencode/`.
+**Guard load proof.** `web-entrypoint.sh` copies the guard (not symlink) to
+`plugins/blacklist-guard.js` under `$HOME/.config/opencode` and pins
+`OPENCODE_GUARD_LOG_DIR=/workspace/data/observability`. `loaded` = registered;
+a matching `hook` row = bash hook fired. `guard-health.sh` requires that pair.
+Restart host TUI for a new plugin; web loads it next session (`web-restart.sh`
+PASS alone is not proof).
 
 ## Multi-agent coordination (two writers, one tree)
 

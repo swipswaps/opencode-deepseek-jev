@@ -3,7 +3,7 @@
 # install-rtk.sh - install the Apache-2.0 rtk-oss CLI for this repository.
 #
 #   ./scripts/install-rtk.sh --check       # report installed rtk capability
-#   ./scripts/install-rtk.sh --verify      # require the managed install to work
+#   ./scripts/install-rtk.sh --verify      # require managed/RTK_BIN/PATH rtk to work
 #   ./scripts/install-rtk.sh --apply       # checksum-verified official oss artifact
 #   ./scripts/install-rtk.sh --apply --from-source
 #                                          # baseline x86-64 source build (Docker/cargo)
@@ -290,15 +290,23 @@ check_installed() {
 }
 
 verify_managed() {
-    if [ ! -e "$RTK_TARGET" ]; then
-        printf 'FAIL: managed binary missing: %s\n' "$RTK_TARGET"
+    local candidate="${RTK_BIN:-}"
+    if [ -z "$candidate" ]; then
+        if [ -e "$RTK_TARGET" ]; then
+            candidate="$RTK_TARGET"
+        elif have rtk; then
+            candidate=$(command -v rtk)
+        fi
+    fi
+    if [ -z "$candidate" ]; then
+        printf 'FAIL: rtk not found (checked %s, RTK_BIN, and PATH)\n' "$RTK_TARGET"
         return 2
     fi
-    if ! verify_binary "$RTK_TARGET"; then
-        printf 'FAIL: managed binary unusable: %s (%s)\n' "$RTK_TARGET" "$VERIFY_REASON"
+    if ! verify_binary "$candidate"; then
+        printf 'FAIL: installed rtk unusable: %s (%s)\n' "$candidate" "$VERIFY_REASON"
         return 2
     fi
-    printf 'PASS: managed rtk %s at %s has `hook opencode`\n' "$RTK_VERSION" "$RTK_TARGET"
+    printf 'PASS: rtk %s at %s has `hook opencode`\n' "$RTK_VERSION" "$candidate"
     return 0
 }
 
@@ -402,6 +410,16 @@ FAKE
     fi
     if RTK_INSTALL_DIR="$tmp/bin-bad" bash "$0" --apply --binary "$tmp/rtk-bad-hook" > "$tmp/install_bad.log" 2>&1; then
         fail=$((fail + 1)); printf 'FAIL invalid binary must not install\n'
+    fi
+    if RTK_INSTALL_DIR="$tmp/bin-missing" RTK_BIN="$tmp/rtk" bash "$0" --verify > "$tmp/verify_sys.log" 2>&1; then
+        :
+    else
+        fail=$((fail + 1)); printf 'FAIL verify accepts RTK_BIN when managed path is absent\n'
+    fi
+    if RTK_INSTALL_DIR="$tmp/bin-missing" RTK_BIN= PATH="$tmp:$PATH" bash "$0" --verify > "$tmp/verify_path.log" 2>&1; then
+        :
+    else
+        fail=$((fail + 1)); printf 'FAIL verify accepts rtk on PATH when managed path is absent\n'
     fi
     if [ "$fail" -eq "$before" ]; then
         printf 'PASS install/verify/uninstall + bad binary refusal\n'

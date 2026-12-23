@@ -177,6 +177,9 @@ source with baseline x86-64 codegen instead:
 `docker/Dockerfile` repeats that pinned source build in a builder stage, so
 container images do not ship the AVX2-only artifact. The host copy is installed
 at `~/.local/bin/rtk`; `--uninstall` removes only the managed binary/license.
+`--verify` accepts the managed path, explicit `RTK_BIN`, or a working binary on
+`PATH` (the container's `/usr/local/bin/rtk`), and requires `rtk --version` plus
+`rtk hook opencode --help` to pass.
 
 **Telemetry caveat:** `./scripts/rtk-gain.sh` runs `rtk gain` on the
 repo-local databases, and `./scripts/cost.sh` exposes the same summary as a
