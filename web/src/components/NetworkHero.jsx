@@ -289,7 +289,7 @@ export default function NetworkHero({ data, backchannel }) {
             {result.err ? <Typography variant="caption" component="div" color="error.main" sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "pre-wrap" }}>{String(result.err).slice(-400)}</Typography> : null}
           </Alert>
         )}
-        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) minmax(0,1fr)" }, gap: 1.25, mt: 1.25 }}>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) minmax(0,1fr)" }, gap: 1.25, mt: 1.25, "& .MuiSelect-select": { minHeight: "44px !important", boxSizing: "border-box" } }}>
           <TextField select size="small" label="Action" value={actionId} onChange={(event) => chooseAction(event.target.value)}
             helperText={action?.description || "Choose an allowlisted action."}>
             {actions.map((item) => (
@@ -306,7 +306,8 @@ export default function NetworkHero({ data, backchannel }) {
           <TextField size="small" label="Typed confirmation" value={confirmText}
             onChange={(event) => setConfirmText(event.target.value)}
             error={Boolean(confirmText) && confirmText !== actionId}
-            helperText={actionId ? `Type exactly: ${actionId}` : "Select an action first."} />
+            helperText={actionId ? `Type exactly: ${actionId}` : "Select an action first."}
+            sx={{ "& input": { minHeight: 44, boxSizing: "border-box" } }} />
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
             <Button size="small" variant="contained" onClick={queue}
               disabled={!action || confirmText !== actionId || pending || busy} sx={{ minHeight: 44 }}>

@@ -502,7 +502,7 @@ function RustDeskPanel({ data }) {
                   </Typography>
                   <Button size="small" variant="outlined" disabled={!address} onClick={() => copy(address)}
                     aria-label={`Copy RustDesk address for ${node.name || node.mesh_ip}`}
-                    sx={{ minWidth: 44, minHeight: 32, py: 0.25 }}>
+                    sx={{ minWidth: 44, minHeight: 44, py: 0.25 }}>
                     {isCopied ? "Copied" : "Copy"}
                   </Button>
                 </Stack>
@@ -1279,7 +1279,7 @@ export default function Network() {
             sx={{ minWidth: 96, justifyContent: "center" }} />
           <Chip size="small" variant="outlined" label={state.updated ? `updated ${fmtClock(state.updated)}` : "loading"}
             sx={{ minWidth: 122, justifyContent: "center" }} />
-          <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={reload} disabled={state.loading}>
+          <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={reload} disabled={state.loading} sx={{ minHeight: 44 }}>
             Refresh
           </Button>
           <Button size="small" variant="outlined"
@@ -1287,6 +1287,7 @@ export default function Network() {
             aria-label="Jump to recorded backchannel status"
             title="Jump to the recorded backchannel run status"
             onClick={() => document.getElementById("backchannel-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            sx={{ minHeight: 44 }}
           >
             {backchannel ? (bcHasRun ? `Backchannel ${bcRun.pass ? "PASS" : "FAIL"}` : "Backchannel no run") : "Backchannel"}
           </Button>

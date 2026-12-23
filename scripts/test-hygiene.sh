@@ -483,6 +483,17 @@ PY
         bad 'ax-snapshot.py present'
     fi
 
+    if [ -f "$REPO/scripts/audit-view-components.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/audit-view-components.py" --self-test > "$work/avc_st.txt" 2>&1; then
+            ok 'audit-view-components: self-test (names + targets + redaction review)'
+        else
+            bad 'audit-view-components: self-test (names + targets + redaction review)'
+            cat "$work/avc_st.txt"
+        fi
+    else
+        bad 'audit-view-components.py present'
+    fi
+
     if [ -f "$REPO/scripts/re-extract-session.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/re-extract-session.sh" --self-test > "$work/rx_st.txt" 2>&1; then
             ok 're-extract-session: self-test (stub node + fixtures)'

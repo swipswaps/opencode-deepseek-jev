@@ -1070,6 +1070,20 @@ audit-app-ux.py
     ./scripts/browser-python.sh scripts/audit-app-ux.py --base http://172.28.0.2:5099
     (--json, --views, --shots). Exit 1 on findings.
 
+app-ux-audit.sh
+    Credential-safe host runner for the Playwright UX tools: reads the app
+    password from the running web container into a local variable (never
+    printed), then runs audit-app-ux.py or, with --inventory, the per-component
+    inventory. OPENCODE_CONTAINER and APP_BASE override the defaults.
+
+audit-view-components.py
+    Per-component UX inventory for one /app view: headings, landmarks,
+    sections, interactive controls, images, and iframes with role, name,
+    bounds, and state; flags unnamed controls, <24 px and <44 px targets,
+    heading jumps, unlabeled images/iframes, and missing main landmarks.
+    Redaction is not needed here (it reads the rendered page, not secrets).
+    --json, --limit, --shot, --self-test.
+
 thinking.sh
     Live view of what the agent is doing while "thinking": tails the opencode
     db and prints step boundaries, tool calls (state + command), reasoning
