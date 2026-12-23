@@ -16,6 +16,8 @@
 #   ./scripts/authorize-container-key.sh --audit-unrestricted
 #   ./scripts/authorize-container-key.sh --tighten-comment opencode-container --yes
 #   ./scripts/authorize-container-key.sh --tighten-all --yes
+#   ./scripts/authorize-container-key.sh --audit-duplicates
+#   ./scripts/authorize-container-key.sh --dedupe-duplicates --yes
 #   ./scripts/authorize-container-key.sh --self-test
 #
 # Default is RESTRICT=1: OpenSSH `restrict` disables port/agent/X11/pty
@@ -37,6 +39,8 @@ while [ $# -gt 0 ]; do
     --audit-unrestricted) WANT=auditall; shift ;;
     --tighten-comment) WANT=tightencomment; TARGET="${2:-}"; shift; shift ;;
     --tighten-all) WANT=tightenallmany; shift ;;
+    --audit-duplicates) WANT=auditdupes; shift ;;
+    --dedupe-duplicates) WANT=dedupe; shift ;;
     --yes) ASSUME_YES=1; shift ;;
     --self-test) WANT=selftest; shift ;;
     *) break ;;
@@ -143,6 +147,71 @@ for n, line in enumerate(lines, 1):
     print("line %d: %s type=%s options=%s comment=%s blob_sha256=%s" %
           (n, state, row["type"], opts, row["comment"], row["digest"]))
 print("summary: unrestricted=%d restricted=%d comments=%d" % (loose, restricted, comments))
+PY
+}
+
+audit_duplicates() {
+  python3 - "$AUTH" <<'PY'
+import collections
+import hashlib
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+groups = collections.OrderedDict()
+for n, line in enumerate(lines, 1):
+    parts = line.strip().split()
+    idx = next((i for i, t in enumerate(parts) if t.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+    if idx is None or len(parts) <= idx + 1:
+        continue
+    key = (tuple(parts[:idx]), parts[idx], parts[idx + 1])
+    groups.setdefault(key, []).append((n, " ".join(parts[idx + 2:]) or "-"))
+dupes = [(k, v) for k, v in groups.items() if len(v) > 1]
+removed = sum(len(v) - 1 for _, v in dupes)
+for i, (k, v) in enumerate(dupes, 1):
+    opts = ",".join(k[0]) or "(none)"
+    digest = hashlib.sha256(k[2].encode("ascii", "replace")).hexdigest()[:16]
+    print("group %d: count=%d lines=%s type=%s options=%s comment=%s blob_sha256=%s" %
+          (i, len(v), ",".join(str(n) for n, _ in v), k[1], opts, v[0][1], digest))
+print("summary: duplicate_lines=%d groups=%d key_lines=%d unique_key_lines=%d" %
+      (removed, len(dupes), sum(len(v) for v in groups.values()), len(groups)))
+PY
+}
+
+dedupe_duplicates() {
+  python3 - "$AUTH" <<'PY'
+import sys
+auth = sys.argv[1]
+lines = open(auth, encoding="utf-8").read().splitlines(keepends=True)
+seen = set()
+out = []
+removed = 0
+for line in lines:
+    s = line.strip()
+    if not s or s.startswith("#"):
+        out.append(line)
+        continue
+    if s in seen:
+        removed += 1
+        continue
+    seen.add(s)
+    out.append(line)
+if not removed:
+    raise SystemExit(4)
+with open(auth, "w", encoding="utf-8") as fh:
+    fh.writelines(out)
+print("removed %d exact duplicate line(s)" % removed)
+PY
+}
+
+verify_dedupe() {
+  python3 - "$AUTH" "$1" <<'PY'
+import sys
+def keys(path):
+    return [l.strip() for l in open(path, encoding="utf-8").read().splitlines()
+            if l.strip() and not l.lstrip().startswith("#")]
+after = keys(sys.argv[1])
+before = keys(sys.argv[2])
+assert set(after) == set(before), "verification failed: key set changed"
+assert len(after) == len(set(after)), "verification failed: duplicates remain"
 PY
 }
 
@@ -278,6 +347,40 @@ do_tighten_comment() {
     return 2
   fi
   guarded_tighten tighten_comment verify_comment_restricted
+}
+
+do_dedupe() {
+  local bak ts trc
+  if [ "$ASSUME_YES" -ne 1 ]; then
+    printf 'refusing without --yes: audit first with --audit-duplicates, then rerun --dedupe-duplicates --yes\n' >&2
+    return 2
+  fi
+  [ -f "$AUTH" ] || { printf 'no authorized_keys at %s\n' "$AUTH" >&2; return 2; }
+  ts=$(date -u +%Y%m%dT%H%M%SZ)
+  bak="$AUTH.$ts.bak"
+  cp -a "$AUTH" "$bak" || return 2
+  dedupe_duplicates
+  trc=$?
+  if [ "$trc" -eq 4 ]; then
+    printf 'no exact duplicate key lines: %s\n' "$AUTH"
+    rm -f "$bak"
+    return 0
+  fi
+  if [ "$trc" -ne 0 ]; then
+    printf 'no change (backup %s)\n' "$bak" >&2
+    rm -f "$bak"
+    return 2
+  fi
+  chmod 600 "$AUTH"
+  if verify_dedupe "$bak"; then
+    printf 'deduped: %s (backup %s)\n' "$AUTH" "$bak"
+  else
+    printf 'verification failed; restored %s\n' "$AUTH" >&2
+    cp -a "$bak" "$AUTH"
+    rm -f "$bak"
+    return 2
+  fi
+  return 0
 }
 
 do_tighten() {
@@ -426,9 +529,48 @@ do_selftest() {
   fi
   TARGET=""
   ASSUME_YES=0
+  printf '# keep\nssh-ed25519 AAAAa a@host\nssh-ed25519 AAAAa a@host\nssh-ed25519 AAAAb b@host\nrestrict ssh-ed25519 AAAAa a@host\n' > "$tmp/dupes"
+  AUTH="$tmp/dupes"
+  out=$(audit_duplicates 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'summary: duplicate_lines=1 groups=1' \
+      && ! printf '%s\n' "$out" | grep -q 'AAAAa'; then
+    printf 'PASS duplicate audit summarises without key material\n'
+  else
+    printf 'FAIL duplicate audit (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  out=$(do_dedupe 2>&1)
+  trc=$?
+  if [ "$trc" -eq 2 ]; then
+    printf 'PASS dedupe refuses without --yes\n'
+  else
+    printf 'FAIL dedupe refusal (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  ASSUME_YES=1
+  out=$(do_dedupe 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ] && [ "$(grep -c '^ssh-ed25519 AAAAa a@host$' "$AUTH")" -eq 1 ] \
+      && grep -q '^restrict ssh-ed25519 AAAAa' "$AUTH"; then
+    printf 'PASS dedupe removes exact duplicates and keeps the restricted copy\n'
+  else
+    printf 'FAIL dedupe (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  out=$(do_dedupe 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ]; then
+    printf 'PASS dedupe idempotent\n'
+  else
+    printf 'FAIL dedupe idempotent (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  ASSUME_YES=0
+  find "$tmp" -name 'dupes.*.bak' -delete
   find "$tmp" -name 'many.*.bak' -delete
   find "$tmp" -name 'comment.*.bak' -delete
-  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two" "$tmp/many" "$tmp/comment"
+  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two" "$tmp/many" "$tmp/comment" "$tmp/dupes"
   rmdir "$tmp"
   return "$rc"
 }
@@ -439,6 +581,8 @@ if [ "$WANT" = tightenall ]; then do_tighten_all; exit $?; fi
 if [ "$WANT" = auditall ]; then audit_unrestricted; exit $?; fi
 if [ "$WANT" = tightenallmany ]; then do_tighten_all_many; exit $?; fi
 if [ "$WANT" = tightencomment ]; then do_tighten_comment; exit $?; fi
+if [ "$WANT" = auditdupes ]; then audit_duplicates; exit $?; fi
+if [ "$WANT" = dedupe ]; then do_dedupe; exit $?; fi
 
 [ -f "$KEY" ] || { printf 'missing public key: %s\n' "$KEY" >&2; exit 2; }
 command -v ssh-keygen >/dev/null || { printf 'ssh-keygen missing on host\n' >&2; exit 2; }

@@ -137,6 +137,47 @@
           "kind": "accept"
         }
       ]
+    },
+    {
+      "id": "authorized-keys-dedupe",
+      "title": "Audit and dedupe exact duplicate authorized_keys lines",
+      "why": "The 2026-12-23 audit found five identical owner@fedora lines. Dedupe keeps the first copy of each exact line, preserves restricted lines, backs up, and proves the key set did not change. The agent guard blocks host authorized_keys access; run this in your terminal.",
+      "recommended": "audit-duplicates",
+      "checks": [
+        {"id": "authorized_keys", "kind": "path", "path": "/home/owner/.ssh/authorized_keys", "label": "authorized_keys exists"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"}
+      ],
+      "options": [
+        {
+          "id": "audit-duplicates",
+          "label": "Audit exact duplicates (read-only; no key material)",
+          "kind": "script",
+          "commands": [
+            {"argv": ["./scripts/authorize-container-key.sh", "--audit-duplicates"], "why": "print duplicate groups with line numbers, comments, and blob hashes"}
+          ]
+        },
+        {
+          "id": "dedupe",
+          "label": "Remove exact duplicate key lines (keeps the first copy)",
+          "kind": "run",
+          "commands": [
+            {"argv": ["./scripts/authorize-container-key.sh", "--dedupe-duplicates", "--yes"], "why": "back up, dedupe exact lines, verify the key set, or restore"}
+          ],
+          "verify": [
+            ["./scripts/authorize-container-key.sh", "--audit-duplicates"]
+          ]
+        },
+        {
+          "id": "defer",
+          "label": "Defer; keep the duplicates visible",
+          "kind": "defer"
+        },
+        {
+          "id": "accept",
+          "label": "Accept the duplicates",
+          "kind": "accept"
+        }
+      ]
     }
   ]
 }

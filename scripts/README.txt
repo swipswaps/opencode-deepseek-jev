@@ -137,7 +137,9 @@ authorize-container-key.sh
     comment, blob hash; never key material); --tighten-comment PREFIX --yes
     restricts only matching comment lines; --tighten-all --yes backs up,
     restricts every loose line, verifies, or restores; --tighten-unrestricted
-    stays the fail-closed single-line mode.
+    stays the fail-closed single-line mode. --audit-duplicates summarises exact
+    duplicate key lines; --dedupe-duplicates --yes backs up, removes exact
+    duplicates keeping the first copy, and verifies the key set is unchanged.
 
 https-selfheal.sh
     Host-side HTTPS/CA self-heal + monitor. Verifies cert SANs, 443/5099 on

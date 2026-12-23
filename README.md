@@ -217,7 +217,10 @@ the container keys; `--tighten-all --yes` is the broad option that also disables
 pty/forwarding for personal keys. Both back up and restore on any verification
 failure. The targeted run restricted the three `opencode-container` keys and
 kept the backup; personal keys and the five duplicate `owner@fedora` lines were
-left alone. The guard-first ordering and repo-local RTK telemetry are unchanged.
+left alone. The separate dedupe recipe audits exact duplicates, removes them
+only after a typed YES, keeps the first copy, preserves restricted lines, and
+verifies the key set is unchanged. The guard-first ordering and repo-local RTK
+telemetry are unchanged.
 
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 
