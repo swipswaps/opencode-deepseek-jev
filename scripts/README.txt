@@ -1082,7 +1082,9 @@ audit-view-components.py
     bounds, and state; flags unnamed controls, <24 px and <44 px targets,
     heading jumps, unlabeled images/iframes, and missing main landmarks.
     Redaction is not needed here (it reads the rendered page, not secrets).
-    --json, --limit, --shot, --self-test.
+    --keyboard walks the Tab order and checks :focus-visible, accessible names,
+    positive tabindex, and focus cycles. --viewport desktop|mobile, --json,
+    --limit, --shot, --self-test.
 
 thinking.sh
     Live view of what the agent is doing while "thinking": tails the opencode

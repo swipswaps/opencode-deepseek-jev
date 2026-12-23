@@ -23,6 +23,9 @@ import os
 import sys
 import time
 
+VIEWPORTS = {"desktop": (1280, 900), "mobile": (390, 844)}
+KEY_TABS = 80
+
 JS = r"""
 () => {
   const vis = (el) => {
@@ -98,6 +101,34 @@ JS = r"""
 """
 
 
+KEY_JS = r"""
+() => {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) {
+    return {tag: 'body', role: '', name: '', visible: false, x: 0, y: 0, w: 0, h: 0,
+            tabindex: null, outline: '', box_shadow: '', focus_visible: false, id: '', cls: ''};
+  }
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  let name = (el.getAttribute('aria-label') || '').trim();
+  if (!name && el.labels && el.labels.length) name = (el.labels[0].innerText || '').trim();
+  if (!name && el.id) {
+    const esc = (window.CSS && CSS.escape) ? CSS.escape(el.id) : el.id.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    const label = document.querySelector('label[for="' + esc + '"]');
+    if (label) name = (label.innerText || '').trim();
+  }
+  if (!name) name = (el.getAttribute('title') || txt || el.getAttribute('placeholder') || '').trim();
+  return {tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(),
+          name: name.slice(0, 80), visible: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none',
+          x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+          tabindex: el.getAttribute('tabindex'), id: el.id || '', cls: String(el.className || '').slice(0, 80),
+          outline: cs.outlineStyle + ' ' + cs.outlineWidth, box_shadow: cs.boxShadow,
+          focus_visible: el.matches(':focus-visible')};
+}
+"""
+
+
 def short(value, limit=90):
     text = " ".join(str(value or "").split())
     return text if len(text) <= limit else text[:limit - 3] + "..."
@@ -145,6 +176,52 @@ def analyze(data, limit=80):
     return findings
 
 
+def probe_keyboard(page, limit=KEY_TABS):
+    rows = []
+    seen = set()
+    for step in range(1, limit + 1):
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(40)
+        row = page.evaluate(KEY_JS)
+        sig = (row.get("tag"), row.get("name"), row.get("x"), row.get("y"),
+               row.get("w"), row.get("h"), row.get("id"), row.get("cls"))
+        row["step"] = step
+        if sig in seen:
+            row["cycle"] = True
+            rows.append(row)
+            break
+        seen.add(sig)
+        rows.append(row)
+        if row.get("tag") == "body" and step > 1:
+            break
+    return rows
+
+
+def analyze_keyboard(rows):
+    findings = []
+    for row in rows:
+        step = row.get("step")
+        if row.get("tag") == "body":
+            if step == 1:
+                findings.append(("medium", "no focusable content", "Tab 1"))
+            continue
+        label = "%s %s [%dx%d]" % (row.get("tag"), short(row.get("name") or "(unnamed)"),
+                                  row.get("w", 0), row.get("h", 0))
+        if not row.get("name"):
+            findings.append(("high", "focused control has no accessible name", "Tab %s %s" % (step, label)))
+        try:
+            tabindex = int(row.get("tabindex"))
+        except Exception:
+            tabindex = 0
+        if tabindex > 0:
+            findings.append(("medium", "positive tabindex", "Tab %s %s" % (step, label)))
+        if not row.get("focus_visible"):
+            findings.append(("medium", "keyboard focus is not :focus-visible", "Tab %s %s" % (step, label)))
+        if row.get("cycle"):
+            findings.append(("medium", "focus cycle repeats before covering the page", "Tab %s %s" % (step, label)))
+    return findings
+
+
 def render_human(data, findings, limit=80):
     lines = []
     counts = {k: len(data.get(k) or []) for k in ("headings", "landmarks", "sections", "controls", "images", "iframes")}
@@ -179,6 +256,12 @@ def render_human(data, findings, limit=80):
         lines.append("-- iframes --")
         for f in data.get("iframes") or []:
             lines.append("  title=%-20s src=%s" % (short(f.get("title") or "(none)", 20), short(f.get("src"), 80)))
+    if data.get("keyboard"):
+        lines.append("-- keyboard focus order --")
+        for row in data.get("keyboard") or []:
+            lines.append("  Tab %-2s %-8s %-12s %-40s [%dx%d] visible=%s focus-visible=%s" % (
+                row.get("step"), row.get("tag"), row.get("role"), short(row.get("name") or "(unnamed)"),
+                row.get("w", 0), row.get("h", 0), row.get("visible"), row.get("focus_visible")))
     lines.append("")
     lines.append("-- findings --")
     if not findings:
@@ -227,6 +310,22 @@ def self_test():
     good["iframes"] = []
     good["sections"] = []
     case("clean fixture has no findings", analyze(good) == [])
+    kb = [
+        {"step": 1, "tag": "button", "name": "Ok", "tabindex": None, "focus_visible": True,
+         "outline": "solid 2px", "box_shadow": "none", "w": 44, "h": 44},
+        {"step": 2, "tag": "input", "name": "", "tabindex": "3", "focus_visible": False,
+         "outline": "none 0px", "box_shadow": "none", "w": 100, "h": 40},
+        {"step": 3, "tag": "body", "name": "", "tabindex": None, "focus_visible": False,
+         "outline": "", "box_shadow": "", "w": 0, "h": 0},
+    ]
+    kchecks = [f[1] for f in analyze_keyboard(kb)]
+    case("keyboard unnamed focus", "focused control has no accessible name" in kchecks)
+    case("keyboard positive tabindex", "positive tabindex" in kchecks)
+    case("keyboard focus visibility", "keyboard focus is not :focus-visible" in kchecks)
+    case("keyboard end is not a finding", "focus leaves the app" not in kchecks)
+    empty = [{"step": 1, "tag": "body", "name": "", "focus_visible": False}]
+    case("keyboard no focusable content",
+         "no focusable content" in [f[1] for f in analyze_keyboard(empty)])
     print("audit-view-components: self-test %s" % ("PASS" if failures == 0 else "FAIL %d" % failures))
     return 0 if failures == 0 else 1
 
@@ -237,7 +336,9 @@ def main(argv=None):
     ap.add_argument("--user", default=os.environ.get("APP_USER", "opencode"))
     ap.add_argument("--password", default=os.environ.get("OPENCODE_SERVER_PASSWORD", ""))
     ap.add_argument("--view", default="network")
+    ap.add_argument("--viewport", choices=tuple(VIEWPORTS), default="desktop")
     ap.add_argument("--limit", type=int, default=80)
+    ap.add_argument("--keyboard", action="store_true", help="probe the Tab focus order")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--shot", default="", help="optional full-page screenshot path")
     ap.add_argument("--self-test", action="store_true")
@@ -262,8 +363,9 @@ def main(argv=None):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
+            width, height = VIEWPORTS[a.viewport]
             context = browser.new_context(ignore_https_errors=True, http_credentials=creds,
-                                          viewport={"width": 1280, "height": 900},
+                                          viewport={"width": width, "height": height},
                                           reduced_motion="reduce")
             try:
                 page = context.new_page()
@@ -298,12 +400,14 @@ def main(argv=None):
                 if a.shot:
                     page.screenshot(path=a.shot, full_page=True)
                 data = page.evaluate(JS)
+                if a.keyboard:
+                    data["keyboard"] = probe_keyboard(page)
                 data["page_errors"] = errors
             finally:
                 context.close()
         finally:
             browser.close()
-    findings = analyze(data, a.limit)
+    findings = analyze(data, a.limit) + analyze_keyboard(data.get("keyboard") or [])
     for err in data.get("page_errors") or []:
         findings.append(("high", "page error", short(err)))
     if a.json:
@@ -314,6 +418,7 @@ def main(argv=None):
                 "landmarks": data.get("landmarks", [])[:a.limit],
                 "sections": data.get("sections", [])[:a.limit],
                 "controls": data.get("controls", [])[:a.limit],
+                "keyboard": data.get("keyboard", [])[:a.limit],
                 "images": data.get("images", [])[:a.limit],
                 "iframes": data.get("iframes", [])[:a.limit],
                 "page_errors": data.get("page_errors", []),

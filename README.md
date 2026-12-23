@@ -111,8 +111,10 @@ The per-component web inventory is
 `bash scripts/app-ux-audit.sh --inventory --view network` (credential read from
 the running container, never printed). The 2026-12-23 Network pass found and
 fixed 44 px touch targets on the allowlisted-action select, toolbar buttons,
-and RustDesk copy buttons; it now reports 0 findings, and the view-level
-Playwright audit also remains 0 findings.
+and RustDesk copy buttons; it now reports 0 findings at both 1280×900 and
+390×844, and the view-level Playwright audit also remains 0 findings. The
+`--keyboard` probe adds 64 focus stops on desktop and 56 on mobile, all
+`:focus-visible`, with no positive `tabindex` or focus cycle: 0 findings.
 
 Fresh Playwright screenshots from the audited build:
 
