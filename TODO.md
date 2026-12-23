@@ -17,8 +17,6 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       (DOC-1 closed), security-posture 22/1.
       - **Operator/external:** SSH-CVE-1 (done: OpenSSH 10.6p1 current),
         B43-1 (watch), TUNNEL-1 (#5 watch), SESS-1 (ignored; DB read-only),
-        KEY-1 (12 unrestricted; run `unblock-guide.py --guide
-        authorized-keys-tighten` in a terminal, audit then tighten-container),
         ENV-1 (accepted masked), JEV-1 (deferred), G4/G6/G7, G5
         (queued), SSH-AUDIT-1 (done: pip 26.1.2 + ssh-audit 3.9.0 user install;
         `ssh-audit.sh` now propagates exit codes).
@@ -29,7 +27,8 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
         without sudo, posture 23/0), CH-1 (choices for the audit items;
         `choice-gate` now records a failed auto run as `failed` and retries it).
       - **Fixed/accepted:** SH-1, IB-1, SEC-3, DOC-1, HIST-1, TOOL-2, COST-1,
-        UPSTREAM-1; NOTES-SEC-1 (deferred), JEV-1 (deferred), chat-DB residual
+        UPSTREAM-1, KEY-1 (3 container keys restricted; personal keys open);
+        NOTES-SEC-1 (deferred), JEV-1 (deferred), chat-DB residual
         (accepted), console token (revoke pending browser), GitGuardian
         (dismiss pending dashboard).
 
