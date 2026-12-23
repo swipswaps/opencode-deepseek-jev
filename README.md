@@ -202,7 +202,9 @@ module, path, `sudo -n`, terminal), exact argv commands, and verification.
 `--guide ID` runs only in a terminal: it can authenticate sudo with `sudo -v`
 (the password never reaches the agent), requires a typed `YES`, and writes
 run/defer/accept to `data/observability/unblock.json` plus a DECISION ledger
-row. `--list`, `--check ID`, and `--plan ID` are noninteractive.
+row. `--list`, `--check ID`, and `--plan ID` are noninteractive. A passing
+check only means the prerequisite is present; the guide still lists the
+action's options, and the action verifies its own result.
 
 Measured 2026-12-23: pip 26.1.2 and ssh-audit 3.9.0 are installed for owner, and
 `ssh-audit.sh` now passes HOST positionally (not the `-T` targets-file option)

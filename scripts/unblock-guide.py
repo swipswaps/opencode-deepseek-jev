@@ -364,10 +364,11 @@ def guide(recipe: dict) -> int:
     print_plan(recipe, checks)
     if all(row["ok"] for row in checks):
         print("")
-        print("All checks pass; no remediation is needed.")
-        return 0
+        print("All checks pass; the options below remain available.")
     print("")
     options = recipe.get("options") or []
+    if not options:
+        return 0
     while True:
         raw = input("Select 1-%d, q=quit: " % len(options)).strip()
         if raw in ("q", "quit", ""):
