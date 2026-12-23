@@ -219,8 +219,9 @@ failure. The targeted run restricted the three `opencode-container` keys and
 kept the backup; personal keys and the five duplicate `owner@fedora` lines were
 left alone. The separate dedupe recipe audits exact duplicates, removes them
 only after a typed YES, keeps the first copy, preserves restricted lines, and
-verifies the key set is unchanged. The guard-first ordering and repo-local RTK
-telemetry are unchanged.
+verifies the key set is unchanged; the 2026-12-23 run removed 4 exact duplicate
+lines (5 `owner@fedora` copies to 1) and kept the backup. The guard-first
+ordering and repo-local RTK telemetry are unchanged.
 
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)
 

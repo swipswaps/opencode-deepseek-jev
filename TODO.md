@@ -27,8 +27,8 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
         without sudo, posture 23/0), CH-1 (choices for the audit items;
         `choice-gate` now records a failed auto run as `failed` and retries it).
       - **Fixed/accepted:** SH-1, IB-1, SEC-3, DOC-1, HIST-1, TOOL-2, COST-1,
-        UPSTREAM-1, KEY-1 (3 container keys restricted; 5 duplicate
-        owner@fedora lines remain for the dedupe recipe); NOTES-SEC-1
+        UPSTREAM-1, KEY-1 (3 container keys restricted; 4 exact duplicate
+        lines removed, one owner@fedora copy kept, backups kept); NOTES-SEC-1
         (deferred), JEV-1 (deferred), chat-DB residual
         (accepted), console token (revoke pending browser), GitGuardian
         (dismiss pending dashboard).
