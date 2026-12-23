@@ -472,6 +472,17 @@ PY
         bad 'ssh-audit.sh present'
     fi
 
+    if [ -f "$REPO/scripts/ax-snapshot.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/ax-snapshot.py" --self-test > "$work/ax_st.txt" 2>&1; then
+            ok 'ax-snapshot: self-test (tree walk + redaction + json)'
+        else
+            bad 'ax-snapshot: self-test (tree walk + redaction + json)'
+            cat "$work/ax_st.txt"
+        fi
+    else
+        bad 'ax-snapshot.py present'
+    fi
+
     if [ -f "$REPO/scripts/re-extract-session.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/re-extract-session.sh" --self-test > "$work/rx_st.txt" 2>&1; then
             ok 're-extract-session: self-test (stub node + fixtures)'

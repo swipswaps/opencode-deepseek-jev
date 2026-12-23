@@ -215,6 +215,16 @@ Result: exit 0, detached at commit `a6a705983d`, 3.2 GiB under
 `/home/owner/hermes-eval`. The real `/home/owner/.hermes` is still absent,
 `hermes` is not on the real shell search path, and no gateway service was installed.
 
+A follow-up `hermes computer-use install` prepared the pinned `cua-driver`
+0.76.3 at
+`$HERMES_HOME/tools/cua-driver-0.76.3-linux-x64/cua-driver` (Linux support is
+alpha). `hermes computer-use doctor` passes on Fedora 45/Xfce: the binary
+version and platform are supported, the MCP session is active, the X Window
+System (X11) and the `org.a11y.Bus` are reachable for Assistive Technology
+Service Provider Interface (AT-SPI) inspection plus `XSendEvent` input, the
+root window is readable for screen capture, and the Wayland checks are not
+applicable.
+
 **Model.** `hermes status` reports default `anthropic/claude-opus-4.6`,
 provider `Auto`, and `Providers: none connected`. `DEEPSEEK_API_KEY`,
 `GEMINI_API_KEY`, and `OPENCODE_API_KEY` are absent from this shell; there is no
@@ -223,7 +233,8 @@ are not listening). No smoke prompt was run, and `.env.local` was not copied
 into the evaluation profile.
 
 **Doctor.** `hermes doctor` exits 1 with 4 issues: configure API keys (two
-entries) and one npm advisory each in the `web` and `ui-tui` workspaces. The
+entries) and one npm advisory each in the `web` and `ui-tui` workspaces.
+`computer_use` is now a green tool after the driver install. The
 terminal, file, memory, skills, browser, session search, todo, delegation, cron,
 project, and web search/extract tools are available; Discord, xAI search,
 vision, computer use, and some other system-dependent tools warn because their
@@ -242,7 +253,8 @@ provider is configured.
 **Security.** No gateway, no public bind, no credentials in the profile, and
 the install stayed under the isolated `HOME`. Residual risks: the default model
 is a paid Anthropic model until changed, four default plugins and many skills
-were installed, and two npm advisories are open.
+were installed, two npm advisories are open, and `cua-driver` now grants
+background desktop control (not exercised without a model key).
 
 **Verdict: defer.** The runtime is proven installable and isolated, but a
 model-backed smoke test and the memory/MCP exercises need a scoped key. Do not

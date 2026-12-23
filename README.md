@@ -100,6 +100,13 @@ unauthenticated `/n8n/rest/` 401 login as handled states. The live audit also
 covers all 12 views with bundled-Chromium fallback: **24/24 checks, 0
 findings, 0 console errors, 0 horizontal overflow**.
 
+Native surfaces now use the same read-only evidence loop:
+`scripts/ax-snapshot.py` walks the Assistive Technology Service Provider
+Interface (AT-SPI) tree and prints roles, names, bounds, states, and available
+actions without synthesizing input; text-bearing roles are reduced to a length
+and SHA-256 prefix. Try `bash scripts/ux.sh ax --list-apps`, then
+`bash scripts/ux.sh ax --app xfce4-terminal --max-depth 3`.
+
 Fresh Playwright screenshots from the audited build:
 
 ![Overview after contrast fix: KPI values, project pulse, and RUM routes](docs/evidence/ux-overview-2026-12-22-desktop.webp)

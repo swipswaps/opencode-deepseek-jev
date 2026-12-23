@@ -10,6 +10,7 @@
 #   bash scripts/ux.sh chrome            # ensure CDP-reachable browser only
 #   bash scripts/ux.sh probe             # probe + telemetry only
 #   bash scripts/ux.sh findings          # guided :5099 findings (plain language)
+#   bash scripts/ux.sh ax [args]         # read-only AT-SPI accessibility snapshot
 #   bash scripts/ux.sh recall [keyword]  # keyword recall, default: mesh
 #   bash scripts/ux.sh cost              # cost accounting
 #   bash scripts/ux.sh net               # DNS recovery-loop check (never mutates)
@@ -20,11 +21,12 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 3
 usage() {
-    printf 'usage: bash scripts/ux.sh [help|status|chrome|probe|findings|recall [kw]|cost|net]\n'
+    printf 'usage: bash scripts/ux.sh [help|status|chrome|probe|findings|ax [args]|recall [kw]|cost|net]\n'
     printf '  status   chrome + probe (the PASS check)\n'
     printf '  chrome   ensure CDP browser\n'
     printf '  probe    probe + telemetry\n'
     printf '  findings guided :5099 findings in plain language\n'
+    printf '  ax       read-only AT-SPI accessibility snapshot\n'
     printf '  recall   keyword recall over sessions (default: mesh)\n'
     printf '  cost     cost accounting\n'
     printf '  net      DNS recovery-loop check (never mutates)\n'
@@ -36,6 +38,12 @@ case "$cmd" in
     chrome) bash scripts/chrome-cdp-up.sh; exit "$?" ;;
     probe) bash scripts/probe-diagnose.sh; exit "$?" ;;
     findings) bash scripts/ux-findings.sh; exit "$?" ;;
+    ax)
+        shift
+        python3 scripts/ax-snapshot.py "$@"
+        rc=$?
+        case "$rc" in 1) exit 2 ;; *) exit "$rc" ;; esac
+        ;;
     recall)
         kw="${2:-mesh}"
         python3 scripts/recall-sessions.py "$kw" --limit 5

@@ -1965,13 +1965,22 @@ pwa-icons.mjs
 ux.sh
     One router for the web-probe workflow (a single verb table shared by
     interactive and unattended runs; mirrors agents/probe.yaml in order).
-    Run on the host.  bash scripts/ux.sh help · bash scripts/ux.sh status
+    Run on the host.  bash scripts/ux.sh help · bash scripts/ux.sh status ·
+    bash scripts/ux.sh ax --list-apps
 
 ux-findings.sh
     Guided :5099 findings control (no dashboard spelunking): fetches /api/health
     and translates each finding into plain language — what it means, whether you
     should care, and the scripted action. Reports the standout positives
     (cost, balance, rev currency, counts) too.
+
+ax-snapshot.py
+    Read-only AT-SPI accessibility-tree snapshot for native windows, dialogs,
+    and the terminal UI: role, name, bounds, states, action count, and redacted
+    text metadata. It never synthesizes input; text-bearing roles print length
+    plus a SHA-256 prefix instead of their name or value. --app NAME filters,
+    --list-apps lists, and --max-depth/--limit/--json bound and shape output.
+    --self-test uses a fake tree and needs no desktop session.
 
 probe-diagnose.sh
     Scripted probe telemetry, no manual typing: sources .env.local (never prints
