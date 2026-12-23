@@ -133,6 +133,10 @@ authorize-container-key.sh
     pty/agent/X11/port forwarding, no user rc) is the DEFAULT since 2026-11-10;
     `RESTRICT=0` is the explicit opt-out. It guarantees a newline boundary before
     appending, so an unterminated existing line cannot swallow the new key.
+    --audit-unrestricted prints each unrestricted line (number, options,
+    comment, blob hash; never key material); --tighten-all --yes backs up,
+    restricts every loose line, verifies, or restores; --tighten-unrestricted
+    stays the fail-closed single-line mode.
 
 https-selfheal.sh
     Host-side HTTPS/CA self-heal + monitor. Verifies cert SANs, 443/5099 on

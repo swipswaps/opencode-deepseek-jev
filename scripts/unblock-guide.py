@@ -305,10 +305,10 @@ def run_option(recipe: dict, opt: dict, assume_yes: bool = False, interactive: b
         record(rid, oid, status, str(opt.get("label") or oid))
         print("%s: %s=%s recorded" % (status.upper(), rid, oid))
         return 0
-    if kind != "run":
+    if kind not in ("run", "script"):
         print("FAIL: option %s has unsupported kind %s" % (oid, kind))
         return 2
-    if opt.get("needs_sudo") and not authenticate_sudo():
+    if kind == "run" and opt.get("needs_sudo") and not authenticate_sudo():
         record(rid, oid, "blocked", "sudo not authenticated", [])
         print("BLOCKED: %s=%s was not run; recorded as blocked." % (rid, oid))
         return 1
@@ -319,7 +319,7 @@ def run_option(recipe: dict, opt: dict, assume_yes: bool = False, interactive: b
         print("  $ %s" % shlex.join(argv))
         if cmd.get("why"):
             print("    why: %s" % cmd["why"])
-    if not assume_yes:
+    if kind == "run" and not assume_yes:
         if not sys.stdin.isatty():
             print("REFUSED: a mutating run needs an interactive terminal for the YES confirmation.")
             return 2
@@ -464,6 +464,8 @@ def self_test() -> int:
                  "commands": [{"argv": ["/bin/true"]}], "verify": [["/bin/true"]]},
                 {"id": "bad", "label": "run false", "kind": "run",
                  "commands": [{"argv": ["/bin/false"]}]},
+                {"id": "audit", "label": "read only", "kind": "script",
+                 "commands": [{"argv": ["/bin/true"]}]},
                 {"id": "defer", "label": "defer", "kind": "defer"},
             ],
         }]}), encoding="utf-8")
@@ -483,6 +485,8 @@ def self_test() -> int:
                  and (load_json(state_path).get("recipes") or {}).get("fixture", {}).get("status") == "done")
             case("failed run records failed", run_option(recipe, option_of(recipe, "bad"), True, False) == 1
                  and (load_json(state_path).get("recipes") or {}).get("fixture", {}).get("status") == "failed")
+            case("script run records done", run_option(recipe, option_of(recipe, "audit"), False, False) == 0
+                 and (load_json(state_path).get("recipes") or {}).get("fixture", {}).get("status") == "done")
             case("defer records deferred", run_option(recipe, option_of(recipe, "defer"), True, False) == 0
                  and (load_json(state_path).get("recipes") or {}).get("fixture", {}).get("status") == "deferred")
         finally:

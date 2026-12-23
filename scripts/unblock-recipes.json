@@ -90,9 +90,9 @@
     },
     {
       "id": "authorized-keys-tighten",
-      "title": "Add OpenSSH restrict to the one unrestricted authorized_keys line",
-      "why": "KEY-1: an older host key entry may lack restrict. The agent guard blocks host authorized_keys access, so run this in your own terminal; the helper edits only the one unrestricted line and verifies it.",
-      "recommended": "tighten-now",
+      "title": "Audit and tighten unrestricted authorized_keys lines",
+      "why": "KEY-1: a 2026-12-23 run found 12 unrestricted lines, so the single-line mode correctly failed closed. The agent guard blocks host authorized_keys access; run this in your terminal. Audit first: restrict also disables pty/agent/X11/port-forwarding for every key it is added to.",
+      "recommended": "audit",
       "checks": [
         {"id": "authorized_keys", "kind": "path", "path": "/home/owner/.ssh/authorized_keys", "label": "authorized_keys exists"},
         {"id": "ssh-keygen", "kind": "command", "command": "ssh-keygen", "label": "ssh-keygen is on PATH"},
@@ -100,14 +100,22 @@
       ],
       "options": [
         {
-          "id": "tighten-now",
-          "label": "Tighten the unrestricted line on the host",
+          "id": "audit",
+          "label": "Audit unrestricted lines (read-only; no key material)",
+          "kind": "script",
+          "commands": [
+            {"argv": ["./scripts/authorize-container-key.sh", "--audit-unrestricted"], "why": "print line, options, comment, and a blob hash for each unrestricted key"}
+          ]
+        },
+        {
+          "id": "tighten-all",
+          "label": "Tighten every unrestricted line (after reading the audit)",
           "kind": "run",
           "commands": [
-            {"argv": ["./scripts/authorize-container-key.sh", "--tighten-unrestricted"], "why": "add restrict to exactly one loose key line"}
+            {"argv": ["./scripts/authorize-container-key.sh", "--tighten-all", "--yes"], "why": "back up, add restrict to every loose line, verify, or restore"}
           ],
           "verify": [
-            ["ssh-keygen", "-lf", "/home/owner/.ssh/authorized_keys"]
+            ["./scripts/authorize-container-key.sh", "--audit-unrestricted"]
           ]
         },
         {

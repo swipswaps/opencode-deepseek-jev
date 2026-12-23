@@ -210,7 +210,10 @@ Measured 2026-12-23: pip 26.1.2 and ssh-audit 3.9.0 are installed for owner, and
 `ssh-audit.sh` now passes HOST positionally (not the `-T` targets-file option)
 and propagates the tool exit code. OpenSSH 10.6p1 was already current, so the
 approved upgrade returned "Nothing to do". Harness `--fast`: 4/0; lint 570/0;
-hygiene 147/0; guard self-test PASS. The guard-first ordering and repo-local
+hygiene 147/0; guard self-test PASS. The `authorized_keys` recipe now audits
+first: the 2026-12-23 run found 12 unrestricted lines, so the single-line mode
+correctly refused; `--tighten-all --yes` restricts every loose line and restores
+the backup on any verification failure. The guard-first ordering and repo-local
 RTK telemetry are unchanged.
 
 ## Earlier state — 2026-12-21 (Fedora 45 internal SSD)

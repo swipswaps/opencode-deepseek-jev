@@ -13,6 +13,8 @@
 #   RESTRICT=0 ./scripts/authorize-container-key.sh /path/to/key.pub
 #   ./scripts/authorize-container-key.sh --tighten /path/to/key.pub
 #   ./scripts/authorize-container-key.sh --tighten-unrestricted
+#   ./scripts/authorize-container-key.sh --audit-unrestricted
+#   ./scripts/authorize-container-key.sh --tighten-all --yes
 #   ./scripts/authorize-container-key.sh --self-test
 #
 # Default is RESTRICT=1: OpenSSH `restrict` disables port/agent/X11/pty
@@ -25,11 +27,18 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AUTH="$HOME/.ssh/authorized_keys"
 RESTRICT="${RESTRICT:-1}"
 WANT=add
-case "${1:-}" in
+ASSUME_YES=0
+while [ $# -gt 0 ]; do
+  case "$1" in
     --tighten) WANT=tighten; shift ;;
     --tighten-unrestricted) WANT=tightenall; shift ;;
+    --audit-unrestricted) WANT=auditall; shift ;;
+    --tighten-all) WANT=tightenallmany; shift ;;
+    --yes) ASSUME_YES=1; shift ;;
     --self-test) WANT=selftest; shift ;;
-esac
+    *) break ;;
+  esac
+done
 KEY="${1:-$REPO/container-key.pub}"
 
 tighten_key() {
@@ -95,6 +104,69 @@ with open(auth, "w", encoding="utf-8") as fh:
 PY
 }
 
+audit_unrestricted() {
+  python3 - "$AUTH" <<'PY'
+import hashlib
+import sys
+auth = sys.argv[1]
+lines = open(auth, encoding="utf-8").read().splitlines()
+def info(line):
+    parts = line.strip().split()
+    idx = next((i for i, t in enumerate(parts) if t.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+    if idx is None or len(parts) <= idx + 1:
+        return None
+    return {"type": parts[idx], "opts": parts[:idx],
+            "comment": " ".join(parts[idx + 2:]) or "-",
+            "digest": hashlib.sha256(parts[idx + 1].encode("ascii", "replace")).hexdigest()[:16]}
+loose = restricted = comments = 0
+for n, line in enumerate(lines, 1):
+    s = line.strip()
+    if not s:
+        continue
+    if s.startswith("#"):
+        comments += 1
+        continue
+    row = info(line)
+    if row is None:
+        print("line %d: UNPARSED" % n)
+        continue
+    opts = ",".join(row["opts"]) or "(none)"
+    if row["opts"] and row["opts"][0].startswith("restrict"):
+        restricted += 1
+        state = "restricted"
+    else:
+        loose += 1
+        state = "UNRESTRICTED"
+    print("line %d: %s type=%s options=%s comment=%s blob_sha256=%s" %
+          (n, state, row["type"], opts, row["comment"], row["digest"]))
+print("summary: unrestricted=%d restricted=%d comments=%d" % (loose, restricted, comments))
+PY
+}
+
+tighten_unrestricted_all() {
+  python3 - "$AUTH" <<'PY'
+import sys
+auth = sys.argv[1]
+lines = open(auth, encoding="utf-8").read().splitlines(keepends=True)
+def loose(line):
+    s = line.lstrip()
+    return bool(s) and not s.startswith("#") and not s.split()[0].startswith("restrict")
+hits = [i for i, line in enumerate(lines) if loose(line)]
+if not hits:
+    raise SystemExit(4)
+for i in hits:
+    stripped = lines[i].lstrip()
+    prefix = lines[i][:len(lines[i]) - len(stripped)]
+    if stripped.split()[0].startswith(("ssh-", "ecdsa-", "sk-")):
+        lines[i] = prefix + "restrict " + stripped
+    else:
+        lines[i] = prefix + "restrict," + stripped
+with open(auth, "w", encoding="utf-8") as fh:
+    fh.writelines(lines)
+print("tightened %d line(s)" % len(hits))
+PY
+}
+
 verify_no_unrestricted() {
   python3 - "$AUTH" <<'PY'
 import sys
@@ -105,22 +177,27 @@ assert not bad, "verification failed: %d unrestricted line(s)" % len(bad)
 PY
 }
 
-do_tighten_all() {
-  local bak ts trc
+guarded_tighten() {
+  local fn="$1" bak ts trc
   [ -f "$AUTH" ] || { printf 'no authorized_keys at %s\n' "$AUTH" >&2; return 2; }
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   bak="$AUTH.$ts.bak"
   cp -a "$AUTH" "$bak" || return 2
-  tighten_unrestricted
+  "$fn"
   trc=$?
+  if [ "$trc" -eq 4 ]; then
+    printf 'already restricted: %s\n' "$AUTH"
+    rm -f "$bak"
+    return 0
+  fi
   if [ "$trc" -ne 0 ]; then
-    printf 'expected exactly one unrestricted key line; no change (backup %s)\n' "$bak" >&2
+    printf 'no change (backup %s); audit: ./scripts/authorize-container-key.sh --audit-unrestricted\n' "$bak" >&2
     rm -f "$bak"
     return 2
   fi
   chmod 600 "$AUTH"
   if verify_no_unrestricted; then
-    printf 'tightened unrestricted key: %s (backup %s)\n' "$AUTH" "$bak"
+    printf 'tightened: %s (backup %s)\n' "$AUTH" "$bak"
   else
     printf 'verification failed; restored %s\n' "$AUTH" >&2
     cp -a "$bak" "$AUTH"
@@ -128,6 +205,18 @@ do_tighten_all() {
     return 2
   fi
   return 0
+}
+
+do_tighten_all() {
+  guarded_tighten tighten_unrestricted
+}
+
+do_tighten_all_many() {
+  if [ "$ASSUME_YES" -ne 1 ]; then
+    printf 'refusing without --yes: audit first with --audit-unrestricted, then rerun --tighten-all --yes\n' >&2
+    return 2
+  fi
+  guarded_tighten tighten_unrestricted_all
 }
 
 do_tighten() {
@@ -216,7 +305,37 @@ do_selftest() {
     printf 'FAIL tighten-unrestricted ambiguity (%s %s)\n' "$trc" "$out"
     rc=1
   fi
-  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two"
+  printf '# keep\nssh-ed25519 AAAAone one@host\nssh-ed25519 AAAAtwo two@host\nrestrict ssh-ed25519 AAAAthree three@host\n' > "$tmp/many"
+  AUTH="$tmp/many"
+  out=$(audit_unrestricted 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'summary: unrestricted=2 restricted=1 comments=1' \
+      && ! printf '%s\n' "$out" | grep -q 'AAAAone'; then
+    printf 'PASS audit summarises without key material\n'
+  else
+    printf 'FAIL audit (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  out=$(do_tighten_all_many 2>&1)
+  trc=$?
+  if [ "$trc" -eq 2 ] && grep -q '^ssh-ed25519 AAAAone' "$AUTH"; then
+    printf 'PASS tighten-all refuses without --yes\n'
+  else
+    printf 'FAIL tighten-all refusal (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  ASSUME_YES=1
+  out=$(do_tighten_all_many 2>&1)
+  trc=$?
+  ASSUME_YES=0
+  if [ "$trc" -eq 0 ] && verify_no_unrestricted && grep -q '^# keep' "$AUTH"; then
+    printf 'PASS tighten-all restricts every loose line\n'
+  else
+    printf 'FAIL tighten-all (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  find "$tmp" -name 'many.*.bak' -delete
+  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two" "$tmp/many"
   rmdir "$tmp"
   return "$rc"
 }
@@ -224,6 +343,8 @@ do_selftest() {
 if [ "$WANT" = selftest ]; then do_selftest; exit $?; fi
 if [ "$WANT" = tighten ]; then do_tighten; exit $?; fi
 if [ "$WANT" = tightenall ]; then do_tighten_all; exit $?; fi
+if [ "$WANT" = auditall ]; then audit_unrestricted; exit $?; fi
+if [ "$WANT" = tightenallmany ]; then do_tighten_all_many; exit $?; fi
 
 [ -f "$KEY" ] || { printf 'missing public key: %s\n' "$KEY" >&2; exit 2; }
 command -v ssh-keygen >/dev/null || { printf 'ssh-keygen missing on host\n' >&2; exit 2; }
