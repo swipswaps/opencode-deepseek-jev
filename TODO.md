@@ -17,12 +17,11 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       (DOC-1 closed), security-posture 22/1.
       - **Operator/external:** SSH-CVE-1 (patch OpenSSH), B43-1 (24–48 h
         beacon-watch), TUNNEL-1 (#5), SESS-1 (stale sessions, DB read-only),
-        KEY-1, ENV-1, G4/G6/G7.
-      - **Locally doable (not started; scope only if requested):** EVAL-1
-        (`eval`/`bash -c` at `test-tools.sh:102,105`, `runbook.sh:107`),
-        PIN-1 (latest images + non-SHA actions), TOOL-1 (TOOL-AUDIT.md names
-        `rotate-ssh-ca.sh`, 159 vs 226 tools), SSH-AUDIT-1 (pip), AGENT-1
-        (`opencode.json` `bash "*": allow`), G5, `litellm-db.env` mode 644→600.
+        KEY-1, ENV-1, G4/G6/G7, G5, SSH-AUDIT-1 (pip), `litellm-db.env`
+        mode 644 (root-owned; needs host `chmod 600`).
+      - **Locally doable (done 2026-12-23):** EVAL-1 (no `eval`/`bash -c`),
+        PIN-1 (image digests + Action SHAs), TOOL-1 (catalog refreshed),
+        AGENT-1 (destructive bash ask/deny).
       - **Fixed/accepted:** SH-1, IB-1, SEC-3, NOTES-SEC-1, JEV-1, DOC-1,
         HIST-1, TOOL-2, COST-1, UPSTREAM-1.
 
