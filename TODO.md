@@ -18,7 +18,7 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       - **Operator/external:** SSH-CVE-1 (done: OpenSSH 10.6p1 current),
         B43-1 (watch), TUNNEL-1 (#5 watch), SESS-1 (ignored; DB read-only),
         KEY-1 (12 unrestricted; run `unblock-guide.py --guide
-        authorized-keys-tighten` in a terminal, audit then tighten-all),
+        authorized-keys-tighten` in a terminal, audit then tighten-container),
         ENV-1 (accepted masked), JEV-1 (deferred), G4/G6/G7, G5
         (queued), SSH-AUDIT-1 (done: pip 26.1.2 + ssh-audit 3.9.0 user install;
         `ssh-audit.sh` now propagates exit codes).

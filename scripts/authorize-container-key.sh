@@ -14,6 +14,7 @@
 #   ./scripts/authorize-container-key.sh --tighten /path/to/key.pub
 #   ./scripts/authorize-container-key.sh --tighten-unrestricted
 #   ./scripts/authorize-container-key.sh --audit-unrestricted
+#   ./scripts/authorize-container-key.sh --tighten-comment opencode-container --yes
 #   ./scripts/authorize-container-key.sh --tighten-all --yes
 #   ./scripts/authorize-container-key.sh --self-test
 #
@@ -28,11 +29,13 @@ AUTH="$HOME/.ssh/authorized_keys"
 RESTRICT="${RESTRICT:-1}"
 WANT=add
 ASSUME_YES=0
+TARGET=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tighten) WANT=tighten; shift ;;
     --tighten-unrestricted) WANT=tightenall; shift ;;
     --audit-unrestricted) WANT=auditall; shift ;;
+    --tighten-comment) WANT=tightencomment; TARGET="${2:-}"; shift; shift ;;
     --tighten-all) WANT=tightenallmany; shift ;;
     --yes) ASSUME_YES=1; shift ;;
     --self-test) WANT=selftest; shift ;;
@@ -167,6 +170,52 @@ print("tightened %d line(s)" % len(hits))
 PY
 }
 
+tighten_comment() {
+  python3 - "$AUTH" "$TARGET" <<'PY'
+import sys
+auth, target = sys.argv[1], sys.argv[2]
+lines = open(auth, encoding="utf-8").read().splitlines(keepends=True)
+def loose(line):
+    s = line.lstrip()
+    return bool(s) and not s.startswith("#") and not s.split()[0].startswith("restrict")
+def comment(line):
+    parts = line.strip().split()
+    idx = next((i for i, t in enumerate(parts) if t.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+    return " ".join(parts[idx + 2:]) if idx is not None else ""
+matched = [i for i, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#") and comment(line).startswith(target)]
+if not matched:
+    sys.stderr.write("no authorized_keys line has comment prefix %s\n" % target)
+    raise SystemExit(3)
+hits = [i for i in matched if loose(lines[i])]
+if not hits:
+    raise SystemExit(4)
+for i in hits:
+    stripped = lines[i].lstrip()
+    prefix = lines[i][:len(lines[i]) - len(stripped)]
+    if stripped.split()[0].startswith(("ssh-", "ecdsa-", "sk-")):
+        lines[i] = prefix + "restrict " + stripped
+    else:
+        lines[i] = prefix + "restrict," + stripped
+with open(auth, "w", encoding="utf-8") as fh:
+    fh.writelines(lines)
+print("tightened %d line(s) matching comment prefix %s" % (len(hits), target))
+PY
+}
+
+verify_comment_restricted() {
+  python3 - "$AUTH" "$TARGET" <<'PY'
+import sys
+auth, target = sys.argv[1], sys.argv[2]
+lines = open(auth, encoding="utf-8").read().splitlines()
+def comment(line):
+    parts = line.strip().split()
+    idx = next((i for i, t in enumerate(parts) if t.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+    return " ".join(parts[idx + 2:]) if idx is not None else ""
+hits = [l for l in lines if l.strip() and not l.lstrip().startswith("#") and comment(l).startswith(target)]
+assert hits and all(l.lstrip().split()[0].startswith("restrict") for l in hits), "verification failed"
+PY
+}
+
 verify_no_unrestricted() {
   python3 - "$AUTH" <<'PY'
 import sys
@@ -178,7 +227,7 @@ PY
 }
 
 guarded_tighten() {
-  local fn="$1" bak ts trc
+  local fn="$1" vfn="$2" bak ts trc
   [ -f "$AUTH" ] || { printf 'no authorized_keys at %s\n' "$AUTH" >&2; return 2; }
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   bak="$AUTH.$ts.bak"
@@ -196,7 +245,7 @@ guarded_tighten() {
     return 2
   fi
   chmod 600 "$AUTH"
-  if verify_no_unrestricted; then
+  if "$vfn"; then
     printf 'tightened: %s (backup %s)\n' "$AUTH" "$bak"
   else
     printf 'verification failed; restored %s\n' "$AUTH" >&2
@@ -208,7 +257,7 @@ guarded_tighten() {
 }
 
 do_tighten_all() {
-  guarded_tighten tighten_unrestricted
+  guarded_tighten tighten_unrestricted verify_no_unrestricted
 }
 
 do_tighten_all_many() {
@@ -216,7 +265,19 @@ do_tighten_all_many() {
     printf 'refusing without --yes: audit first with --audit-unrestricted, then rerun --tighten-all --yes\n' >&2
     return 2
   fi
-  guarded_tighten tighten_unrestricted_all
+  guarded_tighten tighten_unrestricted_all verify_no_unrestricted
+}
+
+do_tighten_comment() {
+  if [ -z "$TARGET" ]; then
+    printf 'refusing: --tighten-comment needs a comment prefix\n' >&2
+    return 2
+  fi
+  if [ "$ASSUME_YES" -ne 1 ]; then
+    printf 'refusing without --yes: audit first with --audit-unrestricted, then rerun --tighten-comment %s --yes\n' "$TARGET" >&2
+    return 2
+  fi
+  guarded_tighten tighten_comment verify_comment_restricted
 }
 
 do_tighten() {
@@ -334,8 +395,40 @@ do_selftest() {
     printf 'FAIL tighten-all (%s %s)\n' "$trc" "$out"
     rc=1
   fi
+  printf 'ssh-ed25519 AAAAcont opencode-container\nssh-ed25519 AAAAowner owner@fedora\nrestrict ssh-ed25519 AAAApersist opencode-container-persistent\n' > "$tmp/comment"
+  AUTH="$tmp/comment"
+  TARGET=opencode-container
+  ASSUME_YES=1
+  out=$(do_tighten_comment 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ] && verify_comment_restricted && grep -q '^ssh-ed25519 AAAAowner owner@fedora$' "$AUTH"; then
+    printf 'PASS tighten-comment targets only the matching loose lines\n'
+  else
+    printf 'FAIL tighten-comment (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  out=$(do_tighten_comment 2>&1)
+  trc=$?
+  if [ "$trc" -eq 0 ]; then
+    printf 'PASS tighten-comment idempotent\n'
+  else
+    printf 'FAIL tighten-comment idempotent (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  TARGET=no-such-comment
+  out=$(do_tighten_comment 2>&1)
+  trc=$?
+  if [ "$trc" -eq 2 ]; then
+    printf 'PASS tighten-comment fails closed on no match\n'
+  else
+    printf 'FAIL tighten-comment no match (%s %s)\n' "$trc" "$out"
+    rc=1
+  fi
+  TARGET=""
+  ASSUME_YES=0
   find "$tmp" -name 'many.*.bak' -delete
-  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two" "$tmp/many"
+  find "$tmp" -name 'comment.*.bak' -delete
+  rm -f "$tmp/key.pub" "$tmp/authorized_keys" "$tmp/empty" "$tmp/loose" "$tmp/two" "$tmp/many" "$tmp/comment"
   rmdir "$tmp"
   return "$rc"
 }
@@ -345,6 +438,7 @@ if [ "$WANT" = tighten ]; then do_tighten; exit $?; fi
 if [ "$WANT" = tightenall ]; then do_tighten_all; exit $?; fi
 if [ "$WANT" = auditall ]; then audit_unrestricted; exit $?; fi
 if [ "$WANT" = tightenallmany ]; then do_tighten_all_many; exit $?; fi
+if [ "$WANT" = tightencomment ]; then do_tighten_comment; exit $?; fi
 
 [ -f "$KEY" ] || { printf 'missing public key: %s\n' "$KEY" >&2; exit 2; }
 command -v ssh-keygen >/dev/null || { printf 'ssh-keygen missing on host\n' >&2; exit 2; }

@@ -134,7 +134,8 @@ authorize-container-key.sh
     `RESTRICT=0` is the explicit opt-out. It guarantees a newline boundary before
     appending, so an unterminated existing line cannot swallow the new key.
     --audit-unrestricted prints each unrestricted line (number, options,
-    comment, blob hash; never key material); --tighten-all --yes backs up,
+    comment, blob hash; never key material); --tighten-comment PREFIX --yes
+    restricts only matching comment lines; --tighten-all --yes backs up,
     restricts every loose line, verifies, or restores; --tighten-unrestricted
     stays the fail-closed single-line mode.
 

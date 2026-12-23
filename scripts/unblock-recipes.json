@@ -108,8 +108,16 @@
           ]
         },
         {
+          "id": "tighten-container",
+          "label": "Tighten only opencode-container keys (keeps owner interactive keys)",
+          "kind": "run",
+          "commands": [
+            {"argv": ["./scripts/authorize-container-key.sh", "--tighten-comment", "opencode-container", "--yes"], "why": "restrict only the container key lines; personal owner keys keep pty and forwarding"}
+          ]
+        },
+        {
           "id": "tighten-all",
-          "label": "Tighten every unrestricted line (after reading the audit)",
+          "label": "Tighten every line (also disables pty/forwarding for personal keys)",
           "kind": "run",
           "commands": [
             {"argv": ["./scripts/authorize-container-key.sh", "--tighten-all", "--yes"], "why": "back up, add restrict to every loose line, verify, or restore"}
