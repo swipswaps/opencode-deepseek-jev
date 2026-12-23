@@ -6,6 +6,55 @@ corpus is read at every session start, so its size is context cost — see
 `./scripts/doc-budget.sh`). Newest-first. `TODO.md` keeps the queue plus recent
 Done; durable state lives in `HANDOFF.md`. Git history is unchanged.
 
+## Archived 2026-12-23 (moved from TODO.md Done/Queue)
+
+- [x] **FTS-WATERMARK — 2026-12-01.** Incremental FTS was still O(N): the
+      `time_created` predicate ran `SCAN part` (no index). Switched the builder
+      and dashboard overlay to a `rowid` watermark (`meta.r`, `WHERE rowid > r`),
+      with a one-time migration for existing indexes. Live `secs` 217 → 1–3;
+      self-test proves the rowid range plan, watermark advance, and `added`.
+- [x] **TRIAGE-2 — 2026-11-27 / closed 2026-12-02.** `edit oldString` closed as
+      *caught* (guard pre-check blocks + RULES #81; live lineage no longer lists
+      it). `actionable prose` is gated by `response-gate.py` on every final and
+      archives 2026-12-09 absent a new event. Rules `kill` and the `GATE:` group
+      were already fixed. Details + cost/context plan:
+      `docs/HANDOFF-2026-12-02-autonomy-cost.md`. Host/policy items (ACL,
+      branch, G4/G5/G6/G7, TUNNEL, AUDIT) remain operator-side;
+      `host-access-probe.sh` prints them.
+- [x] **HARNESS-STALL-1 — DONE 2026-11-22.** A 5m42s silent gate (it PASSed at
+      17:07:04Z) was silence, not a hang. Landed: heartbeats, measured bound,
+      `GATE_ABORT`, failure logs, `diag-harness-stall.sh` (`/proc` log + inotify
+      + attribution), sandbox/db resolvers, ledger `ts_epoch`, brief State/Next.
+      **The 22:30Z host run named it: `test-hygiene`, 112 pass / 1 fail, a
+      host-only check.** Bounds are **pass-only** now (failed 178s/82s samples
+      dropped; `docs/gate-evidence-2026-11-15/`). **Check named 2026-11-21:**
+      `global guard symlink resolves to the repo plugin`
+      (`logs/harness-failures.log`, gate 20261120T235457Z). The check now prints
+      the actual target + `install-global-guard.sh --install`; that script's
+      `--check` now rejects a wrong symlink or a differing copy (self-test
+      covers both). Bounds are now env-tagged (`host` vs `sandbox`) and
+      untagged samples are ignored, so a 700 s container run cannot inflate the
+      host bound. **Closed 2026-11-22:** guard installed and `--check` PASS;
+      host `harness.sh --fast` is green (`4 pass / 0 fail`,
+      `last-gate.json state=complete`) with `test-hygiene` host `n=3`. The
+      `lint` silence was also explained: the parallel shellcheck barrier emits
+      nothing until `wait`, which is why a 190 s window looked like a hang
+      (the 848 s p95*2 bound was correct).
+- [x] **CHROMIUM-VERIFY-1 — DONE 2026-11-22.** Host, after
+      `GRAPHIC_DRIVER=amd`: playback verify returned `dec_delta_s=0.109`,
+      `verdict=PASS hardware decode is running`. Idle now reports
+      `verdict=INCONCLUSIVE` (exit 2) instead of a misleading failure; the
+      dying-PID `cat /proc/PID/comm` race is closed. Controlled A/B:
+      `scripts/chromium-video-ab.sh` (measure/compare, pre-registered rule).
+- [x] **CHECK-TIMEOUT-1 — DONE 2026-11-22.** Every `--self-test` in
+      `test-hygiene.sh` is wrapped in
+      `timeout "${CHECK_TIMEOUT:-120}"`, so one hung test cannot consume the
+      gate bound; the existing `bad 'NAME'` line names the offender. Also
+      fixed the cause of a real 60 s contract timeout found while enabling it:
+      `audit-tool-calls.py --recent` filtered in Python after `json_extract`
+      over every part row (~15 s live); the session filter is now pushed into
+      SQL (0.00 s).
+
 ## Archived 2026-12-01 (moved from TODO.md Done)
 
 - [x] **COST-2 — 2026-11-26.** Wrote `docs/HANDOFF-2026-11-26-cost-and-context.md`.
