@@ -392,7 +392,7 @@ matcher and the `2>/dev/null` rewriter are unit-tested by
 `OPENCODE_GUARD_LOG_DIR=/workspace/data/observability`. `loaded` = registered;
 a matching `hook` row = bash hook fired. `guard-health.sh` requires that pair.
 Restart host TUI for a new plugin; web loads it next session (`web-restart.sh`
-PASS alone is not proof).
+reports fresh markers only, else WARN).
 
 ## Multi-agent coordination (two writers, one tree)
 

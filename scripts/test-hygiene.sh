@@ -235,7 +235,7 @@ PY
 
     if [ -f "$REPO/scripts/web-restart.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/web-restart.sh" --self-test > "$work/wr_st.txt" 2>&1; then
-            ok 'web-restart: self-test (guard-loaded wait + sha match + ANSI strip)'
+            ok 'web-restart: self-test (fresh guard marker + sha match + ANSI strip)'
         else
             bad 'web-restart: self-test'
             tail -4 "$work/wr_st.txt"

@@ -1203,7 +1203,9 @@ web-restart.sh
     Restart the observability dashboard so :5099 serves the current checkout.
     Polls /api/rev until served==HEAD or fails loudly. Uses
     `docker compose restart opencode-web` when docker is present; otherwise
-    restarts the local dashboard.mjs process.
+    restarts the local dashboard.mjs process. Snapshots guard.log before
+    restart and reports only a fresh loaded marker for the current plugin sha
+    (web loads plugins on first session; absent marker = WARN, not false PASS).
 
 deploy.sh
     Gated promote. rev-match is not page-works (a bad inline script can freeze

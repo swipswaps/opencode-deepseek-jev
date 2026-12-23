@@ -22,10 +22,10 @@
 # Two failure modes this script now closes instead of leaving to the operator:
 #   * compose's TTY progress UI emits cursor-move/colour escapes that leak into
 #     the shell after the prompt returns. Force plain, no-ANSI output.
-#   * `restart` returns when compose says "running", NOT when opencode has
-#     loaded the guard (~30s later). A guard-health run in that window reports a
-#     false "loaded hash differs". Wait for the `loaded` marker with the current
-#     plugin sha before declaring success.
+#   * `restart` returns before opencode loads the guard. Snapshot the guard log
+#     first and accept only a fresh `loaded` marker with the current plugin sha.
+#     opencode web loads plugins on the first session, so no fresh marker is a
+#     WARN with the guard-health follow-up, never a false PASS.
 #
 # Plain ASCII. No sed. No rm -rf. No set -e. No exit 1.
 # No 2>/dev/null. No subprocess.run. No kill without signal.
@@ -134,6 +134,36 @@ guard_loaded_log() {
     return 1
 }
 
+guard_snapshot() {
+    local log line
+    for log in "$REPO_DIR/data/observability/guard.log" \
+               "${XDG_CONFIG_HOME:-$HOME/.config}/data/observability/guard.log" \
+               "/home/node/.config/data/observability/guard.log"; do
+        [ -f "$log" ] || continue
+        line=$(grep '"verdict":"loaded"' "$log" | tail -1)
+        printf '%s\t%s\n' "$log" "$line"
+    done
+}
+
+guard_fresh_loaded_log() {
+    local want="$1" snap="$2" log line
+    for log in "$REPO_DIR/data/observability/guard.log" \
+               "${XDG_CONFIG_HOME:-$HOME/.config}/data/observability/guard.log" \
+               "/home/node/.config/data/observability/guard.log"; do
+        [ -f "$log" ] || continue
+        line=$(grep '"verdict":"loaded"' "$log" | tail -1)
+        case "$line" in
+            *"$want"*) ;;
+            *) continue ;;
+        esac
+        if ! printf '%s\n' "$snap" | grep -Fqx -- "$log"$'\t'"$line"; then
+            printf '%s' "$log"
+            return 0
+        fi
+    done
+    return 1
+}
+
 self_test() {
     printf '=== web-restart.sh --self-test ===\n'
     local tmp fails=0 want hit miss log
@@ -145,8 +175,25 @@ self_test() {
     log=$(guard_loaded_log "$want") && [ "$log" = "$tmp/data/observability/guard.log" ] && hit=1 || hit=0
     miss=0
     if guard_loaded_log "000000000000" > /dev/null; then miss=1; fi
+    local snap stale_new fresh_new
+    snap=$(guard_snapshot)
+    stale_new=0
+    if guard_fresh_loaded_log "$want" "$snap" > /dev/null; then stale_new=1; fi
+    printf '{"ts":"2026-12-23T00:00:01Z","verdict":"loaded","sha":"%s"}\n' "$want" >> "$tmp/data/observability/guard.log"
+    fresh_new=0
+    if guard_fresh_loaded_log "$want" "$snap" > /dev/null; then fresh_new=1; fi
     [ "$hit" -eq 1 ] && printf '  PASS found a matching loaded marker\n' || { fails=$((fails + 1)); printf '  FAIL matching marker not found\n'; }
     [ "$miss" -eq 0 ] && printf '  PASS rejects a stale/mismatched sha\n' || { fails=$((fails + 1)); printf '  FAIL accepted a mismatched sha\n'; }
+    if [ "$stale_new" -eq 0 ]; then
+        printf '  PASS rejects a pre-restart loaded marker\n'
+    else
+        fails=$((fails + 1)); printf '  FAIL accepted a pre-restart loaded marker\n'
+    fi
+    if [ "$fresh_new" -eq 1 ]; then
+        printf '  PASS accepts a fresh matching loaded marker\n'
+    else
+        fails=$((fails + 1)); printf '  FAIL fresh matching loaded marker not accepted\n'
+    fi
     if printf '{"verdict":"loaded","sha":"%s"}\n' "$want" | grep -q "$want"; then
         printf '  PASS sha compare works on the real log shape\n'
     else
@@ -192,29 +239,28 @@ run_compose() {
     return "$rc"
 }
 
-# `docker compose restart` returns when compose says "running", not when the
-# guard has been imported (~30s later). A guard-health run in that window is a
-# false FAIL. Poll for the loaded marker carrying the CURRENT plugin sha.
+# opencode web loads plugins on its first session, so no fresh marker is a
+# warning. Poll briefly for a fresh `loaded` marker carrying the current sha.
 wait_guard() {
-    local want log i=0 iters="${WEB_RESTART_GUARD_ITERS:-24}"
-    case "$iters" in '' | *[!0-9]*) iters=24 ;; esac
+    local snap="$1" want log i=0 iters="${WEB_RESTART_GUARD_ITERS:-6}"
+    case "$iters" in '' | *[!0-9]*) iters=6 ;; esac
     want=$(plugin_sha)
     if [ -z "$want" ]; then
-        printf 'WARN: cannot hash the plugin; cannot verify the guard load\n'
-        return 1
+        printf 'WARN: cannot hash the plugin; guard load not verified\n'
+        return 0
     fi
     while [ "$i" -lt "$iters" ]; do
-        if log=$(guard_loaded_log "$want"); then
-            printf 'PASS: guard loaded (%s…) from %s\n' "${want:0:12}" "$log"
+        if log=$(guard_fresh_loaded_log "$want" "$snap"); then
+            printf 'PASS: fresh guard loaded (%s…) from %s\n' "${want:0:12}" "$log"
             return 0
         fi
         i=$((i + 1))
         sleep 5
     done
-    printf 'FAIL: guard did not register %s within %ss; serving without it is the #98 outage\n' \
+    printf 'WARN: no fresh guard load for %s within %ss (pre-restart markers are ignored)\n' \
         "${want:0:12}" "$((iters * 5))"
-    printf 'hint: docker logs --tail 40 opencode-deepseek-web (look for blacklist-guard)\n'
-    return 1
+    printf 'WARN: opencode web loads plugins on its first session; open/reload it, then run ./scripts/guard-health.sh\n'
+    return 0
 }
 
 main() {
@@ -227,8 +273,9 @@ main() {
         *) printf 'unknown arg: %s\n' "$1"; return 2 ;;
     esac
     printf '=== web-restart.sh ===\n'
-    local head
+    local head guard_snap
     head=$(git -C "$REPO_DIR" rev-parse --short HEAD 2>&1) || head="unknown"
+    guard_snap=$(guard_snapshot)
     printf 'HEAD: %s\n' "$head"
 
     if have docker; then
@@ -293,7 +340,7 @@ main() {
             case "$served" in
                 "$head"*stale=False*)
                     printf 'PASS: :5099 serves current checkout\n'
-                    wait_guard || return 1
+                    wait_guard "$guard_snap"
                     return 0 ;;
             esac
         fi

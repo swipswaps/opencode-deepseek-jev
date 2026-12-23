@@ -416,7 +416,7 @@ FAKE
     else
         fail=$((fail + 1)); printf 'FAIL verify accepts RTK_BIN when managed path is absent\n'
     fi
-    if RTK_INSTALL_DIR="$tmp/bin-missing" RTK_BIN= PATH="$tmp:$PATH" bash "$0" --verify > "$tmp/verify_path.log" 2>&1; then
+    if RTK_INSTALL_DIR="$tmp/bin-missing" RTK_BIN='' PATH="$tmp:$PATH" bash "$0" --verify > "$tmp/verify_path.log" 2>&1; then
         :
     else
         fail=$((fail + 1)); printf 'FAIL verify accepts rtk on PATH when managed path is absent\n'
