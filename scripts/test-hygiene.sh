@@ -1311,10 +1311,44 @@ o=json.load(open(sys.argv[1])); p=o.get("permission",{}); r=p.get("read",{}); b=
 assert r.get("*.env")=="deny" and r.get("*.env.*")=="deny", "env read"
 assert r.get("docker/certs/*")=="deny" and r.get("docker/litellm-db.env")=="deny", "cert/db read"
 assert p.get("task")=="ask" and p.get("webfetch")=="ask" and p.get("doom_loop")=="ask", "ask gates"
-assert b.get("opencode debug config*")=="deny" and b.get("rm -rf *")=="deny", "bash deny"' "$REPO/opencode.json"; then
+assert b.get("opencode debug config*")=="deny" and b.get("rm -rf *")=="deny", "bash deny"
+assert b.get("*mkfs*")=="deny" and b.get("*docker system prune*")=="deny", "destructive deny"
+assert b.get("*docker run *")=="ask" and b.get("*git reset --hard*")=="ask", "host ask"' "$REPO/opencode.json"; then
         ok 'permission policy denies secrets + config dump; asks on task/webfetch/doom_loop'
     else
         bad 'permission policy denies secrets + config dump; asks on task/webfetch/doom_loop'
+    fi
+
+    if python3 - "$REPO" <<'PY'
+import glob, os, re, sys
+repo = sys.argv[1]
+bad = []
+for f in glob.glob(os.path.join(repo, "docker", "docker-compose*.yml")) + [os.path.join(repo, "docker", "playwright.yml")]:
+    for i, line in enumerate(open(f, encoding="utf-8"), 1):
+        m = re.match(r"\s*image:\s*(\S+)\s*$", line)
+        if m:
+            img = m.group(1)
+            if img == "opencode-deepseek-jev:robust":
+                continue
+            if "@sha256:" not in img:
+                bad.append("%s:%d %s" % (os.path.relpath(f, repo), i, img))
+for f in glob.glob(os.path.join(repo, "docker", "Dockerfile*")):
+    for i, line in enumerate(open(f, encoding="utf-8"), 1):
+        m = re.match(r"\s*FROM\s+(\S+)", line)
+        if m and "@sha256:" not in m.group(1):
+            bad.append("%s:%d %s" % (os.path.relpath(f, repo), i, m.group(1)))
+files = glob.glob(os.path.join(repo, ".github", "workflows", "*.yml")) + [os.path.join(repo, "scripts", "install-source-guard.sh")]
+for f in files:
+    for i, line in enumerate(open(f, encoding="utf-8"), 1):
+        m = re.search(r"uses:\s*([^\s#'\"]+)", line)
+        if m and not re.search(r"@[0-9a-f]{40}$", m.group(1)):
+            bad.append("%s:%d %s" % (os.path.relpath(f, repo), i, m.group(1)))
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)
+PY
+    then ok 'container images digest-pinned and Actions SHA-pinned'
+    else bad 'container images digest-pinned and Actions SHA-pinned'
     fi
 
     if [ -d "$REPO/.opencode/skills" ]; then

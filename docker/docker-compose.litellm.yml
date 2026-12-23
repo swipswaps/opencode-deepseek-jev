@@ -23,7 +23,7 @@ name: litellm
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: litellm-db
     restart: unless-stopped
     env_file:
@@ -37,7 +37,7 @@ services:
       retries: 24
 
   litellm:
-    image: ghcr.io/berriai/litellm:main-latest
+    image: ghcr.io/berriai/litellm:v1.116.0-dev.1@sha256:abf2a5f7d023696afeeafd623d9524225f65deb977b531da9304cd130e6958be
     container_name: litellm
     ports:
       - "127.0.0.1:4000:4000"

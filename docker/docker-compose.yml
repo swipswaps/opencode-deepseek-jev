@@ -100,7 +100,7 @@ services:
       - SETGID
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: opencode-caddy
     user: "1000:1000"
     # Publish on the wildcard address (all interfaces). Docker binds 0.0.0.0,
