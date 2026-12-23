@@ -38,6 +38,9 @@ The two local-looking names are renames/archives:
 - `scripts/check_constraints.sh` -> `scripts/scan-constraints.py` (live)
 - `scripts/archive/one-shot/push_notes_v18.sh` (one-shot, not tracked here)
 
+`rotate-ssh-ca.sh` remains peer/mesh-only; this repo's live signer is
+`scripts/host-cert-sign.sh` (the CA key stays on the host).
+
 ## Suggested-but-deferred UX/a11y work (now partly closed)
 
 Mentions in repo-scoped text: `keyboard` 132, `contrast` 33, `APG` 26,
@@ -56,18 +59,23 @@ treemap/sankey keyboard inspection".
 
 ## Tools the census says are missing (decision, not a bug)
 
-`tool-census.sh` (offline) reports: Playwright (Python + browsers),
-`browser_use`, `selenium`, `ollama`, `strands-decider`, `llama.cpp`, `nimble`.
+`tool-census.sh` (offline, re-run 2026-12-23) reports missing:
+`strands-decider`, `ollama`, `llama.cpp`, `nimble`, Python `browser_use`, and
+Python `playwright`; Playwright browsers are present
+(`chromium-1260`, `chromium_headless_shell-1260`, `ffmpeg-1013`).
 Decision: the browser stack stays **host-only** (`panels-tour.py`,
 `ux-test.py`, `ux-audit.py`); no heavy browser/model runtime is added to the
 served container. `nimble` is commercial and not wanted for localhost work.
 
 ## Catalog state
 
-- `scripts/tools.json`: 106 -> **159** (2026-11-11; includes a11y-audit, durable-agents, peer-health, wifi/b43, bluetooth-off, host-cert-sign, beacon-watch).
-- `scripts/` top-level: 151 files; `test-hygiene.sh` enforces that every
-  tracked top-level script is documented, so the catalog cannot silently drift.
-- `capabilities.mjs`: **15 GREEN / 0 DEGRADED / 0 MISSING** (the E1 gate).
+- `scripts/tools.json`: **226** entries (recounted 2026-12-23; was 159 on
+  2026-11-11). `test-hygiene.sh` enforces that every tracked top-level script
+  is documented, so the catalog cannot silently drift.
+- `scripts/` top-level: **340 tracked entries (326 script files)** on
+  2026-12-23 (was 151).
+- `capabilities.mjs`: **15 GREEN / 0 DEGRADED / 0 MISSING** at its last run
+  (the E1 gate; re-run `./scripts/capabilities.mjs` on the host for live state).
 
 ## Recommended order
 
