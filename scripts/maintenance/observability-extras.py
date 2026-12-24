@@ -42,6 +42,7 @@ GUIDANCE_LOCAL = Path("/mnt/nvme/syswatch/wifi-backchannel-guidance.json")
 LH_GUIDANCE = "/home/owner/.local/state/syswatch/wifi-backchannel-guidance.json"
 DH = "owner@10.100.0.25"
 LH = "owner@10.100.0.1"
+CAPTURE_BENIGN_RE = re.compile(r"(?i)Preferred minimum I/O size")
 
 
 def now_iso():
@@ -1232,15 +1233,27 @@ def _lifecycle_events(limit=8, container_status=None):
         import sqlite3
         con = sqlite3.connect("file:%s?mode=ro" % p, uri=True, timeout=2)
         try:
-            rows = con.execute("SELECT ts,kind,resource,severity,detail FROM flags ORDER BY ts DESC LIMIT ?",
-                               (limit,)).fetchall()
+            rows = con.execute(
+                "SELECT f.ts,f.kind,f.resource,f.severity,f.detail "
+                "FROM flags f JOIN (SELECT kind, resource, MAX(ts) AS mts FROM flags GROUP BY kind, resource) g "
+                "ON g.kind=f.kind AND g.resource=f.resource AND g.mts=f.ts "
+                "ORDER BY f.ts DESC LIMIT ?", (max(limit * 4, 32),)).fetchall()
         finally:
             con.close()
     except Exception:
         return []
     events = []
     statuses = container_status if isinstance(container_status, dict) else {}
+    cutoff = datetime.now().astimezone() - timedelta(hours=24)
     for ts, kind, resource, severity, detail in rows:
+        try:
+            when = datetime.fromisoformat(str(ts))
+            if when.tzinfo is None:
+                when = when.astimezone()
+            if when < cutoff:
+                continue
+        except (TypeError, ValueError):
+            pass
         if kind == "container-unhealthy":
             # Only surface a container flag if the container is currently
             # present and actually unhealthy; stale flags for removed/healthy
@@ -1251,6 +1264,8 @@ def _lifecycle_events(limit=8, container_status=None):
         sev = "error" if str(severity).lower() in ("error", "critical") else "warning"
         events.append({"ts": ts, "source": "lifecycle.db", "unit": str(resource or kind),
                        "severity": sev, "message": _redact_log("%s %s: %s" % (kind or "", resource or "", detail or ""))})
+        if len(events) >= limit:
+            break
     return events
 
 
@@ -1397,7 +1412,8 @@ def boot_capture_info():
         with open(err, "rb") as f:
             f.seek(0, os.SEEK_END)
             f.seek(max(0, f.tell() - 16384))
-            tail = [x.strip() for x in f.read().decode("utf-8", errors="replace").splitlines() if x.strip()][-8:]
+            lines = [x.strip() for x in f.read().decode("utf-8", errors="replace").splitlines() if x.strip()]
+            tail = [x for x in lines if not CAPTURE_BENIGN_RE.search(x)][-8:]
     except OSError:
         pass
     return {"raw": info(raw), "errors": info(err), "errors_tail": tail, "mode": mode,
@@ -1472,7 +1488,7 @@ def system_snapshot():
     boot_capture = boot_capture_info()
     for line in boot_capture.get("errors_tail", [])[-4:]:
         low = line.lower()
-        sev = "error" if any(x in low for x in ("error", "panic", "i/o", "failed", "corrupt", "reset", "oom")) else "warning"
+        sev = "error" if any(x in low for x in ("error", "panic", "i/o error", "failed", "corrupt", "reset", "oom")) else "warning"
         events.append({"ts": ts, "source": "state:boot-capture", "unit": "kernel",
                        "severity": sev, "message": _redact_log(line[:300])})
     if previous_boot.get("unclean"):
@@ -1579,6 +1595,9 @@ def self_test():
     ]
     parsed = parse_e2e_block(sample)
     check("e2e parser sees pass", parsed.get("pass") is True)
+    check("benign kernel I/O size line is filtered",
+          bool(CAPTURE_BENIGN_RE.search("sd 2:0:0:0: [sdb] Preferred minimum I/O size 4096 bytes"))
+          and not CAPTURE_BENIGN_RE.search("usb 5-1: USB disconnect, device number 2"))
     check("e2e parser counts hold syncs", parsed.get("hold_sync_ok") == 2 and parsed.get("hold_sync_fail") == 1)
     check("e2e parser duration", parsed.get("duration_s") == 600.0 and parsed.get("armed") is True)
     proof_sample = sample + [

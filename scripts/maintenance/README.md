@@ -115,6 +115,8 @@ sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount  # ad
 python3 scripts/maintenance/collect-error-evidence.py --build
 node scripts/maintenance/duckdb-error-index.mjs --build
 node scripts/maintenance/duckdb-error-index.mjs --search "btrfs sdb"   # ad-hoc DuckDB similarity (WASM startup ~7s)
+bash scripts/maintenance/rebuild-error-index.sh   # both ETL steps; hourly via observability-cycle.py
+bash scripts/maintenance/xdg-portal-xfce-fix.sh --status|--install|--uninstall|--self-test  # XFCE portal Requisite + Qt autostart env
 python3 scripts/maintenance/fleet-baseline.py --capture   # baseline all mesh nodes (desktop/taskbar/config/services)
 python3 scripts/maintenance/fleet-baseline.py --audit
 python3 scripts/maintenance/fleet-baseline.py --show

@@ -102,21 +102,26 @@ sample_unit() {
     fi
 
     base="$(median_start_ms "$u")"
+    local prev_es="" new_start=1
     if [ "$MODE" != dry ]; then
+        prev_es="$(dbq "SELECT exec_start FROM units WHERE unit='$(sq "$u")' ORDER BY ts DESC LIMIT 1;")"
         dbq "INSERT INTO units VALUES('$(now)','$(sq "$scope")','$(sq "$u")','$(sq "$active")','$(sq "$sub")','$(sq "$result")',${nrestarts:-0},'$(sq "$es")','$(sq "$ae")','$(sq "$ie")',$start_ms,$act_ms);"
+    fi
+    if [ -n "$prev_es" ] && [ "$es" = "$prev_es" ]; then
+        new_start=0
     fi
 
     [ "$result" = "failed" ] && flag unit-failed "$u" 1 1 error "ActiveState=$active SubState=$sub"
     if [ "$act_ms" -gt "$ACTIVATING_MS_THRESHOLD" ]; then
         flag unit-activating "$u" "$act_ms" "$ACTIVATING_MS_THRESHOLD" error "stuck activating"
     fi
-    if [ "$start_ms" -gt "$START_MS_THRESHOLD" ]; then
-        flag unit-slow-start "$u" "$start_ms" "$START_MS_THRESHOLD" warn "exec->active ${start_ms}ms (baseline ${base}ms)"
+    if [ "$new_start" -eq 1 ] && [ "$start_ms" -gt "$START_MS_THRESHOLD" ]; then
+        flag unit-slow-start "$u" "$start_ms" "$START_MS_THRESHOLD" warn "exec->active ${start_ms}ms (threshold ${START_MS_THRESHOLD}ms, baseline ${base}ms)"
     fi
-    if [ "${base:-0}" -gt 0 ] && [ "$start_ms" -gt $(( base * BASELINE_FACTOR )) ]; then
+    if [ "$new_start" -eq 1 ] && [ "${base:-0}" -gt 0 ] && [ "$start_ms" -gt $(( base * BASELINE_FACTOR )) ]; then
         flag unit-start-regression "$u" "$start_ms" $(( base * BASELINE_FACTOR )) warn "exec->active ${start_ms}ms vs baseline ${base}ms"
     fi
-    if [ "$start_ms" -gt 60000 ]; then
+    if [ "$new_start" -eq 1 ] && [ "$start_ms" -gt 60000 ]; then
         flag unit-very-slow "$u" "$start_ms" 60000 warn "exec->active ${start_ms}ms (>60s)"
     fi
 }

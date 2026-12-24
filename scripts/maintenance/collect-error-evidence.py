@@ -46,8 +46,8 @@ ENTITY_PATTERNS = [
     ("symptom-mount", r"thunar|dolphin|mount|x-gvfs|internal-ssd|missing"),
 ]
 
-SEV_RE = re.compile(r"(?i)error|fail|panic|crash|timeout|timed out|denied|corrupt|critical|stall|blocked|i/o|reset|oom|killed|refused")
-NOISE_RE = re.compile(r"(?i)filter_IN_|martian source|ll header|kauditd_printk_skb|net_ratelimit|callbacks suppressed")
+SEV_RE = re.compile(r"(?i)error|fail|panic|crash|timeout|timed out|denied|corrupt|critical|stall|blocked|i/o error|reset|oom|killed|refused")
+NOISE_RE = re.compile(r"(?i)filter_IN_|martian source|ll header|kauditd_printk_skb|net_ratelimit|callbacks suppressed|preferred minimum i/o size")
 SECRET_RE = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|authorization)\s*[:=]\s*[^\s,;]+")
 
 
@@ -173,7 +173,7 @@ def collect():
                             ts = dt.astimezone().isoformat(timespec="seconds")
                         except ValueError:
                             pass
-                    add(raw, ts, line.strip(), "kernel.capture", "kernel", "error" if re.search(r"(?i)error|panic|i/o|btrfs|reset|timeout", line) else "warning", 1)
+                    add(raw, ts, line.strip(), "kernel.capture", "kernel", "error" if re.search(r"(?i)error|panic|i/o error|btrfs|reset|timeout", line) else "warning", 1)
         except OSError:
             pass
     # Journal warnings/errors for current and previous boot.

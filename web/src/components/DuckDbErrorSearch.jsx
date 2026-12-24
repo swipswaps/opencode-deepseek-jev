@@ -48,6 +48,7 @@ export default function DuckDbErrorSearch() {
     return terms.every((t) => hay.includes(t));
   }), [actionable, terms]);
   const selected = filtered.find((c) => c.signature_hash === selectedId) || filtered[0] || null;
+  const indexUnavailable = Boolean(index && (index.ok === false || index.available === false || !Array.isArray(index.clusters)));
 
   return (
     <Card variant="outlined" sx={{ mb: 2, borderColor: "primary.main" }} id="duckdb-error-search">
@@ -60,14 +61,27 @@ export default function DuckDbErrorSearch() {
             </Typography>
           </Box>
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
-            <Chip size="small" variant="outlined" label={`${fmtInt(index?.stats?.actionable_clusters || actionable.length)} error signatures`} />
-            <Chip size="small" variant="outlined" label={`${fmtInt(index?.stats?.total_occurrences || 0)} occurrences`} />
-            <Chip size="small" variant="outlined" label={`${index?.engine?.name || "DuckDB"} ${index?.engine?.version || ""}`} />
+            {indexUnavailable ? (
+              <Chip size="small" color="warning" variant="outlined" label="index unavailable" />
+            ) : (
+              <>
+                <Chip size="small" variant="outlined" label={`${fmtInt(index?.stats?.actionable_clusters || actionable.length)} error signatures`} />
+                <Chip size="small" variant="outlined" label={`${fmtInt(index?.stats?.total_occurrences || 0)} occurrences`} />
+                <Chip size="small" variant="outlined" label={`${index?.engine?.name || "DuckDB"} ${index?.engine?.version || ""}`} />
+              </>
+            )}
           </Stack>
         </Stack>
         {error && !index && <Alert severity="warning" sx={{ mt: 1 }}>Error index unavailable: {error}</Alert>}
         {!index && !error && <Typography variant="body2" color="text.secondary">Loading DuckDB log index…</Typography>}
-        {index && (
+        {indexUnavailable && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            Incident evidence index is unavailable: <code>data/observability/error-index.json</code> is missing or unreadable.
+            Rebuild it with <code>python3 scripts/maintenance/collect-error-evidence.py --build</code> and
+            {" "}<code>node scripts/maintenance/duckdb-error-index.mjs --build</code>.
+          </Alert>
+        )}
+        {index && !indexUnavailable && (
           <>
             <TextField
               size="small"
@@ -85,7 +99,11 @@ export default function DuckDbErrorSearch() {
             </Typography>
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 0.95fr) minmax(0, 1.05fr)" }, gap: 1.5 }}>
               <Box sx={{ maxHeight: 300, overflow: "auto", pr: 0.5 }}>
-                {filtered.length === 0 && <Alert severity="info">No log/database errors match “{query}”. Try a broader token.</Alert>}
+                {filtered.length === 0 && (
+                  query.trim()
+                    ? <Alert severity="info">No log/database errors match “{query}”. Try a broader token.</Alert>
+                    : <Alert severity="info">No log/database errors in the current index.</Alert>
+                )}
                 {filtered.slice(0, 20).map((c) => {
                   const isSel = selected?.signature_hash === c.signature_hash;
                   return (

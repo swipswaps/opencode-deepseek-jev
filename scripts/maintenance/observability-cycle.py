@@ -10,7 +10,7 @@ host-autoheal, opencode watchdogs) remain independent.
 
 Managed tasks:
   topology-collect (15s), node-net-fleet (30s), mesh-soak-report (60s),
-  desktop-forensics (60s), lifecycle-watch (60s).
+  desktop-forensics (60s), lifecycle-watch (60s), error-index (1h).
 
 Usage:
   python3 scripts/maintenance/observability-cycle.py --once
@@ -54,6 +54,8 @@ TASKS = [
      "cmd": [sys.executable, str(HERE / "desktop-forensics.py"), "--snapshot"]},
     {"name": "lifecycle-watch", "every": 60, "offset": 45, "timeout": 60, "optional": True,
      "cmd": ["/bin/bash", str(REPO / "scripts/lifecycle-watch.sh"), "--run"]},
+    {"name": "error-index", "every": 3600, "offset": 120, "timeout": 180, "optional": True,
+     "cmd": ["/bin/bash", str(HERE / "rebuild-error-index.sh")]},
 ]
 
 
@@ -354,14 +356,17 @@ def self_test():
           and "RandomizedDelaySec=3s" in timer)
     check("service runs idle IO", "IOSchedulingClass=idle" in service and "Nice=10" in service)
     check("phase offsets present", all("offset" in t and "every" in t for t in TASKS))
-    check("five heavy tasks managed", len(TASKS) == 5 and len(LEGACY_TIMERS) == 5)
+    check("six heavy tasks managed", len(TASKS) == 6 and len(LEGACY_TIMERS) == 5)
     prev = pressure_verdict({"mem_avail_pct": 8.0, "swap_used_pct": 85.0,
                              "load_per_cpu": 5.0, "io_full": 60.0})
     okp = pressure_verdict({"mem_avail_pct": 25.0, "swap_used_pct": 40.0,
                             "load_per_cpu": 1.0, "io_full": 5.0})
     check("pressure backoff detects danger", prev["active"] is True and len(prev["reasons"]) == 4)
     check("pressure backoff allows normal", okp["active"] is False)
-    check("optional tasks include noncritical samplers", sum(1 for t in TASKS if t.get("optional")) == 3)
+    check("optional tasks include noncritical samplers", sum(1 for t in TASKS if t.get("optional")) == 4)
+    check("error-index task rebuilds :5099 evidence hourly",
+          any(t["name"] == "error-index" and t["every"] == 3600
+              and t["cmd"][-1].endswith("rebuild-error-index.sh") for t in TASKS))
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

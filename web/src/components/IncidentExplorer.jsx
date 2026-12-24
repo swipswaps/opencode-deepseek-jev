@@ -283,6 +283,8 @@ export default function IncidentExplorer() {
   if (error && !index) return <Alert severity="error">Unable to load incident evidence: {error}</Alert>;
   if (!index) return <Typography color="text.secondary">Loading incident evidence…</Typography>;
   const stats = index.stats || {};
+  const indexUnavailable = index.ok === false || index.available === false;
+  const timelineUnavailable = !timeline || timeline.available === false;
 
   return (
     <Box>
@@ -294,14 +296,27 @@ export default function IncidentExplorer() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
-          <Chip size="small" color="primary" variant="outlined" label={`${fmtInt(stats.actionable_clusters || clusters.length)} actionable clusters`} />
-          <Chip size="small" variant="outlined" label={`${fmtInt(stats.total_occurrences || 0)} occurrences`} />
-          <Chip size="small" variant="outlined" label={`${fmtInt(stats.solutions || 0)} solutions`} />
-          <Chip size="small" variant="outlined" label={`${index.engine?.name || "DuckDB"} ${index.engine?.version || ""}`} />
+          {indexUnavailable ? (
+            <Chip size="small" color="warning" variant="outlined" label="index unavailable" />
+          ) : (
+            <>
+              <Chip size="small" color="primary" variant="outlined" label={`${fmtInt(stats.actionable_clusters || clusters.length)} actionable clusters`} />
+              <Chip size="small" variant="outlined" label={`${fmtInt(stats.total_occurrences || 0)} occurrences`} />
+              <Chip size="small" variant="outlined" label={`${fmtInt(stats.solutions || 0)} solutions`} />
+              <Chip size="small" variant="outlined" label={`${index.engine?.name || "DuckDB"} ${index.engine?.version || ""}`} />
+            </>
+          )}
         </Stack>
       </Stack>
       {error && <Alert severity="warning" sx={{ mb: 2 }}>Refresh issue: {error}</Alert>}
-      {index.engine?.native_note && (
+      {indexUnavailable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Incident evidence index is unavailable: <code>data/observability/error-index.json</code> is missing or unreadable.
+          Rebuild it with <code>python3 scripts/maintenance/collect-error-evidence.py --build</code> and
+          {" "}<code>node scripts/maintenance/duckdb-error-index.mjs --build</code>.
+        </Alert>
+      )}
+      {index.engine?.native_note && !indexUnavailable && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1.25 }}>
           Offline index built with {index.engine.name} {index.engine.version}; {index.engine.native_note}.
         </Typography>
@@ -309,6 +324,8 @@ export default function IncidentExplorer() {
 
       <RemediationPanel />
 
+      {!indexUnavailable && (
+        <>
       <Card variant="outlined" sx={{ mb: 2 }}>
         <CardContent>
           <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 0.75 }}>
@@ -338,9 +355,16 @@ export default function IncidentExplorer() {
               ))}
             </Stack>
           </Stack>
-          <TimelineChart timeline={timeline} rangeHours={rangeHours} selectedIncident={selectedIncident}
-            onSelectIncident={handleIncident} selectedChange={selectedChangeObj?.t}
-            onSelectChange={(c) => setSelectedChange((prev) => (prev?.t === c.t ? null : c))} />
+          {timelineUnavailable ? (
+            <Alert severity="warning">
+              Timeline data is unavailable: <code>data/observability/incident-timeline.json</code> is missing or unreadable.
+              Rebuild it with <code>python3 scripts/maintenance/collect-error-evidence.py --build</code>.
+            </Alert>
+          ) : (
+            <TimelineChart timeline={timeline} rangeHours={rangeHours} selectedIncident={selectedIncident}
+              onSelectIncident={handleIncident} selectedChange={selectedChangeObj?.t}
+              onSelectChange={(c) => setSelectedChange((prev) => (prev?.t === c.t ? null : c))} />
+          )}
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
             {incidents.map((inc) => (
               <Button key={inc.id} size="small" variant={selectedIncident === inc.id ? "contained" : "outlined"}
@@ -476,6 +500,8 @@ export default function IncidentExplorer() {
           </CardContent>
         </Card>
       </Box>
+        </>
+      )}
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 2 }}>
         Provenance: read-only <code>data/observability/error-index.json</code> (DuckDB-WASM ETL) and <code>data/observability/incident-timeline.json</code> (syswatch.db samples/events + config markers). No commands are executed from this view.
       </Typography>

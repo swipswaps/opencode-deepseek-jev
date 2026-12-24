@@ -10,8 +10,8 @@ export function makeTheme(mode) {
       primary: { main: dark ? "#56d364" : "#1a7f37" },
       secondary: { main: dark ? "#58a6ff" : "#0969da" },
       error: { main: dark ? "#ff938a" : "#cf222e" },
-      warning: { main: dark ? "#f2cc60" : "#9a6700" },
-      success: { main: dark ? "#56d364" : "#1a7f37" },
+      warning: { main: dark ? "#f2cc60" : "#8a5a00" },
+      success: { main: dark ? "#56d364" : "#146c2e" },
       background: dark
         ? { default: "#0d1117", paper: "#161b22" }
         : { default: "#f6f8fa", paper: "#ffffff" },

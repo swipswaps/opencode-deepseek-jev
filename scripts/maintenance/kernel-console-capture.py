@@ -44,8 +44,8 @@ CRITICAL_RE = re.compile(
     r"(?i)(BTRFS (?:error|warning|critical)|BTRFS:.*(?:error|failed|corrupt|bad)|"
     r"I/O error|Buffer I/O|critical medium|Read-only file system|Remounting filesystem read-only|"
     r"checksum mismatch|parent transid|"
-    r"sdb.*(?:error|i/o|failed|timeout|reset|offline|read-only)|"
-    r"sdc.*(?:error|i/o|failed|timeout|reset|offline|read-only)|"
+    r"sdb.*(?:error|failed|timeout|reset|offline|read-only)|"
+    r"sdc.*(?:error|failed|timeout|reset|offline|read-only)|"
     r"usb-storage.*(?:error|reset|timeout|disconnect)|uas.*(?:error|reset|timeout)|"
     r"usb .*?(?:reset|disconnect|error|over-current)|"
     r"kernel panic|Oops:|BUG:|general protection fault|soft lockup|hard LOCKUP|"
@@ -266,6 +266,7 @@ def self_test():
         "IPv4: martian source (src=192.168.4.28, dst=192.168.7.255)",
         "ll header: 00000000: ff ff ff ff",
         "sd 2:0:0:0: [sdb] Attached SCSI disk",
+        "Dec 20 13:28:32.071010 fedora kernel: sd 2:0:0:0: [sdb] Preferred minimum I/O size 4096 bytes",
     ]
     for line in good:
         check("critical: " + line[:34], is_critical(line))

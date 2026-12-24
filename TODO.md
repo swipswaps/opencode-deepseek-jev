@@ -10,6 +10,20 @@ Last updated: 2026-12-23
 
 Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
 
+- [x] **SYS-EVI-1 — :5099 `#system` + `#evidence` screenshot review 2026-12-23.**
+      OCR review of `logs/ux-closeout/sys-evi-2026-12-23/{system,evidence}.png`
+      surfaced and fixed: missing `error-index.json` / `incident-timeline.json`
+      (both views silently showed 0 errors) via `rebuild-error-index.sh` + hourly
+      `observability-cycle.py` task; missing `ws24-f45-storage.service`
+      ("helper unavailable"); `Preferred minimum I/O size` false ERROR; repeated
+      `unit-slow-start` flags for one static start; XFCE portal `Requisite`
+      dependency failures (`xdg-portal-xfce-fix.sh`); contrast failures on the
+      populated clusters (warning `#8a5a00`, success `#146c2e`). Unavailable-state
+      alerts added. `test-incident-explorer.py` + `test-system-ux-upgrade.py`
+      PASS; inventory/audit desktop+mobile 0 findings; Playwright keyboard clean.
+      F45 auto-mount remains operator root step (`f45-storage-helper.py
+      --install-automount`).
+
 - [x] **AUDIT-1 — triage disposition 2026-12-23.** Source:
       `docs/AUDIT-TRIAGE-2026-11-10.md`; handoff `docs/HANDOFF-2026-11-11.md`.
       Re-measured: `secret-scan.sh` clean (0/946; NOTES-SEC-1 closed),
