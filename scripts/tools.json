@@ -2529,5 +2529,18 @@
       "./scripts/commit-ready.sh --suggest --message \"feat: ...\"",
       "./scripts/commit-ready.sh --self-test"
     ]
+  },
+  {
+    "id": "service-steward",
+    "title": "Observe and reclaim stalling or hogging services",
+    "where": "host",
+    "purpose": "Reads Pressure Stall Information (PSI), cgroup v2/systemd unit state, and service-policy.json; reports findings and proposes throttle/pause/thaw/quarantine actions. Observe-only by default; --apply records decisions unless --live is passed; system actions need root; mask stays approval-gated; protected units are never acted on. Writes data/observability/service-steward.json and a JSONL ledger.",
+    "commands": [
+      "python3 scripts/maintenance/service-steward.py --check",
+      "python3 scripts/maintenance/service-steward.py --plan",
+      "python3 scripts/maintenance/service-steward.py --apply",
+      "sudo python3 scripts/maintenance/service-steward.py --apply --live",
+      "python3 scripts/maintenance/service-steward.py --self-test"
+    ]
   }
 ]

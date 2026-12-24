@@ -120,6 +120,9 @@ read-only unless explicitly marked armed/recorded.
     python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
     python3 scripts/maintenance/memory-guard.py --plan
     sudo python3 scripts/maintenance/memory-guard.py --apply    # operator sudo required
+    python3 scripts/maintenance/service-steward.py --check
+    python3 scripts/maintenance/service-steward.py --plan
+    python3 scripts/maintenance/service-steward.py --self-test
     python3 scripts/maintenance/usb-uas-guard.py --plan
     sudo python3 scripts/maintenance/usb-uas-guard.py --apply    # operator sudo + reboot
 
@@ -2409,6 +2412,7 @@ Catalog backfill — 2026-12-18
   maintenance/migrate-observability-storage.py  migrate hot lifecycle/desktop-forensics and n8n SQLite DBs to /mnt/nvme via symlink with integrity checks (--plan/--apply/--plan-n8n/--apply-n8n/--self-test).
   maintenance/resource-gate.py          preflight memory/zram/IO/load gate + systemd-run cgroup limits for heavy jobs (--check/--run/--self-test).
   maintenance/memory-guard.py           stage/apply earlyoom policy protecting opencode/XFCE and preferring browsers/Playwright (--plan/--apply/--self-test; root apply).
+  maintenance/service-steward.py        observe-only PSI/cgroup service steward: reports findings and proposes throttle/pause/thaw/quarantine; policy protects critical units, mask approval-gated, system actions need root (--check/--plan/--apply [--live]/--json/--self-test).
   maintenance/usb-uas-guard.py          fix JMS578 root-disk UAS via kernel/modprobe quirks and blacklist unused wl module (--plan/--apply/--self-test; root apply + reboot).
   maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
   maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).

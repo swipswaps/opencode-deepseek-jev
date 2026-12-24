@@ -298,7 +298,7 @@ PY
     done
 
     local maint_tool
-    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record network-request-apply; do
+    for maint_tool in backchannel-failover wifi-backchannel priv-agent priv-request pty-record network-request-apply service-steward; do
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/maintenance/$maint_tool.py" --self-test > "$work/${maint_tool}_st.txt" 2>&1; then
             ok "$maint_tool: self-test"
         else

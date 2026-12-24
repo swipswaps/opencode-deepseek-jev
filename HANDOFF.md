@@ -6,6 +6,8 @@
 
 > **Close-out re-verification (PIN) 2026-12-24:** H0 holds (audit 0 findings; API probe PASS); no new local defect. New `dashboard-api-probe.py` (`dcf0590`). See `docs/HANDOFF-2026-12-24-closeout.md` + vault note `System Evidence Closeout 2026-12-24` for the DB→vault→script reliance pattern (read summaries first; DB surgically, read-only).
 
+> **Steward (PIN) 2026-12-24:** `service-steward.py` observe-only committed; self-test 17/17; mesh/node-recover descoped.
+
 > **RTK OSS + guard restart (PIN) 2026-12-23:** guarded RTK 1.4.0 is installed
 > on host and in the rebuilt container; `web-restart.sh` requires a fresh
 > guard-loaded marker. See `docs/HANDOFF-2026-12-23-rtk-oss.md`; six local

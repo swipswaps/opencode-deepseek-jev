@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "observe_only": true,
+  "allow_mask": false,
+  "allowed_actions": ["throttle", "pause", "thaw", "quarantine"],
+  "protected_units": [
+    "sshd.service",
+    "nebula.service",
+    "NetworkManager.service",
+    "docker.service",
+    "firewalld.service",
+    "tailscaled.service",
+    "ws24-priv-agent.service",
+    "ws24-priv-agent.path",
+    "system-autoheal.service",
+    "system-autoheal.timer",
+    "host-autoheal.service",
+    "host-autoheal.timer",
+    "issue-autorecover.service",
+    "issue-autorecover.timer",
+    "ws24-autorecover.service",
+    "ws24-autorecover.timer",
+    "node-net-watchdog.service",
+    "node-net-watchdog.timer",
+    "ws24-f45-storage.service",
+    "mnt-f45-home.mount",
+    "mnt-f45-root.mount",
+    "systemd-oomd.service",
+    "earlyoom.service",
+    "systemd-journald.service",
+    "dbus.service",
+    "systemd-logind.service",
+    "lightdm.service"
+  ],
+  "protected_slices": [
+    "init.scope",
+    "recovery.slice",
+    "quarantine.slice"
+  ],
+  "thresholds": {
+    "psi_io_full_warn": 30.0,
+    "psi_io_full_crit": 60.0,
+    "psi_mem_full_warn": 10.0,
+    "psi_mem_full_crit": 30.0,
+    "psi_cpu_some_warn": 50.0,
+    "mem_avail_pct_warn": 15.0,
+    "mem_avail_pct_crit": 8.0,
+    "swap_used_pct_warn": 50.0,
+    "swap_used_pct_crit": 85.0,
+    "load_per_cpu_warn": 2.0,
+    "load_per_cpu_crit": 4.0,
+    "activating_max_s": 120,
+    "restart_window_s": 600,
+    "restart_count_warn": 3,
+    "consecutive_samples": 3,
+    "cooldown_s": 900,
+    "unit_memory_warn_mb": 1024,
+    "unit_memory_crit_mb": 2048
+  },
+  "actions": {
+    "throttle": {
+      "cpu_weight": 20,
+      "io_weight": 50
+    },
+    "pause": {
+      "auto_thaw_s": 300
+    },
+    "quarantine": {
+      "memory_max": "256M",
+      "cpu_quota": "10%",
+      "tasks_max": 64,
+      "io_weight": 10
+    },
+    "restart": {
+      "max_per_hour": 2
+    },
+    "mask": {
+      "require_approval": true
+    }
+  }
+}

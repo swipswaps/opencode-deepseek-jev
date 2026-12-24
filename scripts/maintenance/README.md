@@ -99,6 +99,9 @@ python3 scripts/maintenance/resource-gate.py --check
 python3 scripts/maintenance/resource-gate.py --run -- <heavy-command>
 python3 scripts/maintenance/memory-guard.py --plan
 sudo python3 scripts/maintenance/memory-guard.py --apply   # operator sudo required
+python3 scripts/maintenance/service-steward.py --check     # observe-only PSI/cgroup findings
+python3 scripts/maintenance/service-steward.py --plan
+python3 scripts/maintenance/service-steward.py --self-test
 python3 scripts/maintenance/usb-uas-guard.py --plan
 sudo python3 scripts/maintenance/usb-uas-guard.py --apply   # operator sudo required; reboot afterward
 python3 scripts/maintenance/github-auth-sync.py --status    # check gh auth + branch drift (no secrets printed)

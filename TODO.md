@@ -4,7 +4,7 @@ Living backlog so momentum survives a session boundary. **HANDOFF.md** holds
 the durable state; **this file holds the queue.** Update the statuses and the
 date each session. Legend: `[x]` done · `[~]` in progress · `[ ]` todo.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Done
 
@@ -23,6 +23,8 @@ Completed through 2026-11-27: `docs/todo-archive-2026.md`. Active queue below.
       PASS; inventory/audit desktop+mobile 0 findings; Playwright keyboard clean.
       F45 auto-mount remains operator root step (`f45-storage-helper.py
       --install-automount`).
+
+- [x] **STEWARD-1 — 2026-12-24:** `service-steward.py` observe-only committed; self-test 17/17; mesh-health/node-recover descoped.
 
 - [x] **AUDIT-1 — triage disposition 2026-12-23.** Source:
       `docs/AUDIT-TRIAGE-2026-11-10.md`; handoff `docs/HANDOFF-2026-11-11.md`.
