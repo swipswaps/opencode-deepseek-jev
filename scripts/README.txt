@@ -247,6 +247,15 @@ token-audit.py
     session exceeds CONTEXT_BUDGET (default 200000). --session ID,
     --top N, --json, --self-test.
 
+dashboard-api-probe.py
+    Bounded stats for /api/rev, /api/incidents, /api/incident-timeline and
+    /api/f45/status: one compact line per endpoint, never a raw body dump,
+    credential read from the environment and never printed. Run inside the
+    web container: docker exec opencode-deepseek-web python3
+    /workspace/scripts/dashboard-api-probe.py (host :5099 is TLS + auth;
+    rendered-DOM checks stay in app-ux-audit.sh). Exit 2 on any failure;
+    a stale served-rev label is printed, not fatal. --self-test offline.
+
 dashboard.sh
     Read-only observability sidecar on http://127.0.0.1:5099 (DASH_PORT/
     DASH_HOST). Reads the DB read-only, no docker/external deps. Cost cards +

@@ -588,6 +588,17 @@ PY
         bad 'token-audit.py present'
     fi
 
+    if [ -f "$REPO/scripts/dashboard-api-probe.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/dashboard-api-probe.py" --self-test > "$work/dap_st.txt" 2>&1; then
+            ok 'dashboard-api-probe: self-test (bounded formatters + health gate)'
+        else
+            bad 'dashboard-api-probe: self-test (bounded formatters + health gate)'
+            cat "$work/dap_st.txt"
+        fi
+    else
+        bad 'dashboard-api-probe.py present'
+    fi
+
     if [ -f "$REPO/scripts/tunnel-link-probe.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/tunnel-link-probe.sh" --self-test > "$work/tlp_st.txt" 2>&1; then
             ok 'tunnel-link-probe: self-test (fixtures classify flap/churn/clean)'
