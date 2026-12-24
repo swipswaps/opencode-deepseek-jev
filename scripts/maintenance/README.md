@@ -112,6 +112,9 @@ sudo python3 scripts/maintenance/boot-housekeeping.py --apply   # one-shot: root
 sudo python3 scripts/maintenance/fstab-gvfs-show.py --apply    # show internal /mnt/nvme sda3 in Thunar (x-gvfs-show)
 python3 scripts/maintenance/f45-storage-helper.py --install-user-service  # unprivileged helper for :5099 F45 controls
 sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount  # add read-only fstab auto-mounts + Dolphin icons
+bash scripts/maintenance/watch-f43-preflight.sh --once   # verbatim telemetry + ETA for a running f45 preflight (sudo for /proc io counters)
+bash scripts/maintenance/watch-f43-preflight.sh --interval 5   # loop until preflight exits, then print newest report verdict lines
+bash scripts/maintenance/watch-f43-preflight.sh --self-test
 python3 scripts/maintenance/collect-error-evidence.py --build
 node scripts/maintenance/duckdb-error-index.mjs --build
 node scripts/maintenance/duckdb-error-index.mjs --search "btrfs sdb"   # ad-hoc DuckDB similarity (WASM startup ~7s)
