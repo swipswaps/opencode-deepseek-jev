@@ -13,6 +13,87 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
+## Where we are — 2026-12-24 (linked Evidence workspace, committed and restarted)
+
+> **Canonical starting point.** Latest durable handoff:
+> [`docs/HANDOFF-2026-12-24-closeout.md`](docs/HANDOFF-2026-12-24-closeout.md).
+> This section supersedes the 2026-12-22 snapshot below for current status;
+> older dated sections remain as history.
+
+### How we got here
+
+1. **Build the evidence stores (2026-12-18 to 2026-12-23).** The System and
+   Incident Evidence views were rebuilt on a DuckDB-WASM Extract, Transform,
+   Load (ETL) index (`data/observability/error-index.json`,
+   `data/observability/incident-timeline.json`) plus the Fedora 45 (F45)
+   storage helper. Explicit unavailable states replaced misleading zero
+   counts, and the close-out was recorded in commit `717e091`.
+2. **Close the browser gap (2026-12-24).** Real Google Chrome was installed
+   user-locally (Chrome for Testing 159.0.8154.112; the command is
+   `google-chrome`, not `chrome`) and the Playwright audit gained
+   `--channel`, `--executable-path`, and `--headed` (`scripts/audit-app-ux.py`).
+3. **Make Evidence interactive (2026-12-24).** Plan 0 + Plan A shipped:
+   origin gzip/Brotli + strong ETag/304 (`scripts/dashboard-http.mjs`),
+   URL-restorable Evidence filters, a focus+context timeline brush with
+   shared crosshair and data-table fallback, graph pan/zoom with layer
+   toggles and cross-highlight, a virtualised TanStack Table/Virtual cluster
+   grid (17 DOM rows for about 708 clusters), and the compact System
+   `/api/signals` card replacing the duplicate 1 MB index fetch. The reusable
+   gate is `scripts/commit-ready.sh`.
+4. **Harden and ship (2026-12-24).** The Vite development-server advisory
+   (GHSA-p4f5-76q4-ffq7) was fixed with the minimum patched release 8.3.7
+   (8.4.6 also audited clean but inflated the entry chunk; 8.3.7 preserves
+   chunking). Commits `cf986a3` and `8635a60` were pushed to
+   `origin/feat/rtk-oss`, and `./scripts/web-restart.sh` verified the served
+   revision and conditional-GET transport below.
+
+### Where we are
+
+- Branch `feat/rtk-oss` at `8635a60`, pushed; working tree clean at the time
+  of writing. The live dashboard serves this checkout (`served == HEAD`,
+  `stale=false`).
+- Incident Evidence is a linked workspace: brush a time window or click an
+  incident to filter clusters by overlap; click a graph node to filter by
+  entity; click a cluster row to highlight its entities in the graph and open
+  its verified/proposed runbooks with copy-steps and deep-link actions.
+- Transport is compressed and cacheable: `/api/incidents` measured
+  1,003,146 bytes identity, 97,284 bytes gzip, 46,726 bytes Brotli at restart
+  verification, with a strong ETag and `304` on `If-None-Match`. Cluster and
+  occurrence counts drift by a few on each hourly ETL rebuild; treat them as
+  bounds, not exact constants.
+- The blacklist guard reports PASS after restart (`scripts/guard-health.sh`).
+
+### How to use
+
+Open the app at `https://127.0.0.1:5099/app/` (authenticated). Useful views:
+`#overview` (cost/RUM glance), `#system` (host services, F45 mount controls,
+top error signatures), `#evidence` (linked incident workspace), `#activity`,
+`#sessions`, `#lineage`, and `#network`. Evidence state is in the URL hash
+after the view name, so a copied link restores range, entity, cluster,
+search, severity, noise, sort, and direction.
+
+Verify, build, audit, and print the suggested commit (never stages or
+pushes) with the reusable gate:
+
+```bash
+./scripts/commit-ready.sh --verify --with-ux
+./scripts/commit-ready.sh --suggest --message "feat(ux): link Evidence views, virtualise clusters, compress dashboard JSON"
+```
+
+Restart the dashboard after committing or changing server code. This ends
+active sessions, then run the bounded live probe (it reads the credential
+from the container environment and never prints it):
+
+```bash
+./scripts/web-restart.sh
+docker exec opencode-deepseek-web python3 /workspace/scripts/dashboard-api-probe.py
+bash scripts/app-ux-audit.sh --executable-path "$HOME/.local/bin/google-chrome" --views system,evidence --shots logs/ux-closeout/check
+```
+
+Commit and push only on explicit instruction, with the pre-commit hooks
+installed (`bash scripts/secret-leak-response.sh --install`). Rollback of a
+pushed unit is a `git revert` of its commit followed by a push, on request.
+
 ## Where we are — 2026-12-22 (Network hero)
 
 > **Canonical starting point.** Latest durable handoff:
