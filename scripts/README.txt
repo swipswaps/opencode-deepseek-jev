@@ -239,6 +239,14 @@ cost.sh
     count. Reads DEEPSEEK_API_KEY, never prints it. Host or container.
     --estimate IN OUT [REASONING].
 
+token-audit.py
+    Why is token use high? Read-only per-session attribution from the
+    opencode db: input vs cache-read, retained part bytes by kind/tool,
+    largest parts, always-listed skill-description overhead (incl. the
+    Obsidian subset), and RTK history totals. Exit 2 when the target
+    session exceeds CONTEXT_BUDGET (default 200000). --session ID,
+    --top N, --json, --self-test.
+
 dashboard.sh
     Read-only observability sidecar on http://127.0.0.1:5099 (DASH_PORT/
     DASH_HOST). Reads the DB read-only, no docker/external deps. Cost cards +

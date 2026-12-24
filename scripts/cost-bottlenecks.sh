@@ -109,7 +109,7 @@ main() {
          ORDER BY tokens_input DESC;"
     printf 'note: opencode/*-free models are deny-listed (models.policy.json);\n'
     printf 'see ./scripts/session-guard.sh for the per-session verdict + guidance.\n'
-    printf 'budget: %s input tokens (CONTEXT_BUDGET) · compaction auto+prune, tail_turns=20 (opencode.json)\n' "$CTX_BUDGET"
+    printf 'budget: %s input tokens (CONTEXT_BUDGET) · compaction auto+prune, tail_turns=5 (opencode.json); detail: ./scripts/token-audit.py\n' "$CTX_BUDGET"
     printf 'read: over budget → start a fresh session; long sessions re-send history every turn.\n'
     local latest=0 ho_level="ok"
     latest=$(sqlite3 "$DB" "SELECT COALESCE((SELECT tokens_input FROM session ORDER BY time_created DESC LIMIT 1),0);")

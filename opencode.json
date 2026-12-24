@@ -155,7 +155,7 @@
   "compaction": {
     "auto": true,
     "prune": true,
-    "tail_turns": 20
+    "tail_turns": 5
   },
   "mcp": {
     "servers": {

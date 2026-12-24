@@ -577,6 +577,17 @@ PY
         bad 'session-health.mjs present + node'
     fi
 
+    if [ -f "$REPO/scripts/token-audit.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/token-audit.py" --self-test > "$work/ta_st.txt" 2>&1; then
+            ok 'token-audit: self-test (budget verdicts + part attribution)'
+        else
+            bad 'token-audit: self-test (budget verdicts + part attribution)'
+            cat "$work/ta_st.txt"
+        fi
+    else
+        bad 'token-audit.py present'
+    fi
+
     if [ -f "$REPO/scripts/tunnel-link-probe.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/tunnel-link-probe.sh" --self-test > "$work/tlp_st.txt" 2>&1; then
             ok 'tunnel-link-probe: self-test (fixtures classify flap/churn/clean)'
