@@ -1,5 +1,9 @@
 # Handoff — opencode-deepseek-jev
 
+> **System/Evidence repair + Obsidian (PIN) 2026-12-23:** incident index rebuilt
+> and refreshed hourly; F45 helper/portal fixed; Obsidian installed. See
+> `docs/HANDOFF-2026-12-23-system-evidence.md`. Fedora 45 auto-mount stays an operator root step.
+
 > **RTK OSS + guard restart (PIN) 2026-12-23:** guarded RTK 1.4.0 is installed
 > on host and in the rebuilt container; `web-restart.sh` requires a fresh
 > guard-loaded marker. See `docs/HANDOFF-2026-12-23-rtk-oss.md`; six local
