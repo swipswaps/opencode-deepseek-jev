@@ -4,7 +4,7 @@
 
 Plain terms: the `:5099` dashboard's System and Incident Evidence pages passed their layout checks but were actually empty — the DuckDB incident index files were missing, the Fedora 45 storage helper was not installed, a harmless kernel line was shown as an error, and XFCE did not let `xdg-desktop-portal` activate. This pass rebuilt the index, fixed the classification and UI states, installed the helper and portal override, installed Obsidian from `github.com/obsidianmd`, and verified the populated pages.
 
-The code and docs are committed in `7c95dd1`; this handoff is the second commit. The Fedora 45 read-only auto-mount remains an operator root step by explicit choice. The computer-use pass against the live desktop is the next unit.
+The code and docs are committed in `7c95dd1`; this handoff is the second commit. A Cua Driver computer-use pass then verified both views in Firefox, the operator mounted Fedora 45 read-only through the UI, and the Obsidian vault and CLI were exercised. The Fedora 45 read-only auto-mount remains an operator root step by explicit choice.
 
 ## Answers checked
 
@@ -47,7 +47,7 @@ Measured 2026-12-23 Eastern Time (EST, UTC-05:00):
 Unresolved or operator-bound (remaining):
 
 1. **Fedora 45 auto-mount (0/2)**: the helper is now available and the Mount dialog/button works, but configuring read-only auto-mounts needs host root. Operator command: `sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount` (or enter the root password in the UI Mount dialog). Per instruction, this root step is left to the operator.
-2. **Obsidian CLI / vault**: `obsidian-cli` currently reports `Command line interface is not enabled. Please turn it on in Settings > General > Advanced.` Planned vault path for the computer-use pass: `/home/owner/Documents/ObsidianVault`. `ob login` must be run by the account owner in their own terminal. The desktop app needs the GPU flags already present in its launchers on this host.
+2. **Obsidian vault / CLI**: the vault `/home/owner/Documents/ObsidianVault` now exists and the Command line interface setting was enabled through the app's Settings > General > Advanced; the CLI socket is active and the vault contains the review notes. `ob login` must still be run by the account owner in their own terminal. The desktop app needs the GPU flags already present in its launchers on this host.
 3. **Old root-owned evidence log**: `/mnt/nvme/ws24-logs/kernel-capture-errors.log` still contains the benign `Preferred minimum I/O size` line because it is root-owned; readers/classification now filter it, so the UI no longer shows it. The old journal lines (pre-fix portal failures, pre-fix Obsidian crash-test coredumps) remain until the 4 h journal window rolls over.
 4. **Real Google Chrome is not installed** on this host; UX verification used bundled Chromium and the next pass will use the desktop browser through Cua Driver. Record the browser used with each screenshot.
 5. **Session-level preflight**: the current session is over the context budget and has one earlier guard block, so `preflight.sh` prints a session STOP. This is a harness/session condition, not a repo gate failure; rotate to a fresh session after reading this handoff.
@@ -66,9 +66,9 @@ What will fail if an assumption breaks:
 - If Obsidian is launched without the desktop entry's `--disable-gpu --disable-gpu-sandbox` flags on this host, the GPU process aborts with `GPU process isn't usable. Goodbye.`
 - If the platform provides no desktop/AT-SPI session (or Cua Driver fails to start), the computer-use pass is blocked; fall back to the repo's Playwright audit (`bash scripts/app-ux-audit.sh --views system,evidence`) and report the exact error.
 
-Next computer-use unit:
+Computer-use verification status:
 
-- Use the existing Cua Driver (`/home/owner/hermes-eval/home/.hermes/tools/cua-driver-0.76.3-linux-x64/cua-driver`) with the desktop X11 display to inspect `https://127.0.0.1:5099/app/#system` and `#evidence` in a real browser window (use a loopback-only auth proxy so the password is never printed or placed in a URL), exercise search/cluster selection/graph/timeline, open and cancel the F45 Mount dialog, and verify Obsidian launches. Create/use the vault path `/home/owner/Documents/ObsidianVault` and enable the Obsidian CLI toggle in Settings > General > Advanced. Capture screenshots/AT-SPI logs under `logs/ux-closeout/`. If computer use surfaces a defect, fix it, re-run the gates/tests, and commit/push the follow-up.
+- Completed with Cua Driver 0.76.3 as described in the "Computer-use pass" section below: `#system` and `#evidence` were inspected and exercised in Firefox, the Fedora 45 mounts were performed by the operator, and Obsidian launched with the vault and CLI enabled. No new application defect remained after the proxy `Host` fix.
 
 ## Rollback
 
@@ -80,9 +80,22 @@ Next computer-use unit:
 
 ## Next unit
 
-- **Objective:** close the computer-use verification for `:5099` `#system`/`#evidence` and the Obsidian vault/CLI toggle, and record evidence (screenshots, API JSON, ledger row).
-- **Deliverable:** Cua Driver-driven desktop review of both views, a created/opened vault at `/home/owner/Documents/ObsidianVault`, CLI toggle verified if possible, and any discovered defect fixed and pushed.
-- **Evidence:** `logs/ux-closeout/cua-2026-12-23/` screenshots plus the exact `cua-driver` call log; `/api/incidents`, `/api/incident-timeline`, `/api/f45/status`; `systemctl --user is-active xdg-desktop-portal.service`; `obsidian-cli help`; ledger row.
+- **Objective:** start a fresh session on this handoff; optionally run the operator root step for Fedora 45 auto-mount; continue the queue at `TUNNEL-1 LINK` if network work is wanted.
+- **Deliverable:** fresh-session orientation from this handoff and `HANDOFF.md`; operator runs `sudo python3 scripts/maintenance/f45-storage-helper.py --install-automount` only if automatic read-only mounts are desired.
+- **Evidence:** `python3 scripts/handoff-validate.py --check`; `./scripts/doc-budget.sh --fail`; live `/api/f45/status`; Cua Driver screenshots under `logs/ux-closeout/cua-2026-12-23/`.
+
+## Computer-use pass (2026-12-23 22:00-22:45 EST)
+
+Method: Cua Driver 0.76.3 at `/home/owner/hermes-eval/home/.hermes/tools/cua-driver-0.76.3-linux-x64/cua-driver` (`serve --no-overlay`), Firefox on X11 read through AT-SPI plus screenshots and OCR, and Obsidian 1.16.2 launched through the installed desktop entry. A temporary loopback-only proxy on `127.0.0.1:5098` read the dashboard credential locally and added the Basic Authorization header server-side, so the password was not placed in a URL, command argument, screenshot, or log; the proxy is stopped after the review.
+
+Measured in the real browser:
+
+- `#system`: shows `725 error signatures | 12,967 occurrences`; searching `duckdns` shows `80 of 725 actionable signatures match` and the solution "Recover DuckDNS updater after Wi-Fi/route outage"; the Fedora 45 card shows `mounted read-only` and `auto-mount 0/2`.
+- Fedora 45 mount: the Mount dialog opened and the operator entered the root password; the operator mounted both targets at `2026-12-23T22:00:04-0500` per `/mnt/nvme/ws24-logs/f45-storage-audit.log`. `/api/f45/status` returns HTTP 200 with `home` and `root` `mounted=true`, `read_only=true`, and `home.documents_present=true`. The first popup attempt returned `cross-origin mutation blocked` because the temporary proxy had rewritten `Host`; after preserving `Host`, an empty-password POST returned `400 {"ok":false,"error":"root password required"}`, proving same-origin passed. Auto-mount remains `0/2` and is left to the operator by instruction.
+- `#evidence`: shows `725 actionable clusters | 12,967 occurrences | 33 solutions`; a graph node click selected `USB root disk`; searching `flush-btrfs` filtered the cluster list and the selected detail showed `verified runbook` with the top fix beginning "Reduce memory/IO pressure".
+- Obsidian: vault `/home/owner/Documents/ObsidianVault` was created through the app; `Settings > General > Advanced > Command line interface` was toggled on, `/run/user/1000/.obsidian-cli.sock` exists, `obsidian-cli vaults` lists `ObsidianVault` and `test`, and `obsidian-cli vault=ObsidianVault files total` returned `3` after the review notes were written. Obsidian's Browse button opened the `xdg-desktop-portal-gtk` file chooser, proving the portal works end to end. `ob --version` returns `0.0.14`.
+- Evidence files (gitignored) in `logs/ux-closeout/cua-2026-12-23/`: `system-live.png` (sha256 `61eaa7dbb3e9...`), `system-live-2.png` (`9bead45f827c...`), `evidence-live.png` (`311a64ecdc73...`), `system-f45-mounted.png` (`f9ca8f65ecae...`), `evidence-search-flush-btrfs.png` (`d1b3b740aecf...`), `obsidian-vault-open.png` (`a991ae3a8563...`), `f45-status.json` (`a936cd92452c...`), `system.json` (`053699bd7829...`).
+- Transient journal noise from the pass (the portal-gtk parent-window warning from the Electron file chooser, one failed sudo auth before the successful mount, and dnfdragora-portal lines from the still-running pre-override tray process) will age out of the 4 h `system.json` window; the portal and F45 helper remain active.
 
 ## Caveats
 
