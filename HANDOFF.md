@@ -2,7 +2,9 @@
 
 > **System/Evidence repair + Obsidian (PIN) 2026-12-23:** incident index rebuilt
 > and refreshed hourly; F45 helper/portal fixed; Obsidian installed. See
-> `docs/HANDOFF-2026-12-23-system-evidence.md`. Fedora 45 auto-mount stays an operator root step.
+> `docs/HANDOFF-2026-12-23-system-evidence.md`. Fedora 45 auto-mount now configured+mounted (2026-12-24).
+
+> **Close-out re-verification (PIN) 2026-12-24:** H0 holds (audit 0 findings; API probe PASS); no new local defect. New `dashboard-api-probe.py` (`dcf0590`). See `docs/HANDOFF-2026-12-24-closeout.md` + vault note `System Evidence Closeout 2026-12-24` for the DB→vault→script reliance pattern (read summaries first; DB surgically, read-only).
 
 > **RTK OSS + guard restart (PIN) 2026-12-23:** guarded RTK 1.4.0 is installed
 > on host and in the rebuilt container; `web-restart.sh` requires a fresh
