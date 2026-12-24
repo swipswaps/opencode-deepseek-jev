@@ -24,6 +24,11 @@ Usage (host browser venv):
     ./scripts/browser-python.sh scripts/audit-app-ux.py
     ./scripts/browser-python.sh scripts/audit-app-ux.py --json --shots logs/ux-audit
     ./scripts/browser-python.sh scripts/audit-app-ux.py --views network,system
+    # Real Google Chrome (system install found via channel, or user-local
+    # Chrome for Testing build via --executable-path / CHROME_PATH):
+    ./scripts/browser-python.sh scripts/audit-app-ux.py --channel chrome
+    CHROME_PATH=$HOME/.local/bin/google-chrome \
+    ./scripts/browser-python.sh scripts/audit-app-ux.py --headed --views system,evidence
 
 Exit 0 = no findings, 1 = findings, 2 = cannot run.
 """
@@ -288,6 +293,14 @@ def main():
     ap.add_argument("--views", default="", help="comma-separated view ids")
     ap.add_argument("--shots", default="", help="directory for per-view desktop/mobile screenshots")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--channel", default=os.environ.get("APP_UX_CHANNEL", ""),
+                    help="Playwright channel (e.g. chrome for real Google Chrome); "
+                         "ignored when --executable-path is set")
+    ap.add_argument("--executable-path", default=os.environ.get("CHROME_PATH", ""),
+                    help="path to a Chromium/Chrome binary (e.g. user-local "
+                         "Chrome for Testing); wins over --channel")
+    ap.add_argument("--headed", action="store_true",
+                    help="launch headed (needs DISPLAY); use for a visible-browser pass")
     a = ap.parse_args()
     if a.shots:
         os.makedirs(a.shots, exist_ok=True)
@@ -299,10 +312,24 @@ def main():
         return 2
     views = [v.strip() for v in a.views.split(",") if v.strip()] or VIEWS
     creds = {"username": a.user, "password": a.password} if a.password else None
+    if a.headed and not os.environ.get("DISPLAY"):
+        print("FAIL: --headed needs DISPLAY set", file=sys.stderr)
+        return 2
+    launch = {"headless": not a.headed}
+    if a.executable_path:
+        launch["executable_path"] = a.executable_path
+        which = "executable=" + a.executable_path
+    elif a.channel:
+        launch["channel"] = a.channel
+        which = "channel=" + a.channel
+    else:
+        which = "bundled-chromium"
     results = {}
     allf = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(**launch)
+        print("browser: %s versions=%s headed=%s" % (which, browser.version, a.headed),
+              file=sys.stderr)
         try:
             for width, height, mode in ((1280, 900, "desktop"), (390, 844, "mobile")):
                 context = browser.new_context(

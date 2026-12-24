@@ -599,6 +599,39 @@ PY
         bad 'dashboard-api-probe.py present'
     fi
 
+    if [ -f "$REPO/scripts/dashboard-http.mjs" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" node "$REPO/scripts/dashboard-http.mjs" --self-test > "$work/dhttp_st.txt" 2>&1; then
+            ok 'dashboard-http: self-test (compression + ETag)'
+        else
+            bad 'dashboard-http: self-test (compression + ETag)'
+            cat "$work/dhttp_st.txt"
+        fi
+    else
+        bad 'dashboard-http.mjs present'
+    fi
+
+    if [ -f "$REPO/web/src/evidenceState.test.mjs" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" node --test "$REPO/web/src/evidenceState.test.mjs" > "$work/evst.txt" 2>&1; then
+            ok 'evidenceState: unit tests (URL state + cluster filters)'
+        else
+            bad 'evidenceState: unit tests (URL state + cluster filters)'
+            cat "$work/evst.txt"
+        fi
+    else
+        bad 'web/src/evidenceState.test.mjs present'
+    fi
+
+    if [ -f "$REPO/scripts/commit-ready.sh" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/commit-ready.sh" --self-test > "$work/cr_st.txt" 2>&1; then
+            ok 'commit-ready: self-test'
+        else
+            bad 'commit-ready: self-test'
+            cat "$work/cr_st.txt"
+        fi
+    else
+        bad 'scripts/commit-ready.sh present'
+    fi
+
     if [ -f "$REPO/scripts/tunnel-link-probe.sh" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/tunnel-link-probe.sh" --self-test > "$work/tlp_st.txt" 2>&1; then
             ok 'tunnel-link-probe: self-test (fixtures classify flap/churn/clean)'

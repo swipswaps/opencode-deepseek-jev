@@ -1,4 +1,4 @@
-export async function fetchJSON(path, ms = 12000, extra = {}) {
+function combinedSignal(ms, extra = {}) {
   const signals = [];
   if (extra.signal) signals.push(extra.signal);
   if (ms && typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
@@ -8,10 +8,32 @@ export async function fetchJSON(path, ms = 12000, extra = {}) {
   if (signals.length > 1 && typeof AbortSignal.any === "function") {
     signal = AbortSignal.any(signals);
   }
+  return signal;
+}
+
+export async function fetchJSON(path, ms = 12000, extra = {}) {
+  const signal = combinedSignal(ms, extra);
   const opts = { ...extra, ...(signal ? { signal } : {}) };
+  delete opts.ifNoneMatch;
   const res = await fetch(path, opts);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
+}
+
+// Conditional GET helper: sends If-None-Match when given and reports the
+// response ETag so pollers (useRemote) can reuse a 304 instead of re-parsing
+// a large unchanged JSON body.
+export async function fetchJSONWithMeta(path, ms = 12000, extra = {}) {
+  const signal = combinedSignal(ms, extra);
+  const headers = { ...(extra.headers || {}) };
+  if (extra.ifNoneMatch) headers["If-None-Match"] = extra.ifNoneMatch;
+  const opts = { ...extra, headers, ...(signal ? { signal } : {}) };
+  delete opts.ifNoneMatch;
+  const res = await fetch(path, opts);
+  const etag = res.headers.get("etag") || "";
+  if (res.status === 304) return { data: null, etag, status: 304, notModified: true };
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return { data: await res.json(), etag, status: res.status, notModified: false };
 }
 
 export function fmtUsd(n) {

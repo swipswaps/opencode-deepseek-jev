@@ -26,6 +26,7 @@ import { join as joinPath } from "node:path";
 import { Worker } from "node:worker_threads";
 import { healthReport, handoffAdvice, budgetRisks, applyLiveAdjudication, liveStatus } from "./session-health.mjs";
 import { annotateReport, modelLedger } from "./quirks.mjs";
+import { compressibleEncoding, compressBuffer, etagForBody, isNotModified } from "./dashboard-http.mjs";
 import { apiSignalsFresh as signalsFresh, apiPatternsFresh as patternsFresh, apiWordsFresh as wordsFresh, apiSemanticFresh as semanticFresh, apiTrendsFresh,
          apiSearchFresh as searchFresh, apiIntegrationsFresh as integrationsFresh, apiCostFresh as costFresh, apiActivityFresh as activityFresh,
          loadJsonCache, saveJsonCache } from "./query-lib.mjs";
@@ -4394,7 +4395,10 @@ function send(res, code, body, type) {
   const payload = isHtml
     ? String(body).replace(/<script\b/g, `<script nonce="${nonce}"`)
     : body;
-  res.writeHead(code, {
+  const payloadBuf = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload ?? ""), "utf8");
+  const req = res.req || res._req;
+  const reqHeaders = (req && req.headers) || {};
+  const baseHeaders = {
     ...CORS_HEADERS,
     "Content-Type": type,
     "Cache-Control": "no-store",
@@ -4403,8 +4407,33 @@ function send(res, code, body, type) {
       : "default-src 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-  });
-  res.end(payload);
+  };
+  // Compression + conditional GET for large JSON/text bodies (HTML keeps its
+  // per-response nonce, so it is never compressed or given a stable ETag).
+  const etag = !isHtml && code === 200 && payloadBuf.length ? etagForBody(payloadBuf) : "";
+  if (etag && isNotModified(reqHeaders["if-none-match"], etag)) {
+    res.writeHead(304, { ...baseHeaders, ETag: etag, "Content-Length": "0" });
+    res.end();
+    return;
+  }
+  const headers = { ...baseHeaders };
+  let out = payload;
+  if (etag) headers.ETag = etag;
+  const encoding = etag
+    ? compressibleEncoding({
+        contentType: type,
+        bodyLength: payloadBuf.length,
+        acceptEncoding: reqHeaders["accept-encoding"],
+      })
+    : null;
+  if (encoding) {
+    out = compressBuffer(payloadBuf, encoding);
+    headers["Content-Encoding"] = encoding;
+    headers.Vary = "Accept-Encoding";
+  }
+  headers["Content-Length"] = String(Buffer.isBuffer(out) ? out.length : Buffer.byteLength(String(out)));
+  res.writeHead(code, headers);
+  res.end(out);
 }
 
 const SSE_CLIENTS = new Set();

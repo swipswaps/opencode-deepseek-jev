@@ -256,6 +256,19 @@ dashboard-api-probe.py
     rendered-DOM checks stay in app-ux-audit.sh). Exit 2 on any failure;
     a stale served-rev label is printed, not fatal. --self-test offline.
 
+dashboard-http.mjs
+    Compression + ETag helpers for dashboard.mjs (gzip/Brotli negotiation,
+    SHA-256 strong ETags, If-None-Match checks, size-gated JSON/text
+    compression). Pure node:crypto/node:zlib, no server start.
+    Self-test: node scripts/dashboard-http.mjs --self-test.
+
+commit-ready.sh
+    Reusable before-commit verifier and suggested-commit printer.
+    Dry-run by default; never stages, commits, or pushes.
+    ./scripts/commit-ready.sh --verify --with-ux
+    ./scripts/commit-ready.sh --suggest --message "feat: ..."
+    ./scripts/commit-ready.sh --self-test.
+
 dashboard.sh
     Read-only observability sidecar on http://127.0.0.1:5099 (DASH_PORT/
     DASH_HOST). Reads the DB read-only, no docker/external deps. Cost cards +

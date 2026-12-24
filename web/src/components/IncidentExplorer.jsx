@@ -10,13 +10,29 @@ import {
   Chip,
   FormControlLabel,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
   TextField,
   Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { useD3 } from "../d3Loader.js";
 import { copyText, dateStr, fmtInt } from "../lib.js";
+import {
+  clusterMatches,
+  clusterTimeRange,
+  facetCounts,
+  parseEvidenceHash,
+  serializeEvidenceState,
+  sortClusters,
+} from "../evidenceState.js";
+import IncidentClusterTable from "./IncidentClusterTable.jsx";
 import RemediationPanel from "./RemediationPanel.jsx";
+import TimeRangeControl from "./TimeRangeControl.jsx";
 
 const LAYERS = ["hardware", "kernel", "settings", "runtime", "symptoms"];
 const LAYER_COLORS = {
@@ -39,17 +55,23 @@ function shortText(text, n = 24) {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
-function EvidenceGraph({ graph, selectedNode, onSelectNode }) {
+function EvidenceGraph({ graph, selectedNode, onSelectNode, highlightIds, queryTerms, hiddenLayers }) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
+  const zoomRef = useRef(null);
   const { d3 } = useD3();
   const theme = useTheme();
+  const resetZoom = useCallback(() => {
+    if (!d3 || !svgRef.current || !zoomRef.current) return;
+    d3.select(svgRef.current).transition().duration(250).call(zoomRef.current.transform, d3.zoomIdentity);
+  }, [d3]);
   useEffect(() => {
     const wrap = wrapRef.current;
     const svgEl = svgRef.current;
     if (!d3 || !wrap || !svgEl || !graph) return;
-    const nodes = graph.nodes || [];
+    const nodes = (graph.nodes || []).filter((n) => !(hiddenLayers || []).includes(n.layer));
     const edges = graph.edges || [];
+    const visibleIds = new Set(nodes.map((n) => n.id));
     const layers = LAYERS.filter((l) => nodes.some((n) => n.layer === l))
       .concat([...new Set(nodes.map((n) => n.layer))].filter((l) => !LAYERS.includes(l)));
     if (!layers.length) return;
@@ -70,17 +92,26 @@ function EvidenceGraph({ graph, selectedNode, onSelectNode }) {
     svg.selectAll("*").remove();
     svg.attr("viewBox", `0 0 ${width} ${height}`).attr("width", width).attr("height", height)
       .attr("role", "img").attr("aria-label", "Hardware, settings, services and symptom evidence graph");
+    const root = svg.append("g").attr("class", "evidence-root");
+    const zoom = d3.zoom().scaleExtent([0.5, 3]).on("zoom", (ev) => root.attr("transform", ev.transform));
+    svg.call(zoom);
+    svg.on("dblclick.zoom", null);
+    zoomRef.current = zoom;
+    const highlightSet = new Set(highlightIds || []);
+    if (selectedNode) highlightSet.add(selectedNode);
+    const terms = (queryTerms || []).map((t) => String(t).toLowerCase()).filter(Boolean);
     const pos = new Map();
     layers.forEach((layer, li) => {
       const x = li * colW + 11;
-      svg.append("rect").attr("x", li * colW).attr("y", 0).attr("width", colW - 2).attr("height", height)
+      root.append("rect").attr("x", li * colW).attr("y", 0).attr("width", colW - 2).attr("height", height)
         .attr("fill", LAYER_COLORS[layer] || theme.palette.text.secondary).attr("fill-opacity", 0.035);
-      svg.append("text").attr("x", x + 2).attr("y", 20).attr("font-size", 11).attr("font-weight", 700)
+      root.append("text").attr("x", x + 2).attr("y", 20).attr("font-size", 11).attr("font-weight", 700)
         .attr("fill", LAYER_COLORS[layer] || theme.palette.text.primary)
         .text(`${layer.toUpperCase()} (${byLayer[layer].length})`);
       byLayer[layer].forEach((n, ri) => pos.set(n.id, { x, y: top + ri * rowH, w: nodeW, h: nodeH, n }));
     });
     for (const e of edges) {
+      if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) continue;
       const a = pos.get(e.from);
       const b = pos.get(e.to);
       if (!a || !b) continue;
@@ -89,22 +120,29 @@ function EvidenceGraph({ graph, selectedNode, onSelectNode }) {
       const x2 = b.x + b.w / 2;
       const y2 = b.y + b.h / 2;
       const mx = (x1 + x2) / 2;
-      const related = selectedNode && (e.from === selectedNode || e.to === selectedNode);
-      svg.append("path")
+      const incidentToSelection = selectedNode && (e.from === selectedNode || e.to === selectedNode);
+      const withinHighlight = !selectedNode && highlightSet.size > 0 && highlightSet.has(e.from) && highlightSet.has(e.to);
+      const related = Boolean(incidentToSelection || withinHighlight);
+      const hasHighlight = Boolean(selectedNode || highlightSet.size);
+      root.append("path")
         .attr("d", `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`)
         .attr("fill", "none")
         .attr("stroke", e.inferred ? theme.palette.warning.main : theme.palette.text.secondary)
         .attr("stroke-width", related ? 2.2 : 1)
         .attr("stroke-dasharray", e.inferred ? "4 4" : "0")
-        .attr("stroke-opacity", selectedNode ? (related ? 0.95 : 0.16) : 0.38);
+        .attr("stroke-opacity", hasHighlight ? (related ? 0.95 : 0.16) : 0.38);
     }
     for (const p of pos.values()) {
       const n = p.n;
       const selected = n.id === selectedNode;
-      const g = svg.append("g")
+      const highlighted = highlightSet.has(n.id);
+      const hay = `${n.label || ""} ${n.detail || ""} ${n.layer || ""} ${n.id || ""}`.toLowerCase();
+      const matchesQuery = !terms.length || terms.every((t) => hay.includes(t));
+      const g = root.append("g")
         .attr("class", "evidence-node")
         .attr("data-id", n.id)
         .attr("tabindex", 0)
+        .attr("opacity", matchesQuery ? 1 : 0.35)
         .attr("role", "button")
         .attr("aria-label", `${n.label} (${n.layer}): ${n.detail}`)
         .style("cursor", "pointer");
@@ -112,8 +150,8 @@ function EvidenceGraph({ graph, selectedNode, onSelectNode }) {
       g.append("rect")
         .attr("x", p.x).attr("y", p.y).attr("width", p.w).attr("height", p.h).attr("rx", 6)
         .attr("fill", theme.palette.background.paper)
-        .attr("stroke", selected ? theme.palette.primary.main : (LAYER_COLORS[n.layer] || theme.palette.divider))
-        .attr("stroke-width", selected ? 2.5 : 1);
+        .attr("stroke", selected || highlighted ? theme.palette.primary.main : (LAYER_COLORS[n.layer] || theme.palette.divider))
+        .attr("stroke-width", selected ? 2.5 : highlighted ? 2 : 1);
       g.append("text").attr("x", p.x + 8).attr("y", p.y + 17).attr("font-size", 11).attr("font-weight", 700)
         .attr("fill", theme.palette.text.primary).text(shortText(n.label, 22));
       g.append("text").attr("x", p.x + 8).attr("y", p.y + 32).attr("font-size", 9.5)
@@ -124,29 +162,40 @@ function EvidenceGraph({ graph, selectedNode, onSelectNode }) {
           if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onSelectNode(n.id); }
         });
     }
-  }, [d3, graph, selectedNode, onSelectNode, theme]);
+  }, [d3, graph, selectedNode, onSelectNode, theme, highlightIds, queryTerms, hiddenLayers]);
   return (
-    <Box ref={wrapRef} sx={{ overflowX: "auto", width: "100%" }}>
+    <Box ref={wrapRef} sx={{ overflowX: "auto", width: "100%", position: "relative" }}>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={resetZoom}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 2, minHeight: 44, bgcolor: "background.paper" }}
+      >
+        Reset view
+      </Button>
       <svg ref={svgRef} className="evidence-graph" style={{ display: "block", minHeight: 220 }} />
     </Box>
   );
 }
 
-function TimelineChart({ timeline, rangeHours, selectedIncident, onSelectIncident, selectedChange, onSelectChange }) {
+function TimelineChart({ timeline, rangeHours, win, onWindowChange, selectedIncident, onSelectIncident, selectedChange, onSelectChange }) {
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
+  const tipRef = useRef(null);
   const { d3 } = useD3();
   const theme = useTheme();
   useEffect(() => {
     const wrap = wrapRef.current;
     const svgEl = svgRef.current;
     if (!d3 || !wrap || !svgEl || !timeline || !Array.isArray(timeline.samples)) return;
-    const all = timeline.samples;
+    const all = [...timeline.samples].sort((a, b) => Number(a.t) - Number(b.t));
     if (!all.length) return;
     const maxT = d3.max(all, (d) => Number(d.t)) || Date.now();
     const minT = d3.min(all, (d) => Number(d.t)) || maxT;
-    const endT = maxT;
-    const startT = rangeHours > 0 ? Math.max(minT, endT - rangeHours * 3600 * 1000) : minT;
+    const endT = win?.to ? Math.min(maxT, Number(win.to)) : maxT;
+    const startT = win?.from
+      ? Math.max(minT, Number(win.from))
+      : (rangeHours > 0 ? Math.max(minT, endT - rangeHours * 3600 * 1000) : minT);
     const samples = all.filter((d) => d.t >= startT && d.t <= endT);
     const incidents = (timeline.incidents || []).filter((i) => i.end >= startT && i.start <= endT);
     const changes = (timeline.config_changes || []).filter((c) => c.t >= startT && c.t <= endT);
@@ -154,15 +203,22 @@ function TimelineChart({ timeline, rangeHours, selectedIncident, onSelectInciden
     const left = 86;
     const right = 18;
     const top = 18;
+    const ctxH = 44;
+    const ctxY = top;
+    const lanesTop = top + ctxH + 14;
     const laneH = 46;
     const plotW = Math.max(120, width - left - right);
     const plotH = LANES.length * laneH;
-    const height = top + plotH + 30;
+    const height = lanesTop + plotH + 30;
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
     svg.attr("viewBox", `0 0 ${width} ${height}`).attr("width", width).attr("height", height)
       .attr("role", "img").attr("aria-label", "Incident swimlane timeline of IO, D-state, load, memory, swap, events and config changes");
     const x = d3.scaleUtc().domain([new Date(startT), new Date(Math.max(endT, startT + 1000))]).range([left, left + plotW]);
+    // Pointer overlay sits below incident/change hit targets.
+    const overlay = svg.append("rect")
+      .attr("x", left).attr("y", lanesTop).attr("width", plotW).attr("height", plotH)
+      .attr("fill", "transparent").style("cursor", "crosshair");
     // Incident spans behind lanes.
     incidents.forEach((inc) => {
       const x0 = x(new Date(Math.max(inc.start, startT)));
@@ -171,7 +227,7 @@ function TimelineChart({ timeline, rangeHours, selectedIncident, onSelectInciden
       const g = svg.append("g").attr("class", "timeline-incident").attr("tabindex", 0).attr("role", "button")
         .attr("aria-label", `Incident: ${inc.title}. ${inc.summary}`).style("cursor", "pointer");
       g.append("title").text(`${inc.title}\n${inc.summary}`);
-      g.append("rect").attr("x", x0).attr("y", top).attr("width", Math.max(2, x1 - x0)).attr("height", plotH)
+      g.append("rect").attr("x", x0).attr("y", lanesTop).attr("width", Math.max(2, x1 - x0)).attr("height", plotH)
         .attr("fill", selectedIncident === inc.id ? "#ff7b72" : "#ffa657")
         .attr("fill-opacity", selectedIncident === inc.id ? 0.22 : 0.10)
         .attr("stroke", selectedIncident === inc.id ? "#ff7b72" : "none").attr("stroke-width", 1);
@@ -179,7 +235,7 @@ function TimelineChart({ timeline, rangeHours, selectedIncident, onSelectInciden
         .on("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onSelectIncident(inc.id); } });
     });
     LANES.forEach((lane, li) => {
-      const yTop = top + li * laneH;
+      const yTop = lanesTop + li * laneH;
       const base = yTop + laneH - 12;
       const vals = samples.map((d) => Number(d[lane.key]) || 0);
       const maxV = Math.max(lane.max, d3.max(vals) || 0);
@@ -208,21 +264,157 @@ function TimelineChart({ timeline, rangeHours, selectedIncident, onSelectInciden
       const g = svg.append("g").attr("class", "timeline-change").attr("tabindex", 0).attr("role", "button")
         .attr("aria-label", `Config change: ${c.title}`).style("cursor", "pointer");
       g.append("title").text(`${dateStr(c.t)} · ${c.title}`);
-      g.append("line").attr("x1", cx).attr("x2", cx).attr("y1", top).attr("y2", top + plotH)
+      g.append("line").attr("x1", cx).attr("x2", cx).attr("y1", lanesTop).attr("y2", lanesTop + plotH)
         .attr("stroke", "#ffa657").attr("stroke-width", selectedChange === c.t ? 2.2 : 1).attr("stroke-dasharray", "3 3");
-      g.append("circle").attr("cx", cx).attr("cy", top + 5).attr("r", selectedChange === c.t ? 4.5 : 3)
+      g.append("circle").attr("cx", cx).attr("cy", lanesTop + 5).attr("r", selectedChange === c.t ? 4.5 : 3)
         .attr("fill", "#ffa657");
       g.on("click", () => onSelectChange(c))
         .on("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onSelectChange(c); } });
     }
+    const spanHours = Math.max(0, (endT - startT) / 3600000);
     const axis = d3.axisBottom(x).ticks(width < 560 ? 4 : 7)
-      .tickFormat(d3.timeFormat(rangeHours > 0 && rangeHours <= 48 ? "%H:%M" : "%b %d")).tickSizeOuter(0);
-    svg.append("g").attr("transform", `translate(0,${top + plotH + 2})`).call(axis)
+      .tickFormat(d3.timeFormat(spanHours > 0 && spanHours <= 48 ? "%H:%M" : "%b %d")).tickSizeOuter(0);
+    svg.append("g").attr("transform", `translate(0,${lanesTop + plotH + 2})`).call(axis)
       .attr("color", theme.palette.text.secondary);
-  }, [d3, timeline, rangeHours, selectedIncident, onSelectIncident, selectedChange, onSelectChange, theme]);
+
+    // Focus+context brush: a compact strip over the full span drives the
+    // detail window. Programmatic moves from props are recognised by the
+    // equal-window guard so they do not feed back into React state.
+    const xAll = d3.scaleUtc().domain([new Date(minT), new Date(Math.max(maxT, minT + 1000))]).range([left, left + plotW]);
+    const stride = Math.max(1, Math.ceil(all.length / 400));
+    const ctxSamples = all.filter((_, i) => i % stride === 0 || i === all.length - 1);
+    svg.append("text").attr("x", 6).attr("y", ctxY + 20).attr("font-size", 10).attr("fill", theme.palette.text.secondary)
+      .attr("font-weight", 600).text("CONTEXT");
+    const ctxYScale = d3.scaleLinear().domain([0, Math.max(100, d3.max(all, (d) => Number(d.io_full) || 0))]).range([ctxY + ctxH - 4, ctxY + 6]);
+    const ctxArea = d3.area().x((d) => xAll(new Date(d.t))).y0(ctxY + ctxH - 4).y1((d) => ctxYScale(Number(d.io_full) || 0)).curve(d3.curveMonotoneX);
+    svg.append("path").datum(ctxSamples).attr("d", ctxArea)
+      .attr("fill", theme.palette.text.secondary).attr("fill-opacity", 0.18).attr("stroke", "none");
+    svg.append("rect").attr("x", left).attr("y", ctxY).attr("width", plotW).attr("height", ctxH)
+      .attr("fill", "none").attr("stroke", theme.palette.divider);
+    const brush = d3.brushX()
+      .extent([[left, ctxY], [left + plotW, ctxY + ctxH]])
+      .on("end", (ev) => {
+        if (!onWindowChange) return;
+        if (!ev.selection) {
+          if (win?.from || win?.to) onWindowChange({ from: 0, to: 0 });
+          return;
+        }
+        const [bx0, bx1] = ev.selection;
+        const from = Math.round(xAll.invert(bx0).getTime());
+        const to = Math.round(xAll.invert(bx1).getTime());
+        if (from === Number(win?.from || 0) && to === Number(win?.to || 0)) return;
+        onWindowChange({ from, to });
+      });
+    const brushG = svg.append("g").attr("class", "timeline-brush").attr("aria-label", "Drag to select a time window").call(brush);
+    if (win?.from || win?.to) {
+      const b0 = xAll(new Date(Math.max(minT, Number(win.from || minT))));
+      const b1 = xAll(new Date(Math.min(maxT, Number(win.to || maxT))));
+      brushG.call(brush.move, [b0, b1]);
+    }
+
+    // Crosshair with click-to-stick: DOM-only updates (no React state) keep
+    // pointer movement within one frame of paint work.
+    const tip = tipRef.current;
+    const cross = svg.append("g").attr("class", "timeline-crosshair").attr("opacity", 0);
+    const crossLine = cross.append("line").attr("y1", lanesTop).attr("y2", lanesTop + plotH)
+      .attr("stroke", theme.palette.primary.main).attr("stroke-width", 1);
+    let pinned = null;
+    const showSample = (sample, clientX) => {
+      const cx = x(new Date(sample.t));
+      cross.attr("opacity", 1);
+      crossLine.attr("x1", cx).attr("x2", cx);
+      if (tip) {
+        const wrapW = wrap.clientWidth || width;
+        const leftPx = Math.max(8, Math.min(clientX - wrap.getBoundingClientRect().left + 14, Math.max(8, wrapW - 210)));
+        tip.style.display = "block";
+        tip.style.left = leftPx + "px";
+        tip.textContent =
+          `${dateStr(sample.t)} · IO ${Number(sample.io_full || 0).toFixed(1)}% · D ${sample.dstate ?? 0} · load ${Number(sample.load1 || 0).toFixed(2)} · free ${Number(sample.mem_gb || 0).toFixed(2)}GB · swap ${Number(sample.swap_gb || 0).toFixed(2)}GB · io_stall ${sample.io_stall ?? 0} · wifi_down ${sample.wifi_down ?? 0}`;
+      }
+    };
+    const hideSample = () => {
+      if (pinned) return;
+      cross.attr("opacity", 0);
+      if (tip) tip.style.display = "none";
+    };
+    overlay
+      .on("pointermove", (ev) => {
+        const [mx] = d3.pointer(ev);
+        const when = x.invert(mx).getTime();
+        const idx = d3.bisectLeft(samples, when, (d) => Number(d.t));
+        const candidates = [samples[Math.max(0, idx - 1)], samples[Math.min(samples.length - 1, idx)]].filter(Boolean);
+        if (!candidates.length) return;
+        const nearest = candidates.reduce((best, d) => (Math.abs(Number(d.t) - when) < Math.abs(Number(best.t) - when) ? d : best), candidates[0]);
+        showSample(pinned || nearest, ev.clientX);
+      })
+      .on("pointerleave", hideSample)
+      .on("click", (ev) => {
+        const [mx] = d3.pointer(ev);
+        const when = x.invert(mx).getTime();
+        const idx = d3.bisectLeft(samples, when, (d) => Number(d.t));
+        const candidates = [samples[Math.max(0, idx - 1)], samples[Math.min(samples.length - 1, idx)]].filter(Boolean);
+        if (!candidates.length) return;
+        const nearest = candidates.reduce((best, d) => (Math.abs(Number(d.t) - when) < Math.abs(Number(best.t) - when) ? d : best), candidates[0]);
+        pinned = pinned && Number(pinned.t) === Number(nearest.t) ? null : nearest;
+        if (!pinned) hideSample();
+        else showSample(pinned, ev.clientX);
+      });
+    if (tip) tip.style.display = "none";
+  }, [d3, timeline, rangeHours, win, onWindowChange, selectedIncident, onSelectIncident, selectedChange, onSelectChange, theme]);
   return (
-    <Box ref={wrapRef} sx={{ overflowX: "auto", width: "100%" }}>
+    <Box ref={wrapRef} sx={{ overflowX: "auto", width: "100%", position: "relative" }}>
       <svg ref={svgRef} className="incident-timeline-chart" style={{ display: "block", minHeight: 220 }} />
+      <Box
+        ref={tipRef}
+        aria-live="polite"
+        sx={{
+          display: "none", position: "absolute", top: 8, maxWidth: 320, px: 1, py: 0.75, borderRadius: 1,
+          bgcolor: "background.paper", border: "1px solid", borderColor: "divider", fontSize: 11,
+          pointerEvents: "none", zIndex: 3, boxShadow: 2,
+        }}
+      />
+    </Box>
+  );
+}
+
+function TimelineDataTable({ timeline, win }) {
+  const all = [...(timeline?.samples || [])].sort((a, b) => Number(a.t) - Number(b.t));
+  const rows = (win?.from || win?.to)
+    ? all.filter((d) => (!win.from || Number(d.t) >= Number(win.from)) && (!win.to || Number(d.t) <= Number(win.to)))
+    : all;
+  const step = Math.max(1, Math.ceil(rows.length / 40));
+  const shown = rows.filter((_, i) => i % step === 0);
+  if (!rows.length) return null;
+  return (
+    <Box component="details" sx={{ mt: 1 }}>
+      <Box component="summary" sx={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center" }}>
+        <Typography variant="caption" color="primary">Show timeline data table ({fmtInt(rows.length)} buckets{step > 1 ? `, sampled every ${step}` : ""})</Typography>
+      </Box>
+      <TableContainer sx={{ maxHeight: 300, overflow: "auto", border: "1px solid", borderColor: "divider", borderRadius: 1, mt: 0.5 }}>
+        <Table size="small" aria-label="Incident timeline samples">
+          <TableHead>
+            <TableRow>
+              <TableCell>Time</TableCell><TableCell align="right">IO full %</TableCell><TableCell align="right">D-state</TableCell>
+              <TableCell align="right">load1</TableCell><TableCell align="right">free mem GB</TableCell><TableCell align="right">swap GB</TableCell>
+              <TableCell align="right">io_stall</TableCell><TableCell align="right">wifi_down</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {shown.map((d) => (
+              <TableRow key={d.t}>
+                <TableCell>{dateStr(d.t)}</TableCell>
+                <TableCell align="right">{Number(d.io_full || 0).toFixed(1)}</TableCell>
+                <TableCell align="right">{d.dstate ?? 0}</TableCell>
+                <TableCell align="right">{Number(d.load1 || 0).toFixed(2)}</TableCell>
+                <TableCell align="right">{Number(d.mem_gb || 0).toFixed(2)}</TableCell>
+                <TableCell align="right">{Number(d.swap_gb || 0).toFixed(2)}</TableCell>
+                <TableCell align="right">{d.io_stall ?? 0}</TableCell>
+                <TableCell align="right">{d.wifi_down ?? 0}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
     </Box>
   );
 }
@@ -231,13 +423,48 @@ export default function IncidentExplorer() {
   const [index, setIndex] = useState(null);
   const [timeline, setTimeline] = useState(null);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
-  const [showNoise, setShowNoise] = useState(false);
+  const initialEv = () => parseEvidenceHash(typeof window !== "undefined" ? window.location.hash : "");
+  const [query, setQuery] = useState(() => initialEv().q);
+  const [showNoise, setShowNoise] = useState(() => initialEv().noise);
+  const [sev, setSev] = useState(() => initialEv().sev);
+  const [sort, setSort] = useState(() => initialEv().sort);
+  const [dir, setDir] = useState(() => initialEv().dir);
+  const [win, setWin] = useState(() => { const s = initialEv(); return { from: s.from, to: s.to }; });
   const [rangeHours, setRangeHours] = useState(48);
-  const [selectedNode, setSelectedNode] = useState("");
-  const [selectedIncident, setSelectedIncident] = useState("");
+  const [selectedNode, setSelectedNode] = useState(() => initialEv().entity);
+  const [selectedIncident, setSelectedIncident] = useState(() => initialEv().incident);
   const [selectedChange, setSelectedChange] = useState(null);
-  const [selectedClusterId, setSelectedClusterId] = useState("");
+  const [selectedClusterId, setSelectedClusterId] = useState(() => initialEv().cluster);
+  const [hiddenLayers, setHiddenLayers] = useState([]);
+  const lastWrittenHash = useRef("");
+
+  useEffect(() => {
+    const qs = serializeEvidenceState({
+      from: win.from, to: win.to, entity: selectedNode, cluster: selectedClusterId,
+      incident: selectedIncident, q: query, sev, noise: showNoise, sort, dir,
+    });
+    const hash = "#evidence" + (qs ? `?${qs}` : "");
+    lastWrittenHash.current = hash;
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+  }, [win, selectedNode, selectedClusterId, selectedIncident, query, sev, showNoise, sort, dir]);
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash === lastWrittenHash.current) return;
+      const s = parseEvidenceHash(window.location.hash);
+      setWin({ from: s.from, to: s.to });
+      setSelectedNode(s.entity);
+      setSelectedClusterId(s.cluster);
+      setSelectedIncident(s.incident);
+      setQuery(s.q);
+      setSev(s.sev);
+      setShowNoise(s.noise);
+      setSort(s.sort);
+      setDir(s.dir);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -264,21 +491,45 @@ export default function IncidentExplorer() {
   const incidents = Array.isArray(index?.incidents) ? index.incidents : [];
   const changes = Array.isArray(timeline?.config_changes) ? timeline.config_changes : [];
   const terms = useMemo(() => query.toLowerCase().split(/\s+/).filter(Boolean), [query]);
-  const filtered = useMemo(() => clusters.filter((c) => {
-    if (c.noise && !showNoise) return false;
-    if (selectedNode && !(c.entities || []).includes(selectedNode)) return false;
-    if (!terms.length) return true;
-    const hay = [c.signature, ...(c.entities || []), ...(c.solutions || []).map((s) => `${s.title} ${s.root_cause} ${s.id}`)].join(" ").toLowerCase();
-    return terms.every((t) => hay.includes(t));
-  }), [clusters, showNoise, selectedNode, terms]);
+  const baseRows = useMemo(() => clusters.filter((c) => clusterMatches(c, {
+    q: query, sev: "all", noise: showNoise, entity: selectedNode, from: win.from, to: win.to,
+  })), [clusters, query, showNoise, selectedNode, win]);
+  const facets = useMemo(() => facetCounts(baseRows), [baseRows]);
+  const filtered = useMemo(() => sortClusters(
+    baseRows.filter((c) => sev === "all" || String(c.severity || "").toLowerCase() === sev),
+    sort, dir,
+  ), [baseRows, sev, sort, dir]);
   const selectedCluster = clusters.find((c) => c.signature_hash === selectedClusterId) || filtered[0] || null;
   const selectedNodeObj = nodes.find((n) => n.id === selectedNode) || null;
   const selectedIncidentObj = incidents.find((i) => i.id === selectedIncident) || null;
   const selectedChangeObj = selectedChange || null;
+  const highlightIds = useMemo(
+    () => (selectedNode ? [selectedNode] : (selectedCluster?.entities || [])),
+    [selectedNode, selectedCluster],
+  );
 
   const onSelectCluster = useCallback((id) => setSelectedClusterId(id), []);
   const handleNode = useCallback((id) => setSelectedNode((prev) => (prev === id ? "" : id)), []);
-  const handleIncident = useCallback((id) => setSelectedIncident((prev) => (prev === id ? "" : id)), []);
+  const handleIncident = (id) => {
+    if (selectedIncident === id) {
+      setSelectedIncident("");
+      setWin({ from: 0, to: 0 });
+      return;
+    }
+    setSelectedIncident(id);
+    const inc = incidents.find((i) => i.id === id);
+    if (inc) setWin({ from: Number(inc.start) || 0, to: Number(inc.end) || 0 });
+  };
+  const patchClusterState = useCallback((patch) => {
+    if (patch.q !== undefined) setQuery(patch.q);
+    if (patch.sev !== undefined) setSev(patch.sev);
+    if (patch.noise !== undefined) setShowNoise(Boolean(patch.noise));
+    if (patch.sort !== undefined) setSort(patch.sort);
+    if (patch.dir !== undefined) setDir(patch.dir);
+  }, []);
+  const onWindowChange = useCallback((next) => setWin({ from: Number(next?.from || 0), to: Number(next?.to || 0) }), []);
+  const onPresetRange = useCallback((h) => { setRangeHours(h); setWin({ from: 0, to: 0 }); }, []);
+  const onResetBrush = useCallback(() => { setWin({ from: 0, to: 0 }); setRangeHours(48); }, []);
 
   if (error && !index) return <Alert severity="error">Unable to load incident evidence: {error}</Alert>;
   if (!index) return <Typography color="text.secondary">Loading incident evidence…</Typography>;
@@ -331,10 +582,29 @@ export default function IncidentExplorer() {
           <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 0.75 }}>
             <Typography component="h2" variant="h6">Hardware, settings & service evidence graph</Typography>
             <Typography variant="caption" color="text.secondary">
-              solid = explicit config/topology · dashed = inferred · click node to filter clusters
+              solid = explicit config/topology · dashed = inferred · drag to pan, scroll to zoom · click node to filter clusters
             </Typography>
           </Stack>
-          <EvidenceGraph graph={index.graph} selectedNode={selectedNode} onSelectNode={handleNode} />
+          <Stack direction="row" spacing={0.5} useFlexGap sx={{ mb: 0.75, flexWrap: "wrap" }} aria-label="Graph layers">
+            {LAYERS.map((layer) => {
+              const hidden = hiddenLayers.includes(layer);
+              return (
+                <Chip
+                  key={layer}
+                  size="small"
+                  clickable
+                  color={hidden ? "default" : "primary"}
+                  variant={hidden ? "outlined" : "filled"}
+                  aria-pressed={!hidden}
+                  label={`${layer}${hidden ? " hidden" : ""}`}
+                  onClick={() => setHiddenLayers((prev) => (prev.includes(layer) ? prev.filter((l) => l !== layer) : [...prev, layer]))}
+                  sx={{ minHeight: 44 }}
+                />
+              );
+            })}
+          </Stack>
+          <EvidenceGraph graph={index.graph} selectedNode={selectedNode} onSelectNode={handleNode}
+            highlightIds={highlightIds} queryTerms={terms} hiddenLayers={hiddenLayers} />
           {selectedNodeObj && (
             <Alert severity="info" sx={{ mt: 1 }} onClose={() => setSelectedNode("")}>
               <strong>Selected entity {selectedNodeObj.label}:</strong> {selectedNodeObj.detail}
@@ -346,14 +616,16 @@ export default function IncidentExplorer() {
 
       <Card variant="outlined" sx={{ mb: 2 }}>
         <CardContent>
-          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", sm: "center" }} spacing={1} sx={{ mb: 0.5 }}>
+          <Stack spacing={1} sx={{ mb: 0.75 }}>
             <Typography component="h2" variant="h6">Stall / blocker / config-change timeline</Typography>
-            <Stack direction="row" spacing={0.5}>
-              {[[24, "24h"], [48, "48h"], [168, "7d"], [0, "All"]].map(([h, label]) => (
-                <Button key={label} size="small" variant={rangeHours === h ? "contained" : "outlined"}
-                  onClick={() => setRangeHours(h)}>{label}</Button>
-              ))}
-            </Stack>
+            <TimeRangeControl
+              from={win.from}
+              to={win.to}
+              presetHours={rangeHours}
+              onPreset={onPresetRange}
+              onChange={onWindowChange}
+              onReset={onResetBrush}
+            />
           </Stack>
           {timelineUnavailable ? (
             <Alert severity="warning">
@@ -361,10 +633,12 @@ export default function IncidentExplorer() {
               Rebuild it with <code>python3 scripts/maintenance/collect-error-evidence.py --build</code>.
             </Alert>
           ) : (
-            <TimelineChart timeline={timeline} rangeHours={rangeHours} selectedIncident={selectedIncident}
+            <TimelineChart timeline={timeline} rangeHours={rangeHours} win={win} onWindowChange={onWindowChange}
+              selectedIncident={selectedIncident}
               onSelectIncident={handleIncident} selectedChange={selectedChangeObj?.t}
               onSelectChange={(c) => setSelectedChange((prev) => (prev?.t === c.t ? null : c))} />
           )}
+          {!timelineUnavailable && <TimelineDataTable timeline={timeline} win={win} />}
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
             {incidents.map((inc) => (
               <Button key={inc.id} size="small" variant={selectedIncident === inc.id ? "contained" : "outlined"}
@@ -395,48 +669,17 @@ export default function IncidentExplorer() {
       </Card>
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1.05fr) minmax(0, 0.95fr)" }, gap: 2 }}>
-        <Card variant="outlined">
-          <CardContent>
-            <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ xs: "stretch", md: "center" }} sx={{ mb: 1 }}>
-              <TextField size="small" type="search" fullWidth label="Search error signature, entity, or fix"
-                placeholder="e.g. docker, btrfs, sdb, wifi, remount" value={query}
-                onChange={(e) => setQuery(e.target.value)} />
-              <FormControlLabel control={<Checkbox size="small" checked={showNoise} onChange={(e) => setShowNoise(e.target.checked)} />}
-                label={<Typography variant="caption">Show benign/noise</Typography>} />
-            </Stack>
-            <Stack direction="row" spacing={0.75} useFlexGap sx={{ mb: 1, flexWrap: "wrap" }}>
-              <Chip size="small" variant="outlined" label={`${fmtInt(filtered.length)} of ${fmtInt(clusters.length)} clusters`} />
-              {selectedNode && <Chip size="small" color="info" label={`entity: ${selectedNode}`} onDelete={() => setSelectedNode("")} />}
-            </Stack>
-            <Box sx={{ maxHeight: 470, overflow: "auto", pr: 0.5 }}>
-              {filtered.length === 0 && <Typography variant="body2" color="text.secondary">No matching clusters.</Typography>}
-              {filtered.slice(0, 80).map((c) => (
-                <ButtonBase key={c.signature_hash} onClick={() => onSelectCluster(c.signature_hash)}
-                  sx={{
-                    display: "block", width: "100%", textAlign: "left", p: 1, mb: 0.75, borderRadius: 1,
-                    border: "1px solid", borderColor: selectedCluster?.signature_hash === c.signature_hash ? "primary.main" : "divider",
-                    bgcolor: selectedCluster?.signature_hash === c.signature_hash ? "action.selected" : "transparent",
-                  }}>
-                  <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexWrap: "wrap", mb: 0.3 }}>
-                    <Chip size="small" color={c.severity === "error" ? "error" : "warning"} variant="outlined"
-                      label={`${fmtInt(c.count)}×`} sx={{ height: 18, fontSize: 9 }} />
-                    <Typography variant="caption" color="text.secondary">
-                      {dateStr(Date.parse(c.first_seen))} → {dateStr(Date.parse(c.last_seen))}
-                    </Typography>
-                    {c.noise && <Chip size="small" label="noise" sx={{ height: 18, fontSize: 9 }} />}
-                  </Stack>
-                  <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-word" }}>
-                    {shortText(c.signature, 150)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" component="div">
-                    {c.entities?.length ? `entities: ${c.entities.join(", ")}` : "entities: none"}
-                    {c.solutions?.length ? ` · top fix: ${shortText(c.solutions[0].title, 42)}` : ""}
-                  </Typography>
-                </ButtonBase>
-              ))}
-            </Box>
-          </CardContent>
-        </Card>
+        <IncidentClusterTable
+          rows={filtered}
+          total={clusters.length}
+          facets={facets}
+          state={{ q: query, sev, noise: showNoise, sort, dir }}
+          onPatch={patchClusterState}
+          selectedId={selectedCluster?.signature_hash || ""}
+          onSelect={onSelectCluster}
+          selectedNode={selectedNode}
+          onClearNode={() => setSelectedNode("")}
+        />
 
         <Card variant="outlined">
           <CardContent>
@@ -454,6 +697,40 @@ export default function IncidentExplorer() {
                 <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.4 }}>
                   first {selectedCluster.first_seen} · last {selectedCluster.last_seen}
                 </Typography>
+                {(selectedCluster.entities || []).length > 0 && (
+                  <>
+                    <Typography variant="body2" component="div" sx={{ mt: 1, fontWeight: 600 }}>Linked entities</Typography>
+                    <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", mt: 0.5 }}>
+                      {(selectedCluster.entities || []).map((entity) => (
+                        <Chip
+                          key={entity}
+                          size="small"
+                          clickable
+                          color={selectedNode === entity ? "primary" : "default"}
+                          variant={selectedNode === entity ? "filled" : "outlined"}
+                          label={entity}
+                          onClick={() => handleNode(entity)}
+                          sx={{ minHeight: 44 }}
+                        />
+                      ))}
+                    </Stack>
+                  </>
+                )}
+                <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => {
+                      const [from, to] = clusterTimeRange(selectedCluster);
+                      setWin({ from, to });
+                    }}
+                  >
+                    Filter timeline to this cluster
+                  </Button>
+                  <Button size="small" variant="outlined" onClick={() => copyText(window.location.href)}>
+                    Copy deep link
+                  </Button>
+                </Stack>
                 <Typography variant="body2" component="div" sx={{ mt: 1, fontWeight: 600 }}>Similar errors</Typography>
                 {(selectedCluster.similar || []).length === 0 ? (
                   <Typography variant="caption" color="text.secondary">No similar signature above threshold.</Typography>

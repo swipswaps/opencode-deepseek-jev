@@ -16,7 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import { copyText } from "../lib.js";
-import DuckDbErrorSearch from "./DuckDbErrorSearch.jsx";
+import TopSignalsCard from "./TopSignalsCard.jsx";
 import RemediationPanel from "./RemediationPanel.jsx";
 
 function ageLabel(ts) {
@@ -195,7 +195,7 @@ export default function System() {
 
       {error && <Alert severity="warning" sx={{ mb: 2 }}>Refresh issue: {error}</Alert>}
 
-      <DuckDbErrorSearch />
+      <TopSignalsCard />
       <RemediationPanel />
 
       {prev.checked && (

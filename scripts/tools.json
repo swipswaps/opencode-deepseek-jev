@@ -2518,5 +2518,16 @@
       "./scripts/rtk-gain.sh --daily",
       "./scripts/rtk-gain.sh --self-test"
     ]
+  },
+  {
+    "id": "commit-ready",
+    "title": "Before-commit verifier + suggested commit printer",
+    "where": "both",
+    "purpose": "Dry-run by default (never stages/commits/pushes). --verify runs diff/syntax checks, dashboard-http/evidenceState/api-probe/token-audit self-tests, doc-budget, web build, npm audits, harness --fast, and optional real-Chrome UX. --suggest prints exact git add/commit/push commands for the current path set.",
+    "commands": [
+      "./scripts/commit-ready.sh --verify --with-ux",
+      "./scripts/commit-ready.sh --suggest --message \"feat: ...\"",
+      "./scripts/commit-ready.sh --self-test"
+    ]
   }
 ]

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchJSON } from "./lib.js";
+import { fetchJSON, fetchJSONWithMeta } from "./lib.js";
 
 const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
@@ -142,6 +142,7 @@ export function useRemote(path, interval = 60000, rev = null) {
     let timer = null;
     let controller = null;
     let inFlight = false;
+    let etag = "";
     const clear = () => {
       if (timer) {
         clearTimeout(timer);
@@ -157,10 +158,20 @@ export function useRemote(path, interval = 60000, rev = null) {
       inFlight = true;
       lastLoadAt.current = Date.now();
       try {
-        const next = await fetchJSON(path, 18000, { signal: ac.signal });
+        const meta = await fetchJSONWithMeta(path, 18000, {
+          signal: ac.signal,
+          ifNoneMatch: etag || undefined,
+        });
         if (closed || ac.signal.aborted) return;
         inFlight = false;
-        setState({ data: next, error: null, updated: Date.now() });
+        if (meta.notModified) {
+          if (meta.etag) etag = meta.etag;
+          setState((s) => ({ ...s, error: null, updated: Date.now() }));
+          schedule(interval);
+          return;
+        }
+        etag = meta.etag || "";
+        setState({ data: meta.data, error: null, updated: Date.now() });
         schedule(interval);
       } catch (e) {
         if (closed || ac.signal.aborted || (e && e.name === "AbortError")) return;
