@@ -36,7 +36,7 @@ before reconnecting or swapping Universal Serial Bus (USB) disks; see
 |---|---|---|
 | `2282af3557819803/repo/production-local-rag` | Retrieval reference, mounted read-only at `/rag`; `references.rag` in `opencode.json:172-175`; `RAG_DIR` in `scripts/09-refresh-handoff.sh:23`, `scripts/incident-resolve.sh:23` | Git `main` clean at `118c0a3`; container mount present |
 | `6af8cd4d-.../foil-cfd-site` | Audit/monitoring target at `/audit`; `FOIL_REPO` in `scripts/selfheal-monitor.sh:33-35`, `scripts/stack-diagnostics.py:45-47` | Git `main` clean at `6ccbc5b`; `bash scripts/audit-source.sh` PASS (61 files) |
-| `c014e170dbcae936/repo/subvox-android` | Writable worktree at `/subvox`; notes read-only at `/subvox-notes`; in Fedora 45 (F45) migration manifest | Git `main` at `58f0bed`, **dirty**: 17 status lines, 13 modified files, staged quarantine deletion; `audit-source.sh` PASS on its 3 scanned Python/shell files (Kotlin is outside that scanner's include set) |
+| `c014e170dbcae936/repo/subvox-android` | Writable worktree at `/subvox`; notes read-only at `/subvox-notes`; in Fedora 45 (F45) migration manifest | Git `main` at `58f0bed`, **clean** (dirty tree disposed 2026-12-24: stash + patch backup, see below); `audit-source.sh` PASS on its 3 scanned Python/shell files (Kotlin is outside that scanner's include set) |
 | `058b61d871e126f2/repo` | Minimal migrated dataset only (`repo/`, 0.86 GiB in `README.md:354`); F45 scripts `f45-migration-apply.py:8,36-37`, `f45-migration-review.py:35,47-49` | No `.git`; 44 `.gd` scripts; 612 megabytes of assets |
 | `ObsidianVault` | Curated memory layer; read vault → dated handoff → database (`docs/HANDOFF-2026-12-24-closeout.md:62`) | Notes link back to `docs/HANDOFF-2026-12-23-system-evidence.md` |
 
@@ -94,14 +94,22 @@ as the Fedora 45 SSD filled). Both mounts unmounted cleanly (`umount rc=0`;
 `findmnt` empty afterwards). SMART on the clone destination (Apple HDD
 `JD8002D8HV9LDD`): overall-health PASSED, 0 reallocated/pending/uncorrectable
 sectors, 29 °C at read time, 7,728 power-on hours. Live watch telemetry via
-`scripts/maintenance/watch-f43-preflight.sh`.
+`scripts/maintenance/watch-f43-preflight.sh`. Clone powered off afterwards
+(`udisksctl power-off -b /dev/sdb` exit 0; `/dev/sdb` absent from `lsblk`),
+restoring the Fedora 45 steady state recorded 2026-12-21.
 
 ### `subvox-android` dirty-tree assessment
 
-Status: 17 lines (`13 M`, `1 D` staged, `3 ??`). `git diff --stat`:
-13 files, 278 insertions, 68 deletions. Staged: deletion of
-`subvox-android.__quarantined__` (1 line). No target-repo files were changed
-in that external repo during this pass. Its `README.txt` limitations remain
+Disposal (2026-12-24): the dirty tree (17 lines: 13 modified, 1 staged
+deletion of `subvox-android.__quarantined__`, 3 untracked; 278 insertions,
+68 deletions) was preserved then cleaned, reversibly. Backup at
+`/mnt/nvme/ws24-logs/subvox-dispose-20261224/` (`tracked-vs-HEAD.patch`
+sha256 `8e6073011b4a0e2550606be97fa86c0d34592f5a4763ceb6da33380cff9b7169`,
+plus copies of the 3 untracked files and status/diffstat snapshots), then
+`git stash push -u -m dispose-dirty-tree-20261224` (`stash@{0}`), generated
+`scripts/__pycache__` removed, tree verified clean at `58f0bed`. Restore
+with `git stash pop` in that repo when the work resumes. Its `README.txt`
+limitations remain
 authoritative for efficacy claims: phone inertial measurement unit (IMU)
 measures the phone not the jaw; 20-take leave-one-out (LOO) accuracy 0.35 vs
 majority 0.30, permutation p = 0.15; Vosk model not bundled; release
@@ -130,8 +138,9 @@ signing/application ID/software development kit (SDK) target are placeholders.
 - Running F45 migration `--apply` while `/dev/sdb` is the `JD8002...` clone
   destination will mount the clone copy, not the original `ST1000...`
   rollback source named in the handoffs.
-- Treating `/subvox` as reproducible will fail: the external tree is dirty
-  with a staged deletion.
+- Treating `/subvox` as reproducible will fail: the external work is stashed
+  (`stash@{0}`), not committed; pop the stash or reapply the patch backup
+  before building on it.
 - Treating `058b.../audit_report.txt` as current will produce false missing-
   file findings.
 - Treating the `403...` Pages script or Kody notes as installed capability
