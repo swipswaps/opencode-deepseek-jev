@@ -1,19 +1,20 @@
 # HANDOFF — foil.cfd live audit + fixes (2026-12-25)
 
-State: 2026-12-25T17:05:00Z
-Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `03b4478`, synced with origin)
+State: 2026-12-25T18:15:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `205852b`, synced with origin)
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
 ## Commits (pushed and deployed)
 
+- PR #42 (merged squash as `205852b`): multiple-choice Intent guide (three clarification questions, live Deduced intent panel, action to envelope or 3D Lab), intent persisted in URL/report/manifest, upgraded `UX-AUDIT-001` with seven screenshots and 84.68 s video, refreshed study walkthrough (33.92 s).
 - PR #41 (merged squash as `03b4478`): pinned PyVista 0.43.5 / VTK 9.3.1 / NumPy 1.26.4 after CI diagnostic captured `malloc(): unaligned tcache chunk detected` under synthetic-job churn with the latest native trio; kept pure-Python FastAPI 0.162.5 / uvicorn 0.54.0 / pydantic 2.14.4.
 - PR #40 (merged squash as `9b18c52`): `Upload CI UX audit artifacts` runs before offline suite; CI artifact `ux-audit-evidence` (2,930,738 B) verified with six PNGs and videos; `Diagnose backend on e2e failure` dumps container logs/state.
 - PR #39 (merged squash as `6f467c2`): dependency refresh (npm latest, Python backend, Impeccable 4.5.2 -> 4.13.20), Vite 8 `--bypass-lock` CI fix, and `UX-AUDIT-001` end-to-end CI computer-use UX audit.
 - PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
 - PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
 - PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
-- CI run `51820010809`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-BPVXjlYM.js`, `media/foil-cfd-ux-audit.mp4` 200 (1,435,940 B); local health online.
+- CI run `51828671285`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-DzOYv7sn.js`, `media/foil-cfd-ux-audit.mp4` 200 (1,525,218 B), `media/foil-cfd-study-walkthrough.mp4` 200 (983,474 B); CI artifact `ux-audit-evidence` 4,119,365 B with seven PNGs and videos; local health online.
 
 ## Running state (leave up)
 
@@ -34,7 +35,8 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - Real-Chrome Playwright: `foil-audit-fixes` 6 passed (live root/base), static subset 10 passed, tailnet 2 passed.
 - Root live load: title `FOIL.CFD`, badge `Live solver ready`, console errors `[]`.
 - Live deploy: https://foil.cfd/ 200, title `FOIL.CFD`, asset `assets/main-BPVXjlYM.js`; local root 4174 and tailnet 8443 HTTP 200; `/api/health` OpenFOAM online; `media/foil-cfd-ux-audit.mp4` 200 (1,435,940 B).
-- CI UX audit: `UX-AUDIT-001` passes in real Chrome; artifact `ux-audit-evidence` 2,930,738 B holds six PNGs plus videos; `Diagnose backend on e2e failure` captured the native crash evidence used for PR #41.
+- CI UX audit: `UX-AUDIT-001` passes in real Chrome with the Intent guide; artifact `ux-audit-evidence` 4,119,365 B holds seven PNGs plus videos; `Diagnose backend on e2e failure` remains for future backend failures.
+- Intent guide verified in real Chrome: Racing -> highest cavitation-safe speed; efficiency -> best non-cavitating L/D; solver-ready -> geometry-delta caveat; e-Foil + clear + screening report -> export recommendation; report and manifest contain deduced intent and lab Deliverable panel shows it.
 - Known-good preserved: provenance labels, concurrency cap/429, restart persistence, 33 job dirs, zero-error local load, `final-chrome-root.png`.
 
 ## Open / next
@@ -72,10 +74,10 @@ In plain terms: the refresh of browser, solver, and skill packages was proven by
 2026-12-25T17:05:00Z
 $ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
 exit=0
-$ gh run view 51820010809 -R swipswaps/foil-cfd-site --json conclusion
+$ gh run view 51828671285 -R swipswaps/foil-cfd-site --json conclusion
 exit=0
 $ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
-200 1435940
+200 1525218
 ```
 
 ## What will fail
