@@ -1,12 +1,13 @@
 # HANDOFF — foil.cfd live audit + fixes (2026-12-25)
 
-State: 2026-12-25T20:25:00Z
-Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `8082f99`, synced with origin)
+State: 2026-12-25T22:10:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `cb29a05`, synced with origin)
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
 ## Commits (pushed and deployed)
 
+- PR #44 (merged squash as `cb29a05`): Physics boundary screens (free-surface/ventilation, cavitation inception, structural root bending/class screen, low-Re transition, unsteady pitch) with JSON export; better-scaled GCI rerun (71,699 / 108,974 / 165,556 cells, 120 iterations) still inconclusive in `docs/evidence/hydrofoil-gci-real-v2.json`; UX audit ten screenshots + 293.76 s video.
 - PR #43 (merged squash as `8082f99`): parametric NACA 0012 case generation from study inputs; `/api/hydrofoil/gci` three-mesh GCI (real host inconclusive at 150 iterations) plus labelled synthetic preview; GCI panel and Trade-study comparison (2C) with CSV/HTML/JSON exports, best markers and chart; CI UX audit nine screenshots + 206.04 s video; study walkthrough 70 s.
 - PR #42 (merged squash as `205852b`): multiple-choice Intent guide (three clarification questions, live Deduced intent panel, action to envelope or 3D Lab), intent persisted in URL/report/manifest, upgraded `UX-AUDIT-001` with seven screenshots and 84.68 s video, refreshed study walkthrough (33.92 s).
 - PR #41 (merged squash as `03b4478`): pinned PyVista 0.43.5 / VTK 9.3.1 / NumPy 1.26.4 after CI diagnostic captured `malloc(): unaligned tcache chunk detected` under synthetic-job churn with the latest native trio; kept pure-Python FastAPI 0.162.5 / uvicorn 0.54.0 / pydantic 2.14.4.
@@ -15,7 +16,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
 - PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
 - PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
-- CI run `51845457408`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-4bBr1kGc.js`, `media/foil-cfd-ux-audit.mp4` 200 (1,901,981 B), `media/foil-cfd-study-walkthrough.mp4` 200 (891,983 B); CI artifact `ux-audit-evidence` 4,398,246 B with nine PNGs and videos; local health online.
+- CI run `51856665714`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-Dc5jkQxX.js`, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B), `media/foil-cfd-study-walkthrough.mp4` 200 (891,983 B); CI artifact `ux-audit-evidence` 5,046,831 B with ten PNGs and videos; local health online.
 
 ## Running state (leave up)
 
@@ -33,15 +34,16 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - OpenFOAM `hydrofoil` (new default 3D case): 436 s, 62,815 pts / 56,463 cells, checkMesh OK, Cd `0.04053772`, Cl `0.22560633` at 300 iterations; evidence `docs/evidence/external-case-hydrofoil.json`, surface `574,972` B; local Chrome default case `hydrofoil`.
 - OpenFOAM `naca0012`: UI `27,083` ms, API `24.0` s; `6642` pts / `6640` cells; analysis `source: openfoam`; surface `328,889` B; second concurrent POST `429`; restart persistence OK.
 - OpenFOAM parametric `hydrofoil` job `5f2dc39d-a743-4e9a-b5a4-f5a712d3edeb`: 60 iterations, 64,160 cells, checkMesh OK, Cd `0.0519`, Cl `0.3834`, Aref `0.1288 m²`, surface 742,841 B; evidence `docs/evidence/parametric-hydrofoil-solve.json`.
-- OpenFOAM real GCI: 25,205 / 46,706 / 93,138 cells, all Mesh OK, 150 iterations each (928 s); status `inconclusive` (Cd order unbracketed, Cl oscillatory); evidence `docs/evidence/hydrofoil-gci-real.json`. Light backend GCI returns labelled synthetic preview.
+- OpenFOAM real GCI v1: 25,205 / 46,706 / 93,138 cells, all Mesh OK, 150 iterations (928 s); `inconclusive` (Cd order unbracketed, Cl oscillatory); evidence `docs/evidence/hydrofoil-gci-real.json`. GCI v2 (better-scaled): 71,699 / 108,974 / 165,556 cells, all Mesh OK, 120 iterations (1,562.5 s); still `inconclusive` (both fields oscillatory); evidence `docs/evidence/hydrofoil-gci-real-v2.json`. Light backend GCI returns labelled synthetic preview.
 - OpenFOAM `building`: `804` s; `96,102` pts / `88,988` cells; `Cd 1.148018`, `Cl -0.018057`; matches `docs/evidence/external-case-building.json` (`building-complete.json`, `building-analysis.json`).
 - Real-Chrome Playwright: `foil-audit-fixes` 6 passed (live root/base), static subset 10 passed, tailnet 2 passed.
 - Root live load: title `FOIL.CFD`, badge `Live solver ready`, console errors `[]`.
 - Live deploy: https://foil.cfd/ 200, title `FOIL.CFD`, asset `assets/main-BPVXjlYM.js`; local root 4174 and tailnet 8443 HTTP 200; `/api/health` OpenFOAM online; `media/foil-cfd-ux-audit.mp4` 200 (1,435,940 B).
-- CI UX audit: `UX-AUDIT-001` passes in real Chrome with Intent guide, GCI preview and trade-study comparison; artifact `ux-audit-evidence` 4,398,246 B holds nine PNGs plus videos; `Diagnose backend on e2e failure` remains for future backend failures.
+- CI UX audit: `UX-AUDIT-001` passes in real Chrome with Intent guide, GCI preview, trade-study comparison and physics boundary screens; artifact `ux-audit-evidence` 5,046,831 B holds ten PNGs plus videos; `Diagnose backend on e2e failure` remains for future backend failures.
 - Intent guide verified in real Chrome: Racing -> highest cavitation-safe speed; efficiency -> best non-cavitating L/D; solver-ready -> parametric case caveat; e-Foil + clear + screening report -> export recommendation; report and manifest contain deduced intent and lab Deliverable panel shows it.
 - Trade study verified in real Chrome: Baseline e-foil + Larger chord saved, 2 rows, best markers, chart, CSV/HTML download contents; GCI panel shows synthetic preview, p=4.04, GCI 0.81%; parametric solve API test passed on light backend; `foil-study`+`foil-a11y` passed.
-- Known-good preserved: provenance labels, concurrency cap/429, restart persistence, 38 job entries, zero-zero-error local load, `final-chrome-root.png`.
+- Physics panel verified in real Chrome: free-surface clear, cavitation clear, structural fail on aluminium+3 mm then pass on carbon+4 mm+SF2, low-Re turbulent, unsteady caution k=0.049; JSON download schema `foil-physics-screens/1` verified.
+- Known-good preserved: provenance labels, concurrency cap/429, restart persistence, 39 job entries, zero-error local load, `final-chrome-root.png`.
 
 ## Open / next
 
@@ -49,7 +51,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 2. Remaining heavy chunks: `r3f-vendor` ~`937` kB raw / `248` kB gzip; VTK `1.50` MB raw / `406` kB gzip (limits re-recorded in `scripts/bundle-budget.json`).
 3. Host Chrome needs SwiftShader flags; without them WebGL shows the fallback panel.
 4. Default compose retention is `FOIL_MAX_JOBS=32`, `FOIL_JOB_TTL_DAYS=7`; running with raised env currently (`FOIL_MAX_JOBS=10000`, `FOIL_JOB_TTL_DAYS=3650`) to avoid pruning history. Default plain restart can prune old jobs.
-5. Study remaining: real GCI rerun at higher convergence (first 150-iteration run inconclusive), cavitation and free-surface physics, structural/class checks, AUV low-Re transition, unsteady racing foil dynamics.
+5. Study remaining: GCI v3 needs wall-resolved/finer grids or mesh-consistent near-wall treatment (both real runs inconclusive); full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics are still out of scope beyond the new screening indicators.
 
 ## Commands
 
@@ -72,16 +74,16 @@ python3 -m unittest discover -s backend -p 'test_*.py'
 
 ## Verification
 
-In plain terms: the study now generates real parametric cases, runs or previews a three-mesh mesh-convergence check, compares saved designs side by side, and the CI browser audit records every step with nine screenshots and video; the first real GCI run returned inconclusive rather than inventing a result.
+In plain terms: the study now generates real parametric cases, compares saved designs, shows honest screening indicators for free-surface, structural, low-Reynolds and unsteady risks, and the CI browser audit records every step with ten screenshots and video. Two real GCI mesh studies still could not establish an asymptotic range and returned inconclusive rather than inventing a result.
 
 ```text
 2026-12-25T17:05:00Z
 $ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
 exit=0
-$ gh run view 51845457408 -R swipswaps/foil-cfd-site --json conclusion
+$ gh run view 51856665714 -R swipswaps/foil-cfd-site --json conclusion
 exit=0
 $ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
-200 1901981
+200 2116190
 ```
 
 ## What will fail
