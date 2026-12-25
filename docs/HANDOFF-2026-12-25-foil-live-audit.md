@@ -1,0 +1,86 @@
+# HANDOFF — foil.cfd live audit + fixes (2026-12-25)
+
+State: 2026-12-25T17:05:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `03b4478`, synced with origin)
+Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
+Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
+
+## Commits (pushed and deployed)
+
+- PR #41 (merged squash as `03b4478`): pinned PyVista 0.43.5 / VTK 9.3.1 / NumPy 1.26.4 after CI diagnostic captured `malloc(): unaligned tcache chunk detected` under synthetic-job churn with the latest native trio; kept pure-Python FastAPI 0.162.5 / uvicorn 0.54.0 / pydantic 2.14.4.
+- PR #40 (merged squash as `9b18c52`): `Upload CI UX audit artifacts` runs before offline suite; CI artifact `ux-audit-evidence` (2,930,738 B) verified with six PNGs and videos; `Diagnose backend on e2e failure` dumps container logs/state.
+- PR #39 (merged squash as `6f467c2`): dependency refresh (npm latest, Python backend, Impeccable 4.5.2 -> 4.13.20), Vite 8 `--bypass-lock` CI fix, and `UX-AUDIT-001` end-to-end CI computer-use UX audit.
+- PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
+- PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
+- PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
+- CI run `51820010809`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-BPVXjlYM.js`, `media/foil-cfd-ux-audit.mp4` 200 (1,435,940 B); local health online.
+
+## Running state (leave up)
+
+- Backend: `foil-cfd-site-backend` (`foil-cfd-site-backend:openfoam`) healthy; `127.0.0.1:8002`, `100.119.125.16:8002`; `solver_available:true`.
+- Proxy: `serve_local.py` on `127.0.0.1:4174`; root `/` = 200, `/foil-cfd-site/` = 200, `/api/health` = 200.
+- Tailscale Serve: `:8443` -> `127.0.0.1:4174`; root = 200, `/api/health` = 200.
+- Chrome for Testing `159.0.8154.112`: pid `427742`, window `62914563`, profile `/tmp/foil-audit-chrome-profile-2`, CDP `127.0.0.1:9222`; launched with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`.
+- `backend/jobs`: 35 entries (33 job dirs + `default-surface.vtp` + audit-run entries); resident OpenFOAM container rebuilt with pinned PyVista/VTK/NumPy.
+
+## Verified
+
+- Gates: typecheck, lint, build, 59 backend unittests, `source_guard.py` 0 findings, `npm audit` 0, bundle budget PASS; `npm outdated` empty; Impeccable 4.13.20 (project and user).
+- Bundle: after @kitware/vtk.js 38.3.3, VTK `1,497,992` B raw / `401,320` B gzip; lab initial gzip `415,731` B; total JS gzip `876,573` B; limits `1,650,000 / 445,000 / 460,000 / 965,000`.
+- Light backend: `/api/health` `solver_available:false`; synthetic job status `synthetic:true`; UI labels `Preview surface` / `Preview summary` / `preview job`.
+- OpenFOAM `hydrofoil` (new default 3D case): 436 s, 62,815 pts / 56,463 cells, checkMesh OK, Cd `0.04053772`, Cl `0.22560633` at 300 iterations; evidence `docs/evidence/external-case-hydrofoil.json`, surface `574,972` B; local Chrome default case `hydrofoil`.
+- OpenFOAM `naca0012`: UI `27,083` ms, API `24.0` s; `6642` pts / `6640` cells; analysis `source: openfoam`; surface `328,889` B; second concurrent POST `429`; restart persistence OK.
+- OpenFOAM `building`: `804` s; `96,102` pts / `88,988` cells; `Cd 1.148018`, `Cl -0.018057`; matches `docs/evidence/external-case-building.json` (`building-complete.json`, `building-analysis.json`).
+- Real-Chrome Playwright: `foil-audit-fixes` 6 passed (live root/base), static subset 10 passed, tailnet 2 passed.
+- Root live load: title `FOIL.CFD`, badge `Live solver ready`, console errors `[]`.
+- Live deploy: https://foil.cfd/ 200, title `FOIL.CFD`, asset `assets/main-BPVXjlYM.js`; local root 4174 and tailnet 8443 HTTP 200; `/api/health` OpenFOAM online; `media/foil-cfd-ux-audit.mp4` 200 (1,435,940 B).
+- CI UX audit: `UX-AUDIT-001` passes in real Chrome; artifact `ux-audit-evidence` 2,930,738 B holds six PNGs plus videos; `Diagnose backend on e2e failure` captured the native crash evidence used for PR #41.
+- Known-good preserved: provenance labels, concurrency cap/429, restart persistence, 33 job dirs, zero-error local load, `final-chrome-root.png`.
+
+## Open / next
+
+1. Light backend image exists (`foil-cfd-site-backend:light`) but is stopped; OpenFOAM is the resident backend.
+2. Remaining heavy chunks: `r3f-vendor` ~`937` kB raw / `248` kB gzip; VTK `1.50` MB raw / `406` kB gzip (limits re-recorded in `scripts/bundle-budget.json`).
+3. Host Chrome needs SwiftShader flags; without them WebGL shows the fallback panel.
+4. Default compose retention is `FOIL_MAX_JOBS=32`, `FOIL_JOB_TTL_DAYS=7`; running with raised env currently (`FOIL_MAX_JOBS=10000`, `FOIL_JOB_TTL_DAYS=3650`) to avoid pruning history. Default plain restart can prune old jobs.
+5. Study Phase 2/3 remaining: parametric STL/case generation from study inputs, mesh convergence/GCI, cavitation and free-surface physics, structural/class checks, AUV low-Re transition, unsteady racing foil dynamics.
+
+## Commands
+
+```bash
+# Health / URLs
+curl -fsS http://127.0.0.1:8002/api/health
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4174/
+curl -sS -o /dev/null -w '%{http_code}\n' https://ws24.taile17668.ts.net:8443/
+
+# Restart resident backend with preservation env
+cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site
+FOIL_MAX_JOBS=10000 FOIL_JOB_TTL_DAYS=3650 FOIL_MAX_CONCURRENT_SOLVES=1 \
+  docker compose -f docker-compose.openfoam.yml restart backend
+
+# Gates
+npm run typecheck && npm run lint && npm run build
+node scripts/check-bundle-budget.mjs
+python3 -m unittest discover -s backend -p 'test_*.py'
+```
+
+## Verification
+
+In plain terms: the refresh of browser, solver, and skill packages was proven by local gates, a 35-job backend stress run, and a passing CI run that also saved screenshots and video from the real browser UX audit.
+
+```text
+2026-12-25T17:05:00Z
+$ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
+exit=0
+$ gh run view 51820010809 -R swipswaps/foil-cfd-site --json conclusion
+exit=0
+$ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
+200 1435940
+```
+
+## What will fail
+
+- Leaving PyVista 0.49.3 + VTK 9.7.3 + NumPy 2.2.6 in the light backend reproduces `malloc(): unaligned tcache chunk detected` under CI synthetic-job churn.
+- Splitting the Playwright UX audit out of `Run advanced e2e` or removing `Upload CI UX audit artifacts` loses the video and screenshot evidence before the offline suite cleans `test-results`.
+- Vite 8 preview without `--bypass-lock` fails the second e2e step when the first preview command lock survives its wrapper process.
+- Treating the CI artifact as proof of an OpenFOAM solve will fail: CI runs the light backend; the fixed 3D case remains verified only by the host run recorded in `docs/evidence/external-case-hydrofoil.json`.
