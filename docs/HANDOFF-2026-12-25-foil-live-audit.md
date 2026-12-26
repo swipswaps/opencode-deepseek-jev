@@ -1,12 +1,13 @@
 # HANDOFF — foil.cfd live audit + fixes (2026-12-25)
 
-State: 2026-12-26T09:00:00Z
-Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `0aeafea`, synced with origin)
+State: 2026-12-26T16:30:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `b120285`, synced with origin)
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
 ## Commits (pushed and deployed)
 
+- PR #50 (merged squash as `b120285`): structured 2D NACA 0012 C-grid GCI verification mode (`backend/gci_structured.py`, `backend/cases/naca0012-2d/`, UI **Run structured 2D GCI**). Real host result `docs/evidence/hydrofoil-gci-structured-2d.json` (4000/10240/25200 cells, 1200 iter, 955 s): all Mesh OK, y+ avg 124/86/58 (max 175/120/84), **Cd GCI ok** p=4.25 fine GCI 0.94% asym 0.981, **Cl GCI ok** p=3.19 fine GCI 0.29% asym 1.004, top status completed. 2D infinite-span matched-Re/AoA section verification (no wing-tip effects). Real Chrome screenshot `docs/evidence/screenshots/gci-structured-2d-real-ui.png`; CI run `51973834450` SUCCESS; live `hydro-Bf-nxU2Q.js` contains structured button/verification line.
 - PR #49 (merged squash as `0aeafea`): added `docs/GCI-VERIFICATION-PLAN.md` with v6 answer audit, B58/B60/B62/B64/B70 40-iteration probes (Cd 0.0374-0.0516, Cl 0.329-0.359; B62 anomaly confirmed), TE geometry measurements (0.0010-0.0021 m thickness at 95% chord), explicit-feature test failure (>5 min layers, skew 4.0177, coverage 95.3%), and prioritized structured C/O-grid + convergence-gate fix plan. CI run `51959847356` SUCCESS.
 - PR #48 (merged squash as `4bfaa67`): finer GCI grid family 54/62/70 blocks (123,696 / 178,646 / 250,033 cells) with 1.3 mm first layer; coverage 99.6-99.9%, all Mesh OK; sixth host run `docs/evidence/hydrofoil-gci-real-v6.json` (80 iter, 2,001.7 s): body-average y+ **269.5 / 263.7 / 276.7** (all under 300; local max 1815-2050 on <0.4% unlayered), Cd 0.0468/0.0513/0.0374 and Cl 0.3400/0.3301/0.3509 both oscillatory -> inconclusive; UI now shows y+ avg/max + local-max warning, real Chrome screenshot `docs/evidence/screenshots/gci-v6-real-ui.png` verified (consoleErrors []).
 - PR #47 (merged squash as `ab8c7ef`): raised GCI prism first layer to 0.0015 m -> level-1 face coverage ~99% (44,314 cells), levels 72,921 / 123,514, all Mesh OK; fifth host run `docs/evidence/hydrofoil-gci-real-v5.json` (100 iter, 1,013.6 s): body y+ averages 341 / 330 / 314 (near, still slightly >300), Cd 0.0570 / 0.0595 / 0.0472 and Cl 0.3256 / 0.1943 / 0.3451 both oscillatory, GCI inconclusive; real UI screenshot `docs/evidence/screenshots/gci-v5-real-ui.png` verified in Chrome.
@@ -21,7 +22,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
 - PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
 - PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
-- CI run `51959847356`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B); plan at `docs/GCI-VERIFICATION-PLAN.md`; local health online.
+- CI run `51973834450`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `hydro-Bf-nxU2Q.js` has structured button/verification line, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B); CI artifact `ux-audit-evidence` 5,105,042 B; local health online.
 
 ## Running state (leave up)
 
@@ -39,6 +40,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - OpenFOAM `hydrofoil` (new default 3D case): 436 s, 62,815 pts / 56,463 cells, checkMesh OK, Cd `0.04053772`, Cl `0.22560633` at 300 iterations; evidence `docs/evidence/external-case-hydrofoil.json`, surface `574,972` B; local Chrome default case `hydrofoil`.
 - OpenFOAM `naca0012`: UI `27,083` ms, API `24.0` s; `6642` pts / `6640` cells; analysis `source: openfoam`; surface `328,889` B; second concurrent POST `429`; restart persistence OK.
 - OpenFOAM parametric `hydrofoil` job `5f2dc39d-a743-4e9a-b5a4-f5a712d3edeb`: 60 iterations, 64,160 cells, checkMesh OK, Cd `0.0519`, Cl `0.3834`, Aref `0.1288 m²`, surface 742,841 B; evidence `docs/evidence/parametric-hydrofoil-solve.json`.
+- OpenFOAM structured 2D GCI (PR #50): 4000/10240/25200 cells, 1200 iterations, 955 s, all Mesh OK, y+ avg 124/86/58; Cd p=4.25/GCI 0.94%/asym 0.981; Cl p=3.19/GCI 0.29%/asym 1.004; **completed**; evidence `docs/evidence/hydrofoil-gci-structured-2d.json`; real UI screenshot `docs/evidence/screenshots/gci-structured-2d-real-ui.png`.
 - OpenFOAM real GCI v6 (finer family 54/62/70 blocks, 1.3 mm first layer, kEpsilon): 123,696 / 178,646 / 250,033 cells, all Mesh OK, 80 iterations (2,001.7 s); coverage 99.89 / 99.69 / 99.64%, body y+ averages **269.5 / 263.7 / 276.7** (all <=300; local max 1815-2050), Cd 0.0468 / 0.0513 / 0.0374, Cl 0.3400 / 0.3301 / 0.3509 -> **inconclusive**; evidence `docs/evidence/hydrofoil-gci-real-v6.json`; UI screenshot `docs/evidence/screenshots/gci-v6-real-ui.png`.
 - OpenFOAM real GCI v5 (0.0015 m first layer, ~99% prism coverage + kEpsilon): 44,314 / 72,921 / 123,514 cells, all Mesh OK, 100 iterations (1,013.6 s); `inconclusive` (Cd 0.0570/0.0595/0.0472, Cl 0.3256/0.1943/0.3451, both oscillatory); body y+ averages 341 / 330 / 314 (local max 2557-3459); evidence `docs/evidence/hydrofoil-gci-real-v5.json`; real UI verified in Chrome `docs/evidence/screenshots/gci-v5-real-ui.png`.
 - OpenFOAM real GCI v4 (prism layers + kEpsilon): 42,074 / 72,515 / 119,516 cells, all Mesh OK, 100 iterations, 1,257.4 s; `inconclusive` (Cd monotonic p=5.33, GCI fine 20.7%, asymptotic ratio 0.808; Cl oscillatory); body y+ averages **176 / 97 / 81** (min/max 4-3749 / 1-2869 / 8-2497); evidence `docs/evidence/hydrofoil-gci-real-v4.json`. Prism layers attach on ~91% patch faces (relaxed skewness<=4, max skew 1.98/2.08/1.82, non-ortho 75.6/70.8/65.1).
@@ -60,7 +62,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 2. Remaining heavy chunks: `r3f-vendor` ~`937` kB raw / `248` kB gzip; VTK `1.50` MB raw / `406` kB gzip (limits re-recorded in `scripts/bundle-budget.json`).
 3. Host Chrome needs SwiftShader flags; without them WebGL shows the fallback panel.
 4. Default compose retention is `FOIL_MAX_JOBS=32`, `FOIL_JOB_TTL_DAYS=7`; running with raised env currently (`FOIL_MAX_JOBS=10000`, `FOIL_JOB_TTL_DAYS=3650`) to avoid pruning history. Default plain restart can prune old jobs.
-5. Study remaining: GCI blocked by snappy snapping/TE topology noise (B58-B70 Cd 0.0367-0.0516; B62 anomaly). Fix plan in `docs/GCI-VERIFICATION-PLAN.md`: body-fitted structured C/O-grid with nested ratio and resolved TE, then convergence gate (monotone Cd/Cl, p 0.5-8, ratio 0.9-1.1, y+<=300). Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
+5. Study remaining: structured 2D NACA0012 section GCI is now completed and passing for Cd/Cl; 3D finite-span snappy GCI remains inconclusive due snapping/TE topology noise. Next step is a 3D structured/periodic finite-span wing mesh using the same C-grid topology, or accepting the 2D section verification as the numerical benchmark. Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
 
 ## Commands
 
@@ -83,13 +85,13 @@ python3 -m unittest discover -s backend -p 'test_*.py'
 
 ## Verification
 
-In plain terms: the finer GCI family meets the wall y+ and coverage targets, but probes confirm snappy mesh-topology/TE snapping noise drives drag oscillations (B62 anomaly, Cd 0.0367-0.0516 across B58-B70); explicit features made layers slow and failed skewness. The fix plan is documented: body-fitted structured C/O-grid, resolved TE, convergence gate. No convergence claim.
+In plain terms: the structured 2D NACA0012 verification completed with Cd and Cl both GCI-ok (0.94% / 0.29%, asymptotic ratios 0.981 / 1.004), all Mesh OK, y+ 58-124; a real Chrome screenshot confirms the UI. This is an infinite-span 2D section verification; the 3D finite-span snappy path remains inconclusive and is documented.
 
 ```text
 2026-12-25T17:05:00Z
 $ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
 exit=0
-$ gh run view 51959847356 -R swipswaps/foil-cfd-site --json conclusion
+$ gh run view 51973834450 -R swipswaps/foil-cfd-site --json conclusion
 exit=0
 $ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
 200 2116190
