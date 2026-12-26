@@ -35,7 +35,7 @@ before reconnecting or swapping Universal Serial Bus (USB) disks; see
 | External item | Coupling | Evidence |
 |---|---|---|
 | `2282af3557819803/repo/production-local-rag` | Retrieval reference, mounted read-only at `/rag`; `references.rag` in `opencode.json:172-175`; `RAG_DIR` in `scripts/09-refresh-handoff.sh:23`, `scripts/incident-resolve.sh:23` | Git `main` clean at `118c0a3`; container mount present |
-| `6af8cd4d-.../foil-cfd-site` | Audit/monitoring target at `/audit`; `FOIL_REPO` in `scripts/selfheal-monitor.sh:33-35`, `scripts/stack-diagnostics.py:45-47` | Git `main` clean at `381f7cb`; `bash scripts/audit-source.sh` PASS (73 files) |
+| `6af8cd4d-.../foil-cfd-site` | Audit/monitoring target at `/audit`; `FOIL_REPO` in `scripts/selfheal-monitor.sh:33-35`, `scripts/stack-diagnostics.py:45-47` | Git `main` clean at `ab8c7ef`; `bash scripts/audit-source.sh` PASS (73 files) |
 | `c014e170dbcae936/repo/subvox-android` | Writable worktree at `/subvox`; notes read-only at `/subvox-notes`; in Fedora 45 (F45) migration manifest | Git `main` at `58f0bed`, **clean** (dirty tree disposed 2026-12-24: stash + patch backup, see below); `audit-source.sh` PASS on its 3 scanned Python/shell files (Kotlin is outside that scanner's include set) |
 | `058b61d871e126f2/repo` | Minimal migrated dataset only (`repo/`, 0.86 GiB in `README.md:354`); F45 scripts `f45-migration-apply.py:8,36-37`, `f45-migration-review.py:35,47-49` | No `.git`; 44 `.gd` scripts; 612 megabytes of assets |
 | `ObsidianVault` | Curated memory layer; read vault → dated handoff → database (`docs/HANDOFF-2026-12-24-closeout.md:62`) | Notes link back to `docs/HANDOFF-2026-12-23-system-evidence.md` |
