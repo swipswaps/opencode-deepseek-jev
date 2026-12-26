@@ -1,12 +1,13 @@
 # HANDOFF — foil.cfd live audit + fixes (2026-12-25)
 
-State: 2026-12-26T05:30:00Z
-Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `ab8c7ef`, synced with origin)
+State: 2026-12-26T07:00:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `4bfaa67`, synced with origin)
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
 ## Commits (pushed and deployed)
 
+- PR #48 (merged squash as `4bfaa67`): finer GCI grid family 54/62/70 blocks (123,696 / 178,646 / 250,033 cells) with 1.3 mm first layer; coverage 99.6-99.9%, all Mesh OK; sixth host run `docs/evidence/hydrofoil-gci-real-v6.json` (80 iter, 2,001.7 s): body-average y+ **269.5 / 263.7 / 276.7** (all under 300; local max 1815-2050 on <0.4% unlayered), Cd 0.0468/0.0513/0.0374 and Cl 0.3400/0.3301/0.3509 both oscillatory -> inconclusive; UI now shows y+ avg/max + local-max warning, real Chrome screenshot `docs/evidence/screenshots/gci-v6-real-ui.png` verified (consoleErrors []).
 - PR #47 (merged squash as `ab8c7ef`): raised GCI prism first layer to 0.0015 m -> level-1 face coverage ~99% (44,314 cells), levels 72,921 / 123,514, all Mesh OK; fifth host run `docs/evidence/hydrofoil-gci-real-v5.json` (100 iter, 1,013.6 s): body y+ averages 341 / 330 / 314 (near, still slightly >300), Cd 0.0570 / 0.0595 / 0.0472 and Cl 0.3256 / 0.1943 / 0.3451 both oscillatory, GCI inconclusive; real UI screenshot `docs/evidence/screenshots/gci-v5-real-ui.png` verified in Chrome.
 - PR #46 (merged squash as `381f7cb`): snappy prism layers (5 layers, first 0.00012, relaxed skewness-limited, featureAngle 180) now attach on ~91% of body faces; GCI uses layered kEpsilon; fourth host run `docs/evidence/hydrofoil-gci-real-v4.json`: 42,074 / 72,515 / 119,516 cells, all Mesh OK, body y+ averages **176 / 97 / 81** (<=300 target), local max still 2497-3749 on ~9% unlayered faces; GCI still inconclusive (Cd monotonic p=5.33, GCI fine 20.7%, ratio 0.808; Cl oscillatory).
 - PR #45 (merged squash as `0eafbb7`): GCI honesty fix (unconverged order now inconclusive), kOmegaSST with blended low/high-Re wall functions option, snappy `minMedialAxisAngle` typo fix, y+ post-processing/diagnostics in GCI levels and UI warning, third real GCI run (32,818 / 58,125 / 96,688 cells, 100 iterations, kOmegaSST) still inconclusive with body y+ averages 1302 / 1027 / 877 in `docs/evidence/hydrofoil-gci-real-v3.json`; API y+ integration rechecked at 30 iterations (418 s).
@@ -19,7 +20,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
 - PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
 - PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
-- CI run `51907213004`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `main-Dc5jkQxX.js`, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B); CI artifact `ux-audit-evidence` 4,841,806 B with ten PNGs and videos; local health online.
+- CI run `51954108913`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `hydro-YhkX0nsu.js` contains `y+ avg/max` and `local max reaches`, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B); CI artifact `ux-audit-evidence` 4,581,560 B; local health online.
 
 ## Running state (leave up)
 
@@ -37,6 +38,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - OpenFOAM `hydrofoil` (new default 3D case): 436 s, 62,815 pts / 56,463 cells, checkMesh OK, Cd `0.04053772`, Cl `0.22560633` at 300 iterations; evidence `docs/evidence/external-case-hydrofoil.json`, surface `574,972` B; local Chrome default case `hydrofoil`.
 - OpenFOAM `naca0012`: UI `27,083` ms, API `24.0` s; `6642` pts / `6640` cells; analysis `source: openfoam`; surface `328,889` B; second concurrent POST `429`; restart persistence OK.
 - OpenFOAM parametric `hydrofoil` job `5f2dc39d-a743-4e9a-b5a4-f5a712d3edeb`: 60 iterations, 64,160 cells, checkMesh OK, Cd `0.0519`, Cl `0.3834`, Aref `0.1288 m²`, surface 742,841 B; evidence `docs/evidence/parametric-hydrofoil-solve.json`.
+- OpenFOAM real GCI v6 (finer family 54/62/70 blocks, 1.3 mm first layer, kEpsilon): 123,696 / 178,646 / 250,033 cells, all Mesh OK, 80 iterations (2,001.7 s); coverage 99.89 / 99.69 / 99.64%, body y+ averages **269.5 / 263.7 / 276.7** (all <=300; local max 1815-2050), Cd 0.0468 / 0.0513 / 0.0374, Cl 0.3400 / 0.3301 / 0.3509 -> **inconclusive**; evidence `docs/evidence/hydrofoil-gci-real-v6.json`; UI screenshot `docs/evidence/screenshots/gci-v6-real-ui.png`.
 - OpenFOAM real GCI v5 (0.0015 m first layer, ~99% prism coverage + kEpsilon): 44,314 / 72,921 / 123,514 cells, all Mesh OK, 100 iterations (1,013.6 s); `inconclusive` (Cd 0.0570/0.0595/0.0472, Cl 0.3256/0.1943/0.3451, both oscillatory); body y+ averages 341 / 330 / 314 (local max 2557-3459); evidence `docs/evidence/hydrofoil-gci-real-v5.json`; real UI verified in Chrome `docs/evidence/screenshots/gci-v5-real-ui.png`.
 - OpenFOAM real GCI v4 (prism layers + kEpsilon): 42,074 / 72,515 / 119,516 cells, all Mesh OK, 100 iterations, 1,257.4 s; `inconclusive` (Cd monotonic p=5.33, GCI fine 20.7%, asymptotic ratio 0.808; Cl oscillatory); body y+ averages **176 / 97 / 81** (min/max 4-3749 / 1-2869 / 8-2497); evidence `docs/evidence/hydrofoil-gci-real-v4.json`. Prism layers attach on ~91% patch faces (relaxed skewness<=4, max skew 1.98/2.08/1.82, non-ortho 75.6/70.8/65.1).
 - OpenFOAM real GCI v3 (kOmegaSST blended wall fields): 32,818 / 58,125 / 96,688 cells, all Mesh OK, 100 iterations (790.4 s); `inconclusive` (Cd non-bracketed, Cl oscillatory); body y+ min-max/avg 268-3751/1302, 249-2872/1027, 262-2562/877; evidence `docs/evidence/hydrofoil-gci-real-v3.json`. API yPlus integration re-run at 30 iterations (418 s) returned y_plus for all levels.
@@ -57,7 +59,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 2. Remaining heavy chunks: `r3f-vendor` ~`937` kB raw / `248` kB gzip; VTK `1.50` MB raw / `406` kB gzip (limits re-recorded in `scripts/bundle-budget.json`).
 3. Host Chrome needs SwiftShader flags; without them WebGL shows the fallback panel.
 4. Default compose retention is `FOIL_MAX_JOBS=32`, `FOIL_JOB_TTL_DAYS=7`; running with raised env currently (`FOIL_MAX_JOBS=10000`, `FOIL_JOB_TTL_DAYS=3650`) to avoid pruning history. Default plain restart can prune old jobs.
-5. Study remaining: prism coverage is ~99% and body-average y+ 314-341 (near 300; local max 2557-3459), but GCI v5 is still inconclusive (both Cd and Cl oscillatory, no order). Next concrete step is a uniform finer grid family with matched layer geometry (e.g. above level 3) and/or longer steady convergence to enter the 0.9-1.1 asymptotic range; keep layer first-cell target so y+ stays <=300. Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
+5. Study remaining: finer family now meets wall target (99.6-99.9% coverage, body y+ 264-277 <=300; local max 1815-2050) but GCI v6 remains inconclusive (Cd/Cl oscillatory across 123k/179k/250k cells). Next concrete step: investigate mesh-family/discretization consistency (e.g. inspect level-2 Cd anomaly 0.0513 vs 0.0468/0.0374, nested refinement or different surface snapping/geometry TE consistency) rather than wall resolution. Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
 
 ## Commands
 
@@ -80,13 +82,13 @@ python3 -m unittest discover -s backend -p 'test_*.py'
 
 ## Verification
 
-In plain terms: prism-layer coverage rose to ~99% of foil faces and wall y+ moved to 314-341 (near the 300 guide, down from 1300), but the fifth real GCI study still returned inconclusive because all three grids disagree non-monotonically on Cd and Cl. The API/UI keep that honest and show the warning in Chrome.
+In plain terms: the finer GCI family now has 99.6-99.9% prism coverage and body-average y+ 264-277 (all under the 300 guide), but the sixth real GCI study still returned inconclusive because Cd and Cl oscillate across the three grids. Real Chrome rendering of the saved API result shows the avg/max y+ table and local-max warning; the API/UI keep the result honest.
 
 ```text
 2026-12-25T17:05:00Z
 $ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
 exit=0
-$ gh run view 51907213004 -R swipswaps/foil-cfd-site --json conclusion
+$ gh run view 51954108913 -R swipswaps/foil-cfd-site --json conclusion
 exit=0
 $ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
 200 2116190
