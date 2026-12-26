@@ -1,12 +1,13 @@
 # HANDOFF — foil.cfd live audit + fixes (2026-12-25)
 
-State: 2026-12-26T16:30:00Z
-Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `b120285`, synced with origin)
+State: 2026-12-26T18:30:00Z
+Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site` (branch `main`, clean, HEAD `801a371`, synced with origin)
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
 ## Commits (pushed and deployed)
 
+- PR #51 (merged squash as `801a371`): GCI next-step guidance in UI (completed structured2d -> finite-span 3D outstanding; inconclusive snappy -> run structured 2D; synthetic preview note), evidence regression test recomputing Cd/Cl GCI from `hydrofoil-gci-structured-2d.json` (74 backend tests), README wording clarifies six 3D snappy attempts vs completed structured 2D; 3D symmetry-span probe timed out at level 3 (1800 s, rc=124) and experimental patch reverted/not shipped; CI run `51988725251` SUCCESS.
 - PR #50 (merged squash as `b120285`): structured 2D NACA 0012 C-grid GCI verification mode (`backend/gci_structured.py`, `backend/cases/naca0012-2d/`, UI **Run structured 2D GCI**). Real host result `docs/evidence/hydrofoil-gci-structured-2d.json` (4000/10240/25200 cells, 1200 iter, 955 s): all Mesh OK, y+ avg 124/86/58 (max 175/120/84), **Cd GCI ok** p=4.25 fine GCI 0.94% asym 0.981, **Cl GCI ok** p=3.19 fine GCI 0.29% asym 1.004, top status completed. 2D infinite-span matched-Re/AoA section verification (no wing-tip effects). Real Chrome screenshot `docs/evidence/screenshots/gci-structured-2d-real-ui.png`; CI run `51973834450` SUCCESS; live `hydro-Bf-nxU2Q.js` contains structured button/verification line.
 - PR #49 (merged squash as `0aeafea`): added `docs/GCI-VERIFICATION-PLAN.md` with v6 answer audit, B58/B60/B62/B64/B70 40-iteration probes (Cd 0.0374-0.0516, Cl 0.329-0.359; B62 anomaly confirmed), TE geometry measurements (0.0010-0.0021 m thickness at 95% chord), explicit-feature test failure (>5 min layers, skew 4.0177, coverage 95.3%), and prioritized structured C/O-grid + convergence-gate fix plan. CI run `51959847356` SUCCESS.
 - PR #48 (merged squash as `4bfaa67`): finer GCI grid family 54/62/70 blocks (123,696 / 178,646 / 250,033 cells) with 1.3 mm first layer; coverage 99.6-99.9%, all Mesh OK; sixth host run `docs/evidence/hydrofoil-gci-real-v6.json` (80 iter, 2,001.7 s): body-average y+ **269.5 / 263.7 / 276.7** (all under 300; local max 1815-2050 on <0.4% unlayered), Cd 0.0468/0.0513/0.0374 and Cl 0.3400/0.3301/0.3509 both oscillatory -> inconclusive; UI now shows y+ avg/max + local-max warning, real Chrome screenshot `docs/evidence/screenshots/gci-v6-real-ui.png` verified (consoleErrors []).
@@ -22,7 +23,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 - PR #38 (merged squash as `2712c88`): guided four-step hydrofoil design study, envelope CSV, HTML report + JSON manifest, lab handoff banner/preflight, task playbooks, upgraded README with six screenshots and 29 s walkthrough.
 - PR #37 (merged squash as `1b0d18a`): verified 3D NACA 0012 hydrofoil case; default live solve; UI/docs/tests updated.
 - PR #36 (merged squash as `7dae2da`): all 5 original commits (`1389f4d`, `7cc689e`, `eeaf206`, `3b0d77a`, `5310765`) plus `2e3881c` probe ordering and `9197ea5` retention e2e retry.
-- CI run `51973834450`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `hydro-Bf-nxU2Q.js` has structured button/verification line, `media/foil-cfd-ux-audit.mp4` 200 (2,116,190 B); CI artifact `ux-audit-evidence` 5,105,042 B; local health online.
+- CI run `51988725251`: build, e2e, deploy SUCCESS; live https://foil.cfd/ 200, `hydro-CV61yg_k.js` contains next-step guidance strings, `media/foil-cfd-ux-audit.mp4` 200; CI artifact `ux-audit-evidence` 4,892,751 B; local health online.
 
 ## Running state (leave up)
 
@@ -62,7 +63,7 @@ Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 2. Remaining heavy chunks: `r3f-vendor` ~`937` kB raw / `248` kB gzip; VTK `1.50` MB raw / `406` kB gzip (limits re-recorded in `scripts/bundle-budget.json`).
 3. Host Chrome needs SwiftShader flags; without them WebGL shows the fallback panel.
 4. Default compose retention is `FOIL_MAX_JOBS=32`, `FOIL_JOB_TTL_DAYS=7`; running with raised env currently (`FOIL_MAX_JOBS=10000`, `FOIL_JOB_TTL_DAYS=3650`) to avoid pruning history. Default plain restart can prune old jobs.
-5. Study remaining: structured 2D NACA0012 section GCI is now completed and passing for Cd/Cl; 3D finite-span snappy GCI remains inconclusive due snapping/TE topology noise. Next step is a 3D structured/periodic finite-span wing mesh using the same C-grid topology, or accepting the 2D section verification as the numerical benchmark. Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
+5. Study remaining: structured 2D NACA0012 section GCI passes Cd/Cl and is now regression-tested; 3D symmetry-span prototype timed out (level3 1800 s rc=124) and was reverted; 3D finite-span wing tips/3D GCI remain outstanding. Full multiphase cavitation/free-surface CFD, FEA/class certification, transition-resolved AUV solver and URANS racing dynamics remain out of scope beyond the screening indicators.
 
 ## Commands
 
@@ -85,13 +86,13 @@ python3 -m unittest discover -s backend -p 'test_*.py'
 
 ## Verification
 
-In plain terms: the structured 2D NACA0012 verification completed with Cd and Cl both GCI-ok (0.94% / 0.29%, asymptotic ratios 0.981 / 1.004), all Mesh OK, y+ 58-124; a real Chrome screenshot confirms the UI. This is an infinite-span 2D section verification; the 3D finite-span snappy path remains inconclusive and is documented.
+In plain terms: the structured 2D NACA0012 verification still passes (Cd/Cl GCI ok), the UI now tells users what that does and does not prove, and a regression test recomputes the evidence GCI. A 3D symmetry-span prototype timed out at level 3 and was reverted; finite-span 3D remains outstanding.
 
 ```text
 2026-12-25T17:05:00Z
 $ cd /home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site && npm run typecheck && npm run lint && npm run build && node scripts/check-bundle-budget.mjs && python3 -m unittest discover -s backend -p 'test_*.py'
 exit=0
-$ gh run view 51973834450 -R swipswaps/foil-cfd-site --json conclusion
+$ gh run view 51988725251 -R swipswaps/foil-cfd-site --json conclusion
 exit=0
 $ curl -fsSL -o /dev/null -w '%{http_code} %{size_download}' https://foil.cfd/media/foil-cfd-ux-audit.mp4
 200 2116190
