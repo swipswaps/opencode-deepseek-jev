@@ -1378,8 +1378,9 @@ node-fix.sh
     the user mesh-recover.timer, move the NM dispatcher hook to a backup, and
     patch the stale .1 peer map 10.100.0.2 -> 10.100.0.24 (backed up). dns:
     --dns tailscale (accept-dns=true) or systemd (restore resolved stub) or
-    none. units: reset-failed accounts-daemon/audit-rules/tor + restart
-    accounts-daemon. Prints manual guidance for the nebula IPv4/IPv6 mismatch
+    none. units: repair the torrc `Log notice sysout` typo with backup, verify
+    and start/enable tor, start fix-wifi, reset-failed legacy units, and keep
+    accounts-daemon disabled. Prints manual guidance for the nebula IPv4/IPv6 mismatch
     (config lives in the mesh repo) and the verify commands. --only
     getty|mesh|dns|units; --no-peer; --self-test offline.
 

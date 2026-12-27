@@ -16,7 +16,9 @@
 #            hook, and the stale peer map .1 -> 10.100.0.2 (-> .24).
 #   dns    - Tailscale DNS is disabled while resolv.conf points at
 #            100.100.100.100: either enable accept-dns or restore resolved.
-#   units  - reset-failed accounts-daemon/audit-rules/tor and restart accounts.
+#   units  - repair the torrc `Log notice sysout` typo (backup first), verify
+#            and start/enable tor, start fix-wifi, reset-failed the legacy
+#            units, and leave accounts-daemon disabled (NSS/utmp timeout).
 # It never edits this repo, nebula config, or the mesh config beyond the one
 # peer-map line (backed up first).
 #
@@ -118,7 +120,13 @@ verify_group() {
             esac
             ;;
         units)
+            if [ "$FIX_SYSTEM" = "1" ]; then
+                if [ -f "${ROOT}/etc/tor/torrc" ] && grep -q '^Log notice sysout$' "${ROOT}/etc/tor/torrc"; then return 1; fi
+                return 0
+            fi
             if systemctl is-failed --quiet accounts-daemon.service 2>&1; then return 1; fi
+            if systemctl is-failed --quiet fix-wifi.service 2>&1; then return 1; fi
+            if ! systemctl is-active --quiet tor.service 2>&1; then return 1; fi
             ;;
     esac
     return 0
@@ -161,7 +169,11 @@ rollback_group() {
                     ;;
             esac
             ;;
-        units) : ;;
+        units)
+            if [ -e "$BACKUP_DIR/torrc" ]; then
+                restore_from_backup torrc "${ROOT}/etc/tor/torrc"
+            fi
+            ;;
     esac
 }
 
@@ -252,10 +264,41 @@ fix_dns() {
 }
 
 fix_units() {
-    hr 'units: reset failed units and restart accounts-daemon'
-    sudo_run systemctl reset-failed
-    sudo_run systemctl restart accounts-daemon.service
-    printf 'note: haveged is masked by design; tor is left stopped unless you need it.\n'
+    hr 'units: repair torrc log option, start tor, clear failed units'
+    local torrc="${ROOT}/etc/tor/torrc"
+    sudo_run systemctl reset-failed accounts-daemon.service fix-wifi.service tor.service
+    if [ -f "$torrc" ] && grep -q '^Log notice sysout$' "$torrc"; then
+        printf 'PLAN  backup %s -> %s/torrc and replace Log notice sysout with Log notice syslog\n' "$torrc" "$BACKUP_DIR"
+        if [ "$APPLY" -eq 1 ]; then
+            if [ -n "$ROOT" ]; then
+                mkdir -p "$BACKUP_DIR" && cp -a "$torrc" "$BACKUP_DIR/torrc"
+                python3 - "$torrc" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+open(p, "w", encoding="utf-8").write(s.replace("Log notice sysout", "Log notice syslog"))
+PYEOF
+            else
+                sudo install -d "$BACKUP_DIR" && sudo cp -a "$torrc" "$BACKUP_DIR/torrc"
+                sudo python3 - "$torrc" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+open(p, "w", encoding="utf-8").write(s.replace("Log notice sysout", "Log notice syslog"))
+PYEOF
+            fi
+        fi
+        printf 'PLAN  sudo tor --verify-config -f /etc/tor/torrc --defaults-torrc /usr/share/tor/defaults-torrc\n'
+        if [ "$APPLY" -eq 1 ] && [ "$FIX_SYSTEM" != "1" ]; then
+            sudo tor --verify-config -f /etc/tor/torrc --defaults-torrc /usr/share/tor/defaults-torrc
+        fi
+    else
+        printf 'note: torrc missing or log option already valid; no config change\n'
+    fi
+    sudo_run systemctl start tor.service
+    sudo_run systemctl enable tor.service
+    sudo_run systemctl start fix-wifi.service
+    printf 'note: accounts-daemon stays disabled (NSS/utmp timeout); haveged is masked by design.\n'
 }
 
 info_nebula() {
@@ -312,13 +355,21 @@ self_test() {
     [ -f "$w/etc/NetworkManager/dispatcher.d/50-mesh-recover" ] || { printf 'FAIL rollback hook\n'; fail=1; }
     grep -q '10.100.0.1) PEER_OVL=10.100.0.2' "$w/mesh-recover.sh" || { printf 'FAIL rollback peer\n'; fail=1; }
 
+    mkdir -p "$w/etc/tor"
+    printf 'Log notice sysout\n' > "$w/etc/tor/torrc"
+    FIX_ROOT="$w" FIX_DRY_SYSTEM=1 bash "$0" --apply --only units > /dev/null 2>&1
+    [ "$?" -eq 0 ] || { printf 'FAIL units rc\n'; fail=1; }
+    grep -q '^Log notice syslog$' "$w/etc/tor/torrc" || { printf 'FAIL torrc fix\n'; fail=1; }
+    ls "$w"/root/node-fix-*/torrc > /dev/null 2>&1 || { printf 'FAIL torrc backup missing\n'; fail=1; }
+
     bash "$0" --bogus > /dev/null 2>&1
     [ "$?" -eq 2 ] || { printf 'FAIL unknown arg\n'; fail=1; }
 
     rm -f "$w/mesh-recover.sh" "$w"/mesh-recover.sh.bak.*
+    rm -f "$w/etc/tor/torrc"
     rm -f "$w/etc/NetworkManager/dispatcher.d/50-mesh-recover"
     rm -f "$w"/root/node-fix-*/* 2>&1
-    rmdir "$w"/root/node-fix-* "$w"/root "$w"/etc/NetworkManager/dispatcher.d "$w"/etc/NetworkManager "$w"/etc "$w" 2>&1 || true
+    rmdir "$w"/root/node-fix-* "$w"/root "$w"/etc/tor "$w"/etc/NetworkManager/dispatcher.d "$w"/etc/NetworkManager "$w"/etc "$w" 2>&1 || true
     if [ "$fail" -eq 0 ]; then printf 'node-fix: self-test PASS (dry-run + apply + backup + idempotent + post-check + rollback)\n'; else printf 'node-fix: self-test FAIL\n'; fi
     return "$fail"
 }

@@ -29,11 +29,13 @@ README title names the stack; this line supplies the expansion that
   password authentication (`unblock-guide.py --guide ws24-device-manager-deploy`).
 - `Lighthouse`: `node-net-watchdog.timer` active, legacy
   `device-manager-recover.timer` inactive/disabled. `audit-rules.service`
-  duplicate-watch failure is fixed and reloaded (`Result=success`); known
-  `b43` transmit-retry residual remains hardware/wired work.
-- `Darkhouse`: healthy; updated `node-net-watchdog.py` staged at
-  `/tmp/node-net-watchdog.py` with passing self-test; rollout is blocked only
-  by remote sudo (`unblock-guide.py --guide darkhouse-watchdog-install`).
+  duplicate-watch failure is fixed and reloaded (`Result=success`); `tor.service`
+  config typo (`Log notice sysout`) is fixed with backup and tor is active/enabled;
+  `fix-wifi.service` reset/start succeeded; `accounts-daemon` stays disabled;
+  `systemctl --failed` reports 0 units. Known `b43` transmit-retry residual
+  remains hardware/wired work.
+- `Darkhouse`: healthy; updated `node-net-watchdog.py` installed and active
+  (hash matches repo); backup created before install.
 - Dashboard verification is reconciled: `test-dashboard.sh` 173/0,
   `test-hygiene.sh` 155/0, `lint.sh` 579/0, `test-patterns.sh` 6/0,
   Playwright `--route network` 4/0.
@@ -70,7 +72,14 @@ README title names the stack; this line supplies the expansion that
    `scripts/ux-trace-install.sh` plus `systemd/opencode-ux-trace.{service,timer}`
    schedule hourly traces into `ux.db` + ledger. New `unblock-guide.py`
    recipes (`ws24-device-manager-deploy`, `darkhouse-watchdog-install`) make the
-   sudo gates explicit, interactive, verified, and ledger-recorded.
+   sudo gates explicit, interactive, verified, and ledger-recorded; both were
+   completed interactively on 2026-12-27 (`unblock.json` status `done`).
+6. **Repaired Lighthouse failed units with reusable code.** Extended
+   `scripts/node-fix.sh --only units` to back up and fix the torrc log-level
+   typo, verify/start/enable tor, start fix-wifi, clear failed legacy units,
+   and keep accounts-daemon disabled with a self-test. Applied the same repair
+   on Lighthouse: `systemctl --failed` is now 0 units; `tor` active/enabled;
+   `fix-wifi` `Result=success`; `accounts-daemon` inactive/disabled.
 
 ### Current fleet state (measured 2026-12-27 13:15 EST)
 
@@ -95,6 +104,10 @@ python3 scripts/maintenance/node-net-fleet.py --once
 ./scripts/unblock-guide.py --guide ws24-device-manager-deploy
 ./scripts/unblock-guide.py --guide darkhouse-watchdog-install
 
+# Lighthouse failed-unit repair (run on Lighthouse or via remote-run.sh; dry-run by default)
+bash scripts/node-fix.sh --only units
+bash scripts/node-fix.sh --only units --apply
+
 # scheduled trace (timer installed; --run-now forces one trace)
 bash scripts/ux-trace-install.sh --run-now
 systemctl --user list-timers opencode-ux-trace.timer --no-pager
@@ -107,10 +120,11 @@ OPENCODE_SERVER_PASSWORD="$(docker exec opencode-deepseek-web sh -c 'printf %s "
 ```
 
 **Residual:** Lighthouse `b43` high transmit retry remains hardware/wired
-remediation; ws24 gateway-probe deploy and Darkhouse watchdog rollout require
-the interactive sudo recipes above (the agent attempted `sudo -n` on both hosts
-and got rc=1 password-required). On ws24 keep `device-manager-recover.timer` as
-the single root recovery owner; do not also enable a root watchdog there.
+remediation; its choice (`lighthouse-b43-residual`) is still pending in
+`choice-gate.py` (recommended: monitor). ws24 gateway-probe deploy and
+Darkhouse watchdog rollout were completed interactively via `unblock-guide.py`
+on 2026-12-27; keep `device-manager-recover.timer` as the single root recovery
+owner on ws24.
 
 ## Where we are — 2026-12-24 (linked Evidence workspace, committed and restarted)
 

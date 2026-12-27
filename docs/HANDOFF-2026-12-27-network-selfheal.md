@@ -204,6 +204,13 @@ and `sudo systemctl start audit-rules.service` returned rc=0. Verification:
 icon watch, and `sudo auditctl -l` shows `-a never,task` plus one
 `-w /usr/share/icons -p wa -k gtk-icon-watch`.
 
+Follow-up failed-unit repair: `scripts/node-fix.sh --only units` now backs up
+`/etc/tor/torrc`, replaces the invalid `Log notice sysout` line, verifies and
+starts/enables tor, starts fix-wifi, and keeps accounts-daemon disabled. Applied
+on Lighthouse with backup `/etc/tor/torrc.bak-20261227T184238Z`; verification:
+tor active/enabled, fix-wifi `Result=success`, accounts-daemon inactive/
+disabled, and `systemctl --failed` reports 0 units.
+
 ### 6. Interactive blocker workflow for next session
 
 Use the existing operator surfaces before treating a blocker as prose:
