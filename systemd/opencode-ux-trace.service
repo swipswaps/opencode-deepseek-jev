@@ -1,0 +1,19 @@
+[Unit]
+Description=opencode interaction trace into ux.db and observability ledger
+Documentation=https://github.com/swipswaps/opencode-deepseek-jev
+StartLimitIntervalSec=300
+StartLimitBurst=3
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+# REPO is baked in by scripts/ux-trace-install.sh (no sudo needed).
+EnvironmentFile=-__REPO__/.env.local
+WorkingDirectory=__REPO__
+ExecStart=__REPO__/scripts/browser-python.sh __REPO__/scripts/ux-trace.py https://localhost:5099 --insecure --ledger --out __REPO__/logs/ux --db __REPO__/data/observability/ux.db
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+NoNewPrivileges=true

@@ -1,5 +1,7 @@
 # Handoff — opencode-deepseek-jev
 
+> **Network self-heal + audit-rules + scheduled trace (PIN) 2026-12-27:** commit `bbb6039` pushed; all three mesh nodes online. ws24 gateway-probe code and Darkhouse watchdog rollout are staged and covered by interactive sudo recipes (`unblock-guide.py --guide ws24-device-manager-deploy|darkhouse-watchdog-install`); Lighthouse audit-rules duplicate is fixed and reloaded; hourly `opencode-ux-trace.timer` updates `ux.db` + observability ledger. Remaining hardware residual: Lighthouse `b43`. See `README.md` (Where we are), `docs/HANDOFF-2026-12-27-network-selfheal.md`, and `scripts/README.txt`.
+
 > **System/Evidence repair + Obsidian (PIN) 2026-12-23:** incident index rebuilt
 > and refreshed hourly; F45 helper/portal fixed; Obsidian installed. See
 > `docs/HANDOFF-2026-12-23-system-evidence.md`. Fedora 45 auto-mount now configured+mounted (2026-12-24).

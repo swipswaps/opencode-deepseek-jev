@@ -71,6 +71,16 @@ main() {
         say "FAIL: install requires root (use sudo)"
         return 2
     fi
+    local installed="/usr/local/sbin/device-manager.py"
+    if [ -f "$installed" ]; then
+        local backup="${installed}.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+        if cp -a "$installed" "$backup"; then
+            say "backup: $backup"
+        else
+            say "FAIL: backup $installed"
+            return 1
+        fi
+    fi
     say "installer db=$db host=$host dry_run=no"
     if ! python3 "$src" --db "$db" install-system --host "$host"; then
         say "FAIL install-system"

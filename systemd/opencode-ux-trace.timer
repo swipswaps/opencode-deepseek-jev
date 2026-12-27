@@ -1,0 +1,13 @@
+[Unit]
+Description=Trace the hosted UI into ux.db and observability.db hourly
+Documentation=https://github.com/swipswaps/opencode-deepseek-jev
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+AccuracySec=60
+Unit=opencode-ux-trace.service
+
+[Install]
+WantedBy=timers.target

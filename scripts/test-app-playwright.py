@@ -183,14 +183,16 @@ def _check_once(context, base: str, route: dict, timeout: int, shots: Path, widt
                 if page.locator("h3").filter(has_text="ws24-priv-agent").count() == 0:
                     errors.append("network: selecting the recovery node did not open its focus panel")
             header = page.locator("#network-section-timeline-header")
-            if header.count() == 0:
+            try:
+                header.first.wait_for(state="attached", timeout=timeout)
+            except Exception:  # noqa: BLE001 - timeout means the contract is absent
                 errors.append("network: timeline collapsible header missing")
             else:
-                header.evaluate("b => b.click()")
+                header.first.evaluate("b => b.click()")
                 page.wait_for_timeout(250)
-                if header.get_attribute("aria-expanded") != "true":
+                if header.first.get_attribute("aria-expanded") != "true":
                     errors.append("network: timeline section did not expand")
-                header.evaluate("b => b.click()")
+                header.first.evaluate("b => b.click()")
                 page.wait_for_timeout(150)
         shot = shots / ("%s-%d.png" % (route["id"], width))
         page.screenshot(path=str(shot), full_page=True)

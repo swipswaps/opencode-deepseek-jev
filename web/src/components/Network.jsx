@@ -901,11 +901,11 @@ const LiveSection = memo(function LiveSection({ theme, dbIfaceNames, onInspectLi
       }
       if (item.connected && !item.gw_up) {
         addStall(item, "DIAGNOSTIC", `gateway ${item.gw || "?"} unreachable`,
-          "nmcli still reports connected, so recover does not reconnect on gateway loss alone; manual restore/reset can reapply the DB policy or reset the hardware.");
+          "nmcli still reports connected: the primary role probes the default gateway each cycle and disconnects/reconnects after two consecutive failed probes (hysteresis, no driver reload); secondary roles stay observe-only.");
       }
       if (item.rtt_ms != null && item.rtt_ms > 100) {
         addStall(item, "DIAGNOSTIC", `gateway RTT ${fmtNum(item.rtt_ms, 1)} ms > 100 ms`,
-          "latency does not trigger a reset or failover; recover only acts when nmcli reports disconnected or the radio is absent.");
+          "latency does not trigger a reset or failover; recover only acts on nmcli disconnected/absent state or repeated primary gateway-probe failure.");
       }
       if (item.signal_dbm != null && item.signal_dbm < -70) {
         addStall(item, "DIAGNOSTIC", `weak signal ${fmtNum(item.signal_dbm, 0)} dBm (< -70)`,

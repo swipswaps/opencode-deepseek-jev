@@ -33,7 +33,11 @@ after a boot where the USB disk is late, and the migration must be reversible.
 - `device-manager.py` / `device-manager-install.sh` — SQLite-managed Wi-Fi
   lifecycle and bounded recovery. Defers `connecting*`, waits 45 s, requires
   two consecutive failures plus a 300 s hardware cooldown, serializes runs
-  with an overlap lock, and uses a 60 s timer. Install with
+  with an overlap lock, and uses a 60 s timer. For the primary role it also
+  probes the default route and gateway (`ping -I iface`) each cycle: an
+  attached-without-path radio is treated as disconnected only after two
+  consecutive failed probes (hysteresis recorded as `path_probe` events), then
+  disconnected and reconnected without a driver reload. Install with
   `sudo bash scripts/maintenance/device-manager-install.sh`; self-test with
   `python3 scripts/maintenance/device-manager.py --self-test`.
 - `node-net-watchdog.py` / `node-net-fleet.py` — per-node network truth
@@ -45,6 +49,12 @@ after a boot where the USB disk is late, and the migration must be reversible.
   `python3 scripts/maintenance/node-net-fleet.py --once`,
   `python3 scripts/maintenance/node-net-fleet.py --deploy --only Lighthouse`,
   `python3 scripts/maintenance/node-net-watchdog.py --self-test`.
+- `audit-rules-dedupe.py` — guarded offline dedupe of `/etc/audit/rules.d`
+  fragments (keeps first natural-version occurrence, timestamped backups,
+  recheck, read-only `augenrules --check`; never loads kernel rules). Commands:
+  `python3 scripts/maintenance/audit-rules-dedupe.py --dry-run`,
+  `sudo python3 scripts/maintenance/audit-rules-dedupe.py --apply`,
+  `python3 scripts/maintenance/audit-rules-dedupe.py --self-test`.
 - Top-level helpers: `scripts/host-preflight.sh`, `scripts/usb3-verify.sh`,
   `scripts/check-script-telemetry.py`, `scripts/move-opencode-db.sh`,
   `scripts/response-gate.sh`.

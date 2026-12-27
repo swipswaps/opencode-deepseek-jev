@@ -918,7 +918,15 @@ ux-trace.py
     handoff report to logs/ux/report.md. Findings: console/page errors, 390px
     overflow, page-wall height, click targets <24px, overlaps. --check,
     --self-test (gated in test-hygiene.sh), --json, --ocr (reads each shot back
-    to text via tesseract; text is untrusted). Runbook "ux-trace".
+    to text via tesseract; text is untrusted), --user/--password (or
+    OPENCODE_SERVER_PASSWORD), --insecure, --ledger (records a TRACE row in
+    observability.db). Runbook "ux-trace".
+
+ux-trace-install.sh
+    Installs the user-level opencode-ux-trace.timer (no sudo) to run the
+    authenticated UI trace hourly, updating ux.db, logs/ux/report.md, and a
+    TRACE ledger row in observability.db. --write-only/--run-now/--uninstall/
+    --self-test; units live in systemd/opencode-ux-trace.{service,timer}.
 
 chrome-cdp-attach.sh
     Run ON THE HOST to make the user's Chrome CDP-reachable on their own
@@ -2416,6 +2424,7 @@ Catalog backfill — 2026-12-18
   maintenance/usb-uas-guard.py          fix JMS578 root-disk UAS via kernel/modprobe quirks and blacklist unused wl module (--plan/--apply/--self-test; root apply + reboot).
   maintenance/n8n-editor-proxy.py       authenticated Caddy-to-loopback n8n HTTP/WebSocket bridge; installs n8n-editor-proxy.service (--serve/--install-service/--self-test).
   maintenance/n8n-plugins.py            allowlisted n8n community-node install/status/uninstall with metadata backups and loopback health checks (--install observability/--status/--self-test).
+  maintenance/audit-rules-dedupe.py     guarded offline dedupe of /etc/audit/rules.d fragments with natural-order lookup, timestamped backups, recheck, and read-only augenrules --check (--dry-run/--apply/--json/--self-test; never loads kernel rules).
 
 Catalog backfill — 2026-12-22
 -----------------------------

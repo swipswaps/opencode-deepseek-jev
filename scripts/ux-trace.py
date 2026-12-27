@@ -52,10 +52,12 @@ main() wrapper, exit via return.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import shutil
 import sqlite3
+import ssl
 import subprocess
 import sys
 import time
@@ -197,16 +199,36 @@ def now_utc() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def fetch_rev(base: str) -> str:
+def auth_headers(user: str = "", password: str = "") -> dict:
+    if not password:
+        return {}
+    raw = ("%s:%s" % (user, password)).encode("utf-8")
+    return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}
+
+
+def open_url(base: str, path: str, timeout: float = 5, user: str = "",
+             password: str = "", insecure: bool = False):
+    url = base.rstrip("/") + path
+    req = urllib.request.Request(url, headers=auth_headers(user, password))
+    if insecure and url.startswith("https://"):
+        return urllib.request.urlopen(req, timeout=timeout,
+                                      context=ssl._create_unverified_context())
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def fetch_rev(base: str, user: str = "", password: str = "",
+              insecure: bool = False) -> str:
     try:
-        with urllib.request.urlopen(base + "/api/rev", timeout=5) as r:
+        with open_url(base, "/api/rev", timeout=5, user=user, password=password,
+                      insecure=insecure) as r:
             d = json.loads(r.read().decode("utf-8"))
         return str(d.get("served") or d.get("head") or "unknown")
     except Exception:
         return "unknown"
 
 
-def wait_for_server(base: str, tries: int = 40, delay: float = 0.5) -> bool:
+def wait_for_server(base: str, tries: int = 40, delay: float = 0.5,
+                    user: str = "", password: str = "", insecure: bool = False) -> bool:
     """Poll until the dashboard answers 200 before tracing.
 
     Without this, a run fired right after `restart opencode-web` sees every
@@ -214,7 +236,8 @@ def wait_for_server(base: str, tries: int = 40, delay: float = 0.5) -> bool:
     """
     for _ in range(tries):
         try:
-            with urllib.request.urlopen(base + "/", timeout=3) as r:
+            with open_url(base, "/", timeout=3, user=user, password=password,
+                          insecure=insecure) as r:
                 if getattr(r, "status", 200) == 200:
                     return True
         except Exception:
@@ -383,7 +406,8 @@ def norm_event(ev: dict) -> dict:
     }
 
 
-def check(base: str) -> int:
+def check(base: str, user: str = "", password: str = "",
+          insecure: bool = False) -> int:
     print("=== ux-trace.py --check ===")
     rc = 0
     try:
@@ -402,7 +426,11 @@ def check(base: str) -> int:
         print("  SKIP  chromium unavailable -> playwright install chromium (%s)" % e)
         return 1
     try:
-        urllib.request.urlopen(base + "/", timeout=5)
+        with open_url(base, "/", timeout=5, user=user, password=password,
+                      insecure=insecure) as r:
+            code = getattr(r, "status", 200)
+        if code != 200:
+            raise RuntimeError("HTTP %s" % code)
         print("  PASS  server reachable at %s" % base)
     except Exception as e:
         rc = 1
@@ -522,7 +550,8 @@ def click_tab(page, name: str) -> bool:
 
 
 def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
-        use_ocr: bool = True) -> dict:
+        use_ocr: bool = True, user: str = "", password: str = "",
+        insecure: bool = False, ledger: bool = False) -> dict:
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -538,25 +567,31 @@ def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
     init_schema(con)
 
     engine = ocr_engine(repo) if use_ocr else "off"
-    rev = fetch_rev(base)
+    rev = fetch_rev(base, user=user, password=password, insecure=insecure)
     all_runs = []
     totals = {"pass": 0, "fail": 0, "warn": 0, "skip": 0}
     loaded_pages = 0
     ts = now_utc()
 
-    if not wait_for_server(base):
+    if not wait_for_server(base, user=user, password=password, insecure=insecure):
         print("FAIL: server not reachable at %s "
               "(start it: ./scripts/web.sh or ./scripts/dashboard.sh)" % base)
         con.close()
-        return {"ts": ts, "rev": rev, "base": base, "db": str(db), "ocr": engine,
-                "runs": [], "totals": {"pass": 0, "fail": 1, "warn": 0, "skip": 0},
-                "result": "FAIL"}
+        summary = {"ts": ts, "rev": rev, "base": base, "db": str(db), "ocr": engine,
+                   "runs": [], "totals": {"pass": 0, "fail": 1, "warn": 0, "skip": 0},
+                   "result": "FAIL"}
+        if ledger:
+            record_ledger(summary, repo)
+        return summary
 
+    creds = {"username": user, "password": password} if password else None
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for path in PAGES:
             url = base + path
-            page = browser.new_page(viewport=DESKTOP)
+            ctx = browser.new_context(viewport=DESKTOP, ignore_https_errors=insecure,
+                                      http_credentials=creds)
+            page = ctx.new_page()
             page.add_init_script(RECORDER_JS)
             errors = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -567,7 +602,7 @@ def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
 
             t0 = time.time()
             try:
-                page.goto(url, wait_until="networkidle", timeout=15000)
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
             except Exception as e:
                 pr["fail"] += 1
                 pr["findings"].append({"severity": "error", "code": "load_failed",
@@ -585,11 +620,11 @@ def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
                 all_runs.append({"page": path, "pass": 0, "fail": 1, "warn": 0,
                                  "skip": 0, "clicks": 0, "drags": 0, "scrolls": 0,
                                  "hotspots": 0, "findings": pr["findings"]})
-                page.close()
+                ctx.close()
                 continue
 
             loaded_pages += 1
-            page.wait_for_timeout(300)
+            page.wait_for_timeout(1000)
             duration_ms = int((time.time() - t0) * 1000)
 
             # --- hotspots (at scroll 0, desktop) -------------------------
@@ -759,18 +794,51 @@ def run(base: str, outdir: Path, db: Path, repo: Path | None = None,
                              "drags": drags, "scrolls": scrolls,
                              "hotspots": len(visible_hotspots),
                              "findings": pr["findings"]})
-            page.close()
+            ctx.close()
         browser.close()
 
     if loaded_pages == 0:
         print("FAIL: 0 of %d pages loaded — nothing was traced" % len(PAGES))
     con.close()
     result = "FAIL" if (totals["fail"] or loaded_pages == 0) else "PASS"
-    return {
+    summary = {
         "ts": ts, "rev": rev, "base": base, "db": str(db), "ocr": engine,
         "pages_loaded": loaded_pages, "runs": all_runs, "totals": totals,
         "result": result,
     }
+    if ledger:
+        record_ledger(summary, repo)
+    return summary
+
+
+def record_ledger(summary: dict, repo: Path | None) -> bool:
+    if not repo:
+        return False
+    ledger_script = repo / "scripts" / "ledger.py"
+    if not ledger_script.is_file():
+        return False
+    t = summary.get("totals") or {}
+    detail = "pages=%s pass=%s fail=%s warn=%s skip=%s db=%s" % (
+        summary.get("pages_loaded", 0), t.get("pass", 0), t.get("fail", 0),
+        t.get("warn", 0), t.get("skip", 0), summary.get("db", ""))
+    argv = [sys.executable, str(ledger_script), "record", "--type", "TRACE",
+            "--actor", "ux-trace.py", "--tool", "ux-trace.py",
+            "--resource", str(summary.get("base") or ""),
+            "--verdict", str(summary.get("result") or "UNKNOWN"),
+            "--detail", detail[:300], "--rev", str(summary.get("rev") or ""),
+            "--source", "ux-trace.py",
+            "--key", "ux-trace-%s-%s" % (summary.get("ts", ""), summary.get("rev", ""))]
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        out, err = proc.communicate(timeout=20)
+    except Exception as exc:
+        print("ledger record failed: %s" % exc)
+        return False
+    if proc.returncode != 0:
+        print("ledger record failed: %s" % ((err or out).strip()[:200]),
+              file=sys.stderr)
+    return proc.returncode == 0
 
 
 def write_report(summary: dict, outdir: Path) -> Path:
@@ -867,6 +935,9 @@ def self_test() -> int:
           "ocr_image: unknown engine -> empty")
     check(ocr_engine(None) in ("tesseract", "tesseract.js", "off"),
           "ocr_engine returns a known engine")
+    check(auth_headers("opencode", "secret").get("Authorization") ==
+          "Basic b3BlbmNvZGU6c2VjcmV0" and auth_headers("", "") == {},
+          "basic-auth header helper is deterministic")
 
     print("\n  result: %d pass, %d fail" % (ok, fail))
     return 0 if fail == 0 else 1
@@ -882,20 +953,27 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--self-test", action="store_true", help="offline self-test (no browser)")
     ap.add_argument("--ocr", action="store_true",
                     help="also read screenshots back via local OCR into ux_shot (slow)")
+    ap.add_argument("--user", default=os.environ.get("OPENCODE_TRACE_USER", "opencode"))
+    ap.add_argument("--password", default=os.environ.get("OPENCODE_SERVER_PASSWORD", ""))
+    ap.add_argument("--insecure", action="store_true",
+                    help="accept the local self-signed HTTPS certificate")
+    ap.add_argument("--ledger", action="store_true",
+                    help="record a TRACE row in data/observability/observability.db")
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
     base = args.base.rstrip("/")
 
     if args.self_test:
         return self_test()
     if args.check:
-        return check(base)
+        return check(base, args.user, args.password, args.insecure)
 
     repo = resolve_repo(Path(__file__).parent) or resolve_repo(Path.cwd())
     out = args.out or ((repo / "logs" / "ux") if repo else Path("logs/ux"))
     db = args.db or ((repo / "data" / "observability" / "ux.db") if repo
                      else Path("data/observability/ux.db"))
 
-    summary = run(base, out, db, repo, args.ocr)
+    summary = run(base, out, db, repo, args.ocr, args.user, args.password,
+                  args.insecure, args.ledger)
 
     if args.json:
         print(json.dumps(summary))

@@ -328,6 +328,13 @@ PY
         cat "$work/usability_inst.txt"
     fi
 
+    if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/ux-trace-install.sh" --self-test > "$work/ux_trace_inst.txt" 2>&1; then
+        ok 'ux-trace-install: self-test'
+    else
+        bad 'ux-trace-install: self-test'
+        cat "$work/ux_trace_inst.txt"
+    fi
+
     if timeout "${CHECK_TIMEOUT:-120}" bash "$REPO/scripts/usability-guide.sh" --self-test > "$work/usability_guide.txt" 2>&1; then
         ok 'usability-guide: self-test'
     else

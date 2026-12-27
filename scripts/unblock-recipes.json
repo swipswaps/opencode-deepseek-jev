@@ -178,6 +178,71 @@
           "kind": "accept"
         }
       ]
+    },
+    {
+      "id": "ws24-device-manager-deploy",
+      "title": "Deploy the gateway-path probe to ws24 device-manager-recover",
+      "why": "The repo device-manager.py has primary-role default-route/gateway probing with two-cycle attached_no_path hysteresis and a 35-check self-test; the installed root copy is older. The installer now backs up the installed script before replacing it. Local sudo needs a password, so run this from an interactive terminal.",
+      "recommended": "deploy",
+      "checks": [
+        {"id": "installer", "kind": "path", "path": "scripts/maintenance/device-manager-install.sh", "label": "device-manager-install.sh present"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"},
+        {"id": "sudo", "kind": "sudo", "label": "sudo works without a password prompt"}
+      ],
+      "options": [
+        {
+          "id": "deploy",
+          "label": "Authenticate sudo in this terminal, back up, and install the updated device-manager",
+          "kind": "run",
+          "needs_sudo": true,
+          "commands": [
+            {"argv": ["sudo", "bash", "scripts/maintenance/device-manager-install.sh"], "why": "back up /usr/local/sbin/device-manager.py, sync units, start device-manager-recover.timer"}
+          ],
+          "verify": [
+            ["systemctl", "is-active", "device-manager-recover.timer"],
+            ["python3", "scripts/maintenance/node-net-fleet.py", "--once"]
+          ],
+          "verify_timeout": 180
+        },
+        {
+          "id": "defer",
+          "label": "Defer the ws24 rollout",
+          "kind": "defer"
+        }
+      ]
+    },
+    {
+      "id": "darkhouse-watchdog-install",
+      "title": "Roll out the updated root node-net-watchdog.py on Darkhouse",
+      "why": "Darkhouse still runs the 2026-12-22 root watchdog. The updated script includes legacy-takeover fail-closed checks and now backs up the installed script before replacing it. The remote sudo prompt needs an interactive terminal via ssh -t.",
+      "recommended": "install-now",
+      "checks": [
+        {"id": "ssh", "kind": "command", "command": "ssh", "label": "ssh is on PATH"},
+        {"id": "script", "kind": "path", "path": "scripts/maintenance/node-net-watchdog.py", "label": "updated watchdog script present"},
+        {"id": "darkhouse_ssh", "kind": "command_output", "argv": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "owner@10.100.0.25", "true"], "label": "Darkhouse reachable over SSH"},
+        {"id": "tty", "kind": "tty", "label": "an interactive terminal is attached"}
+      ],
+      "options": [
+        {
+          "id": "install-now",
+          "label": "Copy the current watchdog and install it over ssh -t (backup first)",
+          "kind": "run",
+          "commands": [
+            {"argv": ["scp", "scripts/maintenance/node-net-watchdog.py", "owner@10.100.0.25:/tmp/node-net-watchdog.py"], "why": "stage the tested repo script on Darkhouse"},
+            {"argv": ["ssh", "-t", "owner@10.100.0.25", "sudo python3 /tmp/node-net-watchdog.py --install-service"], "why": "back up installed watchdog and install/enable the root timer; remote sudo prompts in this terminal"}
+          ],
+          "verify": [
+            ["ssh", "-o", "BatchMode=yes", "owner@10.100.0.25", "systemctl", "is-active", "node-net-watchdog.timer"],
+            ["python3", "scripts/maintenance/node-net-fleet.py", "--once"]
+          ],
+          "verify_timeout": 180
+        },
+        {
+          "id": "defer",
+          "label": "Defer the Darkhouse rollout",
+          "kind": "defer"
+        }
+      ]
     }
   ]
 }

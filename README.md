@@ -13,71 +13,104 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
-## Where we are — 2026-12-27 (three-node network self-heal hardening)
+## Where we are — 2026-12-27 (three-node network self-heal, audit-rules fix, scheduled traces)
 
 > **Canonical starting point for this round.** Older dated sections remain
-> history. Evidence: `logs/network-selfheal-20261227/` and
-> `logs/ux-closeout/network-selfheal-20261227/`.
+> history. Evidence: `logs/network-selfheal-20261227/`, `logs/ux/`,
+> `logs/ux-closeout/network-app-20261227/`, `data/observability/ux.db`,
+> `data/observability/observability.db` (ledger), and
+> `docs/HANDOFF-2026-12-27-network-selfheal.md`.
 
-### What changed
+### Where we are
 
-1. **Fixed the Lighthouse recovery conflict.** `node-net-watchdog.py` and
-   `node-net-fleet.py` now verify that conflicting legacy recovery units
-   (`device-manager-recover.timer`, `device-manager-recover.service`, the old
-   dispatcher and sibling timers) are inactive/disabled during takeover, and
-   fail closed if one remains active. Lighthouse had both watchdogs enabled:
-   the legacy `device-manager-recover.timer` reactivated `wlp0s20u2` while
-   `node-net-watchdog` tried to quiesce the flapping secondary, producing the
-   repeated `quiesce_failed` loop. Deployment on 2026-12-27 left
-   `node-net-watchdog.timer` active and `device-manager-recover.timer`
-   inactive/disabled; Lighthouse is now degraded only by the known hardware
-   `b43` transmit-retry risk on primary `wlp2s0b1`, with both radios carrying
-   a gateway-reachable path.
-2. **Hardened ws24's database-managed radios.** `device-manager.py` now
-   defers `connecting*` states, waits 45 s for activation, requires two
-   consecutive failed recoveries plus a 300 s hardware cooldown before
-   `driver_reload`/USB reset, runs under an overlap lock, and schedules every
-   60 s. USB `wlp0s16f0u2` is an enabled metric-100 standby on `belkin2 1`.
-   Forced reconnect tests through the installed service recovered in 8.7 s and
-   18.8 s (service wall 9.66 s for the latter; total includes `nmcli` teardown),
-   with zero driver reloads; a 130 s observation recorded zero failures or
-   reloads. Isolated PCI reconnect measured 5.6–7.2 s; no persistent
-   `rtl8188ee` latency was reproduced.
-3. **Fixed the dashboard RUM 502 found by computer use.** Real Chrome audit of
-   `/app/#network` showed `POST /api/rum` returning 502 because slow synchronous
-   `/api/network` work held the Node event loop past the default 5 s keep-alive
-   timeout, resetting Caddy's upstream connection. `scripts/dashboard.mjs` now
-   sets `keepAliveTimeout=65 s`, `headersTimeout=70 s`, and
-   `requestTimeout=120 s`. Re-run of the real-Chrome audit on desktop and
-   mobile returned **0 findings**, with fresh screenshots in
-   `logs/ux-closeout/network-selfheal-20261227/`.
-4. **Fleet truth is freshest-state aware.** `node-net-fleet.py` now selects the
-   newest state file instead of preferring a stale legacy path, and records
-   per-node mode/online/radio truth in `data/observability/node-networks.json`.
+- `ws24`: both radios gateway-reachable; root `device-manager-recover.timer`
+  active (installed copy older than repo). Gateway-path probe code and
+  35-check self-test are ready; live rollout is blocked only by local sudo
+  password authentication (`unblock-guide.py --guide ws24-device-manager-deploy`).
+- `Lighthouse`: `node-net-watchdog.timer` active, legacy
+  `device-manager-recover.timer` inactive/disabled. `audit-rules.service`
+  duplicate-watch failure is fixed and reloaded (`Result=success`); known
+  `b43` transmit-retry residual remains hardware/wired work.
+- `Darkhouse`: healthy; updated `node-net-watchdog.py` staged at
+  `/tmp/node-net-watchdog.py` with passing self-test; rollout is blocked only
+  by remote sudo (`unblock-guide.py --guide darkhouse-watchdog-install`).
+- Dashboard verification is reconciled: `test-dashboard.sh` 173/0,
+  `test-hygiene.sh` 155/0, `lint.sh` 579/0, `test-patterns.sh` 6/0,
+  Playwright `--route network` 4/0.
+- Scheduled interaction trace is installed: user timer
+  `opencode-ux-trace.timer` runs hourly, first run **PASS** (6 pages, 22 pass,
+  0 fail, 23 warn), writes `data/observability/ux.db`,
+  `logs/ux/report.md`, and `TRACE` rows in `observability.db`.
 
-### Current fleet state (measured 2026-12-27 09:53 EST)
+### How we got here
+
+1. **Three-node self-heal hardening (commit `bbb6039`).** `node-net-watchdog.py`
+   and `node-net-fleet.py` made legacy-timer takeover fail closed, fixed the
+   Lighthouse dual-watchdog `quiesce_failed` loop, hardened ws24 45 s connect /
+   cooldown / overlap-lock recovery, and fixed the dashboard RUM 502 by raising
+   Node keep-alive/header/request timeouts.
+2. **Lighthouse audit-rules clue from the chat logs.** `audit-rules.service`
+   exited 1 on a duplicate `-w /usr/share/icons/ -p wa -k gtk-icon-watch` in
+   both `audit.rules` and `gtk-icon.rules`; the kernel returns `-EEXIST` and
+   userspace prints `Rule exists`. New `audit-rules-dedupe.py` backs up and
+   removes the later duplicate in augenrules order without loading the kernel;
+   applied on Lighthouse with backup, recheck `duplicates=0`, then
+   `audit-rules.service` reloaded to `Result=success`.
+3. **Closed the ws24 attached-without-path blind spot (code).** Added a bounded
+   primary-role default-route + `ping -I iface` gateway probe with two-cycle
+   hysteresis and `path_probe` events; ws24 rollout awaits interactive sudo.
+   `device-manager-install.sh` and `node-net-watchdog.py` now back up the old
+   installed script before replacing it.
+4. **Reconciled the dashboard tests.** Stopped the stale foil Chrome GPU load,
+   then a fresh Playwright trace showed `#network-section-timeline-header` is
+   present but rendered after `/api/network` returns; fixed the test to wait for
+   it instead of asserting immediately.
+5. **Added reusable schedule + interactive sudo surfaces.** `ux-trace.py` now
+   supports HTTPS Basic auth, `--insecure`, and `--ledger`; new
+   `scripts/ux-trace-install.sh` plus `systemd/opencode-ux-trace.{service,timer}`
+   schedule hourly traces into `ux.db` + ledger. New `unblock-guide.py`
+   recipes (`ws24-device-manager-deploy`, `darkhouse-watchdog-install`) make the
+   sudo gates explicit, interactive, verified, and ledger-recorded.
+
+### Current fleet state (measured 2026-12-27 13:15 EST)
 
 | Node | Mode | Overall | Notes |
 |---|---|---|---|
-| `ws24` `10.100.0.24` | shared observer + root `device-manager-recover.timer` | healthy | both radios gateway-reachable; USB metric 100 standby |
-| `Lighthouse` `10.100.0.1` | root `node-net-watchdog.timer` | degraded | known `b43` retry risk only; legacy timer inactive/disabled |
-| `Darkhouse` `10.100.0.25` | root `node-net-watchdog.timer` | healthy | existing root unit; updated script self-test passed remotely |
+| `ws24` `10.100.0.24` | shared observer + root `device-manager-recover.timer` | healthy | both radios gateway-reachable; probe rollout waits interactive sudo |
+| `Lighthouse` `10.100.0.1` | root `node-net-watchdog.timer` | degraded | `b43` retry risk; audit-rules fixed and service success |
+| `Darkhouse` `10.100.0.25` | root `node-net-watchdog.timer` | healthy | updated watchdog staged in `/tmp`; rollout waits interactive sudo |
 
-### Verify
+### How to use
 
 ```bash
+# self-tests and fleet truth
 python3 scripts/maintenance/device-manager.py --self-test
+python3 scripts/maintenance/audit-rules-dedupe.py --self-test
 python3 scripts/maintenance/node-net-watchdog.py --self-test
-python3 scripts/maintenance/node-net-fleet.py --self-test
 python3 scripts/maintenance/node-net-fleet.py --once
-CHROME_PATH=/home/owner/.local/bin/google-chrome bash scripts/app-ux-audit.sh --views network --shots logs/ux-closeout/network-selfheal-20261227
+
+# pending human decisions and interactive sudo rollout (run in your terminal)
+./scripts/choice-gate.py
+./scripts/unblock-guide.py --list
+./scripts/unblock-guide.py --guide ws24-device-manager-deploy
+./scripts/unblock-guide.py --guide darkhouse-watchdog-install
+
+# scheduled trace (timer installed; --run-now forces one trace)
+bash scripts/ux-trace-install.sh --run-now
+systemctl --user list-timers opencode-ux-trace.timer --no-pager
+sqlite3 data/observability/ux.db "select ts,page,result,clicks,hotspots from ux_run order by id desc limit 10"
+python3 scripts/ledger.py show --type TRACE --tail 10
+
+# dashboard/browser verification
+GATES_RUN_BY_PARENT=1 bash scripts/test-dashboard.sh
+OPENCODE_SERVER_PASSWORD="$(docker exec opencode-deepseek-web sh -c 'printf %s "$OPENCODE_SERVER_PASSWORD"')" ./scripts/browser-python.sh scripts/test-app-playwright.py --route network --shots logs/ux-closeout/network-app-20261227
 ```
 
 **Residual:** Lighthouse `b43` high transmit retry remains hardware/wired
-remediation; the updated watchdog script on Darkhouse waits for a root
-install (`sudo python3 /tmp/node-net-watchdog.py --install-service`). On ws24
-the watchdog runs as the user observer while `device-manager-recover.timer`
-owns root recovery.
+remediation; ws24 gateway-probe deploy and Darkhouse watchdog rollout require
+the interactive sudo recipes above (the agent attempted `sudo -n` on both hosts
+and got rc=1 password-required). On ws24 keep `device-manager-recover.timer` as
+the single root recovery owner; do not also enable a root watchdog there.
 
 ## Where we are — 2026-12-24 (linked Evidence workspace, committed and restarted)
 

@@ -1461,6 +1461,11 @@ def install_service(takeover=True):
         return 2
     unit = render_service("root")
     INSTALL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if INSTALL_PATH.exists():
+        backup = INSTALL_PATH.with_name(
+            INSTALL_PATH.name + ".bak-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+        shutil.copy2(str(INSTALL_PATH), str(backup))
+        say("backup %s" % backup)
     shutil.copy2(os.path.abspath(__file__), str(INSTALL_PATH))
     os.chmod(str(INSTALL_PATH), 0o755)
     SERVICE_PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -49,6 +49,8 @@ CONNECT_TIMEOUT_SECONDS = 45
 HARDWARE_FAILURE_THRESHOLD = 2
 HARDWARE_COOLDOWN_SECONDS = 300
 TIMER_INTERVAL_SECONDS = 60
+PATH_FAILURE_THRESHOLD = 2
+PATH_PROBE_TIMEOUT_SECONDS = 4
 
 SEEDS = {
     "laptop": [
@@ -550,6 +552,131 @@ def state_is_in_progress(state):
     value = str(state or "")
     return (value.startswith("connecting") or value.startswith("deactivating") or
             value.startswith("activating"))
+
+
+def parse_default_routes(text):
+    rows = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line.startswith("default"):
+            continue
+        parts = line.split()
+        gw = ""
+        dev = ""
+        metric = 0
+        i = 0
+        while i < len(parts):
+            if parts[i] == "via" and i + 1 < len(parts):
+                gw = parts[i + 1]
+                i += 2
+                continue
+            if parts[i] == "dev" and i + 1 < len(parts):
+                dev = parts[i + 1]
+                i += 2
+                continue
+            if parts[i] == "metric" and i + 1 < len(parts):
+                try:
+                    metric = int(parts[i + 1])
+                except ValueError:
+                    metric = 0
+                i += 2
+                continue
+            i += 1
+        if dev:
+            rows.append({"gw": gw, "dev": dev, "metric": metric, "raw": line})
+    rows.sort(key=lambda r: (r["metric"], r["dev"]))
+    return rows
+
+
+def default_routes():
+    rc, out, err = run(["ip", "-4", "route", "show", "default"],
+                       timeout=PATH_PROBE_TIMEOUT_SECONDS)
+    if rc != 0:
+        return []
+    return parse_default_routes(out)
+
+
+def parse_ping_output(text, rc):
+    out = {"ok": False, "healthy": False, "loss_pct": 100.0, "rtt_ms": None}
+    if rc not in (0, 1):
+        return out
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)%\s+packet loss", text or "")
+    loss = float(m.group(1)) if m else 100.0
+    rtt = None
+    r_m = re.search(r"=\s*[0-9.]+/([0-9.]+)/", text or "")
+    if r_m:
+        try:
+            rtt = float(r_m.group(1))
+        except ValueError:
+            rtt = None
+    return {"ok": rc == 0 and loss < 100.0,
+            "healthy": rc == 0 and loss == 0.0,
+            "loss_pct": loss, "rtt_ms": rtt}
+
+
+def ping_stats(iface, gw):
+    if not iface or not gw:
+        return parse_ping_output("", 2)
+    rc, text, err = run(["ping", "-n", "-q", "-I", iface, "-c", "2", "-i", "0.2",
+                         "-W", "1", gw], timeout=PATH_PROBE_TIMEOUT_SECONDS)
+    return parse_ping_output(text, rc)
+
+
+def gateway_probe(iface, routes=None, ping_fn=None):
+    route_rows = default_routes() if routes is None else list(routes)
+    route = next((r for r in route_rows if r.get("dev") == iface), None)
+    result = {"ok": False, "healthy": False, "has_default": bool(route),
+              "gateway": (route or {}).get("gw") or "", "loss_pct": 100.0,
+              "rtt_ms": None, "iface": iface, "reason": ""}
+    if not route:
+        result["reason"] = "no default route"
+        return result
+    if not result["gateway"]:
+        result["reason"] = "default route has no gateway"
+        return result
+    ping = (ping_fn or ping_stats)(iface, result["gateway"])
+    result.update({
+        "ok": bool(ping.get("ok")),
+        "healthy": bool(ping.get("healthy")),
+        "loss_pct": ping.get("loss_pct"),
+        "rtt_ms": ping.get("rtt_ms"),
+        "reason": "ok" if ping.get("ok") else "gateway ping failed",
+    })
+    return result
+
+
+def path_supervision_applies(dev):
+    return (dev.get("role") or "") == "primary"
+
+
+def latest_path_probe_event(db, mac):
+    return db.execute(
+        "SELECT ts, result, detail FROM device_events WHERE permanent_mac=? "
+        "AND action='path_probe' ORDER BY id DESC LIMIT 1", (norm_mac(mac),)).fetchone()
+
+
+def record_path_probe_failure(db, mac, iface, probe):
+    detail = ("gateway=%s loss=%.0f%% rtt=%s ms reason=%s"
+              % (probe.get("gateway") or "-", float(probe.get("loss_pct") or 100.0),
+                 probe.get("rtt_ms"), probe.get("reason") or ""))
+    record_event(db, mac, iface, "path_probe", "fail", detail)
+    return consecutive_recover_failures(db, mac, "path_probe")
+
+
+def record_path_probe_ok_if_was_failing(db, mac, iface, probe):
+    last = latest_path_probe_event(db, mac)
+    if last and last["result"] == "fail":
+        detail = ("gateway=%s loss=%.0f%% rtt=%s ms"
+                  % (probe.get("gateway") or "-", float(probe.get("loss_pct") or 0.0),
+                     probe.get("rtt_ms")))
+        record_event(db, mac, iface, "path_probe", "ok", detail)
+
+
+def record_path_probe_reset_if_failing(db, mac, iface):
+    last = latest_path_probe_event(db, mac)
+    if last and last["result"] == "fail":
+        record_event(db, mac, iface, "path_probe", "reset",
+                     "reconnected after attached_no_path")
 
 
 def iso_age_seconds(ts):
@@ -1089,28 +1216,54 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
             record_event(db, mac, dev.get("iface", ""), action, "ok",
                          "in-progress: state=%s" % state)
         return True, "in-progress: state=%s" % state
+    path_attached_dead = False
     if found and state_is_connected(state):
-        rt_ok, rt = apply_runtime(dev)
-        prof_ok, prof_msg, prof = configure_profile(dev, db)
-        for msg in prof_msg:
-            say("  %s" % msg)
-        detail = "already connected"
-        if not prof_ok:
-            detail += "; profile=" + "; ".join(prof_msg)
-        if not rt_ok:
-            detail += "; runtime=" + "; ".join("%s:%s" % (s, d) for s, d in rt)
-        profile_changed = any("modified" in m or "changes=" in m for m in prof_msg)
-        changed = (dev.get("last_state") != state or
-                   dev.get("last_action") != action or not rt_ok or
-                   not prof_ok or profile_changed or bool(dev.get("last_error")))
-        update_device(db, mac, last_state=state, last_action=action,
-                      last_error="" if (rt_ok and prof_ok) else detail,
-                      last_seen=now_ts())
-        if changed:
-            record_event(db, mac, dev.get("iface", ""), action,
-                         "ok" if (rt_ok and prof_ok) else "warn", detail)
-        say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
-        return True, detail
+        if path_supervision_applies(dev):
+            probe = gateway_probe(dev.get("iface", ""))
+            if probe["ok"]:
+                record_path_probe_ok_if_was_failing(db, mac, dev.get("iface", ""), probe)
+            else:
+                streak = record_path_probe_failure(db, mac, dev.get("iface", ""), probe)
+                if streak < PATH_FAILURE_THRESHOLD:
+                    msg = ("attached_no_path gateway=%s loss=%.0f%% streak=%d/%d; "
+                           "deferring reconnect"
+                           % (probe.get("gateway") or "-",
+                              float(probe.get("loss_pct") or 100.0),
+                              streak, PATH_FAILURE_THRESHOLD))
+                    update_device(db, mac, last_state="attached_no_path",
+                                  last_action=action, last_error=msg, last_seen=now_ts())
+                    say("  defer %s iface=%s state=attached_no_path %s"
+                        % (mac, dev.get("iface"), msg))
+                    return True, msg
+                path_attached_dead = True
+                say("  attached_no_path %s iface=%s gateway=%s loss=%.0f%% streak=%d; "
+                    "disconnecting"
+                    % (mac, dev.get("iface"), probe.get("gateway") or "-",
+                       float(probe.get("loss_pct") or 100.0), streak))
+                disconnect_device(dev)
+                state = "attached_no_path"
+        if not path_attached_dead:
+            rt_ok, rt = apply_runtime(dev)
+            prof_ok, prof_msg, prof = configure_profile(dev, db)
+            for msg in prof_msg:
+                say("  %s" % msg)
+            detail = "already connected"
+            if not prof_ok:
+                detail += "; profile=" + "; ".join(prof_msg)
+            if not rt_ok:
+                detail += "; runtime=" + "; ".join("%s:%s" % (s, d) for s, d in rt)
+            profile_changed = any("modified" in m or "changes=" in m for m in prof_msg)
+            changed = (dev.get("last_state") != state or
+                       dev.get("last_action") != action or not rt_ok or
+                       not prof_ok or profile_changed or bool(dev.get("last_error")))
+            update_device(db, mac, last_state=state, last_action=action,
+                          last_error="" if (rt_ok and prof_ok) else detail,
+                          last_seen=now_ts())
+            if changed:
+                record_event(db, mac, dev.get("iface", ""), action,
+                             "ok" if (rt_ok and prof_ok) else "warn", detail)
+            say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
+            return True, detail
     failures = consecutive_recover_failures(db, mac, action)
     cooldown = recent_hardware_action(db, mac)
     hardware_due = (not reset_first and cooldown is None and
@@ -1144,6 +1297,7 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
                 update_device(db, mac, last_state="connected", last_action=action,
                               last_error="", last_seen=now_ts())
                 record_event(db, mac, dev.get("iface", ""), action, "ok", detail)
+                record_path_probe_reset_if_failing(db, mac, dev.get("iface", ""))
                 say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
                 return True, detail
             last_detail = detail
@@ -1165,6 +1319,7 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
                     update_device(db, mac, last_state="connected", last_action=action,
                                   last_error="", last_seen=now_ts())
                     record_event(db, mac, dev.get("iface", ""), action, "ok", detail)
+                    record_path_probe_reset_if_failing(db, mac, dev.get("iface", ""))
                     say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
                     return True, detail
                 last_detail = detail
@@ -1669,6 +1824,58 @@ def self_test():
               state_is_in_progress("connecting (configuring)") and
               not state_is_in_progress("disconnected"))
         check("connect timeout", CONNECT_TIMEOUT_SECONDS >= 45)
+        routes = parse_default_routes(
+            "default via 192.168.4.1 dev wlp5s0 proto dhcp src 192.168.4.50 metric 50\n"
+            "default via 10.0.0.1 dev wlp0s16f0u1 proto dhcp metric 600\n")
+        check("parse default routes", len(routes) == 2 and
+              routes[0]["dev"] == "wlp5s0" and routes[0]["gw"] == "192.168.4.1" and
+              routes[0]["metric"] == 50)
+        dead_ping = parse_ping_output(
+            "2 packets transmitted, 0 received, 100% packet loss, time 1001ms\n", 1)
+        check("ping parse loss", not dead_ping["ok"] and dead_ping["loss_pct"] == 100.0)
+        live_ping = parse_ping_output(
+            "2 packets transmitted, 2 received, 0% packet loss, time 300ms\n"
+            "rtt min/avg/max/mdev = 1.234/1.700/2.100/0.300 ms\n", 0)
+        check("ping parse healthy", live_ping["ok"] and live_ping["healthy"] and
+              live_ping["loss_pct"] == 0.0 and live_ping["rtt_ms"] == 1.7)
+        gp_ok = gateway_probe(
+            "wlp5s0", routes=routes,
+            ping_fn=lambda i, g: {"ok": True, "healthy": True, "loss_pct": 0.0, "rtt_ms": 1.7})
+        gp_dead = gateway_probe(
+            "wlp5s0", routes=routes,
+            ping_fn=lambda i, g: {"ok": False, "healthy": False, "loss_pct": 100.0,
+                                  "rtt_ms": None})
+        gp_absent = gateway_probe("wlp9s0", routes=routes, ping_fn=lambda i, g: {})
+        check("gateway probe ok", gp_ok["ok"] and gp_ok["has_default"] and
+              gp_ok["gateway"] == "192.168.4.1")
+        check("gateway probe dead", not gp_dead["ok"] and gp_dead["has_default"] and
+              gp_dead["loss_pct"] == 100.0 and gp_dead["reason"] == "gateway ping failed")
+        check("gateway probe no route", not gp_absent["ok"] and
+              not gp_absent["has_default"] and gp_absent["reason"] == "no default route")
+        check("path supervision primary only",
+              path_supervision_applies({"role": "primary"}) and
+              not path_supervision_applies({"role": "secondary"}) and
+              not path_supervision_applies({}))
+        fake_mac = "aa:bb:cc:dd:ee:01"
+        record_path_probe_failure(db, fake_mac, "wlp", gp_dead)
+        record_path_probe_failure(db, fake_mac, "wlp", gp_dead)
+        check("path probe hysteresis",
+              consecutive_recover_failures(db, fake_mac, "path_probe") == 2 and
+              PATH_FAILURE_THRESHOLD == 2)
+        record_path_probe_ok_if_was_failing(db, fake_mac, "wlp", gp_ok)
+        record_path_probe_ok_if_was_failing(db, fake_mac, "wlp", gp_ok)
+        probe_rows = db.execute(
+            "SELECT COUNT(*) FROM device_events WHERE permanent_mac=? AND action='path_probe'",
+            (fake_mac,)).fetchone()[0]
+        check("path probe reset no spam",
+              consecutive_recover_failures(db, fake_mac, "path_probe") == 0 and
+              probe_rows == 3)
+        record_path_probe_failure(db, fake_mac, "wlp", gp_dead)
+        record_path_probe_reset_if_failing(db, fake_mac, "wlp")
+        record_path_probe_reset_if_failing(db, fake_mac, "wlp")
+        check("path probe reconnect reset",
+              consecutive_recover_failures(db, fake_mac, "path_probe") == 0 and
+              latest_path_probe_event(db, fake_mac)["result"] == "reset")
         record_event(db, loaded["permanent_mac"], "wlp", "recover", "fail",
                      "recovery failed: test")
         record_event(db, loaded["permanent_mac"], "wlp", "recover", "fail",
