@@ -1,6 +1,6 @@
 # Handoff — opencode-deepseek-jev
 
-> **Network self-heal + audit-rules + scheduled trace (PIN) 2026-12-27:** commit `122fb99` pushed; all three mesh nodes online. ws24 gateway-probe and Darkhouse watchdog rollouts completed via `unblock-guide.py` interactive sudo recipes; Lighthouse audit-rules duplicate fixed and reloaded, Lighthouse `systemctl --failed` now 0 units (torrc typo repaired, tor active/enabled, fix-wifi success, accounts-daemon disabled); hourly `opencode-ux-trace.timer` updates `ux.db` + observability ledger. Remaining hardware residual: Lighthouse `b43`. See `README.md` (Where we are), `docs/HANDOFF-2026-12-27-network-selfheal.md`, and `scripts/README.txt`.
+> **Network self-heal + audit-rules + scheduled trace (PIN) 2026-12-27:** commit `122fb99` pushed; all three mesh nodes online. ws24 gateway-probe and Darkhouse watchdog rollouts completed via `unblock-guide.py` interactive sudo recipes; Lighthouse audit-rules duplicate fixed and reloaded, Lighthouse `systemctl --failed` now 0 units (torrc typo repaired, tor active/enabled, fix-wifi success, accounts-daemon disabled); hourly `opencode-ux-trace.timer` updates `ux.db` + observability ledger. Remaining hardware residual: Lighthouse `b43` (operator selected monitor 2026-12-27). See `README.md` (Where we are), `docs/HANDOFF-2026-12-27-network-selfheal.md`, and `scripts/README.txt`.
 
 > **System/Evidence repair + Obsidian (PIN) 2026-12-23:** incident index rebuilt
 > and refreshed hourly; F45 helper/portal fixed; Obsidian installed. See

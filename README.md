@@ -120,11 +120,11 @@ OPENCODE_SERVER_PASSWORD="$(docker exec opencode-deepseek-web sh -c 'printf %s "
 ```
 
 **Residual:** Lighthouse `b43` high transmit retry remains hardware/wired
-remediation; its choice (`lighthouse-b43-residual`) is still pending in
-`choice-gate.py` (recommended: monitor). ws24 gateway-probe deploy and
-Darkhouse watchdog rollout were completed interactively via `unblock-guide.py`
-on 2026-12-27; keep `device-manager-recover.timer` as the single root recovery
-owner on ws24.
+remediation; the operator selected `lighthouse-b43-residual=monitor` on
+2026-12-27 (revisit if retry ratio or path health worsens). ws24 gateway-probe
+deploy and Darkhouse watchdog rollout were completed interactively via
+`unblock-guide.py` on 2026-12-27; keep `device-manager-recover.timer` as the
+single root recovery owner on ws24.
 
 ## Where we are — 2026-12-24 (linked Evidence workspace, committed and restarted)
 
