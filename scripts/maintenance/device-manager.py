@@ -7,6 +7,7 @@ Commands:
 """
 
 import argparse
+import fcntl
 import json
 import os
 import pwd
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 MAC_RE = re.compile(r"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})")
 RATE_LIST = ["1", "2", "5.5", "11", "6", "9", "12", "18", "24", "36", "48", "54"]
@@ -44,6 +45,10 @@ ROLE_VALUES = ("primary", "secondary")
 
 DEFAULT_RECOVER_USB = "connect,usbreset,driver_reload,xhci_reset"
 DEFAULT_RECOVER_PCI = "connect,driver_reload"
+CONNECT_TIMEOUT_SECONDS = 45
+HARDWARE_FAILURE_THRESHOLD = 2
+HARDWARE_COOLDOWN_SECONDS = 300
+TIMER_INTERVAL_SECONDS = 60
 
 SEEDS = {
     "laptop": [
@@ -537,6 +542,85 @@ def profile_state(iface):
     return state or "unknown"
 
 
+def state_is_connected(state):
+    return str(state or "").startswith("connected")
+
+
+def state_is_in_progress(state):
+    value = str(state or "")
+    return (value.startswith("connecting") or value.startswith("deactivating") or
+            value.startswith("activating"))
+
+
+def iso_age_seconds(ts):
+    try:
+        stamp = datetime.fromisoformat(ts)
+        if stamp.tzinfo is None:
+            stamp = stamp.astimezone()
+        return max(0.0, (datetime.now().astimezone() - stamp).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def recent_hardware_action(db, mac, cooldown=HARDWARE_COOLDOWN_SECONDS):
+    placeholders = ",".join("?" for _ in HARDWARE_METHODS)
+    row = db.execute(
+        "SELECT ts, action FROM device_events WHERE permanent_mac=? "
+        "AND action IN (%s) ORDER BY id DESC LIMIT 1" % placeholders,
+        (norm_mac(mac),) + HARDWARE_METHODS).fetchone()
+    if not row:
+        return None
+    age = iso_age_seconds(row["ts"])
+    if age is not None and age < cooldown:
+        return (row["action"], age)
+    return None
+
+
+def consecutive_recover_failures(db, mac, action):
+    rows = db.execute(
+        "SELECT result FROM device_events WHERE permanent_mac=? AND action=? "
+        "ORDER BY id DESC LIMIT 20", (norm_mac(mac), action)).fetchall()
+    count = 0
+    for row in rows:
+        if row["result"] == "fail":
+            count += 1
+        else:
+            break
+    return count
+
+
+def overlap_lock_path():
+    preferred = "/run/lock/device-manager-recover.lock"
+    try:
+        parent = os.path.dirname(preferred)
+        if os.path.isdir(parent) and os.access(parent, os.W_OK):
+            return preferred
+    except OSError:
+        pass
+    return os.path.join(tempfile.gettempdir(),
+                        "device-manager-recover-%d.lock" % os.getuid())
+
+
+def acquire_overlap_lock(path=None):
+    target = path or overlap_lock_path()
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        handle = open(target, "a+")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except (BlockingIOError, PermissionError, OSError):
+        return None
+
+
+def release_overlap_lock(handle):
+    if not handle:
+        return
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
 def runtime_commands(dev):
     iface = dev.get("iface") or ""
     cmds = []
@@ -810,18 +894,20 @@ def refresh_device_from_discovery(dev, db=None, dry_run=False):
     return None
 
 
-def connect_device(dev, prof, timeout=12):
+def connect_device(dev, prof, timeout=CONNECT_TIMEOUT_SECONDS):
     iface = dev.get("iface") or ""
     if not iface or not os.path.isdir("/sys/class/net/%s" % iface):
         return False, "iface absent"
     if prof is None and not dev.get("profile"):
         return False, "profile missing"
     if prof and prof.get("uuid"):
-        argv = ["nmcli", "connection", "up", prof["uuid"], "ifname", iface]
+        argv = ["nmcli", "--wait", str(timeout), "connection", "up", prof["uuid"],
+                "ifname", iface]
     else:
-        argv = ["nmcli", "device", "connect", iface]
-    say("  connect %s profile=%s status=connecting" % (iface, prof["name"] if prof else "-"))
-    rc, out, err = run(argv, timeout=timeout)
+        argv = ["nmcli", "--wait", str(timeout), "device", "connect", iface]
+    say("  connect %s profile=%s status=connecting timeout=%ds"
+        % (iface, prof["name"] if prof else "-", timeout))
+    rc, out, err = run(argv, timeout=timeout + 5)
     if rc == 0 and profile_state(iface).startswith("connected"):
         return True, "nmcli rc=0 state=connected"
     deadline = time.time() + timeout
@@ -968,10 +1054,10 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
         say("  dry-run %s iface=%s methods=%s reset_first=%s"
             % (action, dev.get("iface"), ",".join(methods), reset_first))
         return True, "dry-run"
+    tried = set()
     found = refresh_device_from_discovery(dev, db=db)
     if reset_first:
         disconnect_device(dev)
-        tried = set()
         for method in methods:
             if method not in HARDWARE_METHODS:
                 continue
@@ -991,33 +1077,66 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
             record_event(db, mac, dev.get("iface", ""), action, "fail", msg)
             say("  FAIL %s %s" % (mac, msg))
             return False, msg
-    else:
-        tried = set()
-    if found:
-        state = profile_state(dev.get("iface", ""))
+    state = profile_state(dev.get("iface", ""))
+    if state_is_in_progress(state):
+        say("  defer %s iface=%s state=%s in-progress"
+            % (mac, dev.get("iface"), state))
+        changed = (dev.get("last_state") != state or dev.get("last_action") != action or
+                   bool(dev.get("last_error")))
+        update_device(db, mac, last_state=state, last_action=action,
+                      last_error="", last_seen=now_ts())
+        if changed:
+            record_event(db, mac, dev.get("iface", ""), action, "ok",
+                         "in-progress: state=%s" % state)
+        return True, "in-progress: state=%s" % state
+    if found and state_is_connected(state):
+        rt_ok, rt = apply_runtime(dev)
         prof_ok, prof_msg, prof = configure_profile(dev, db)
         for msg in prof_msg:
             say("  %s" % msg)
-        if state.startswith("connected"):
-            rt_ok, rt = apply_runtime(dev)
-            detail = "already connected"
+        detail = "already connected"
+        if not prof_ok:
+            detail += "; profile=" + "; ".join(prof_msg)
+        if not rt_ok:
+            detail += "; runtime=" + "; ".join("%s:%s" % (s, d) for s, d in rt)
+        profile_changed = any("modified" in m or "changes=" in m for m in prof_msg)
+        changed = (dev.get("last_state") != state or
+                   dev.get("last_action") != action or not rt_ok or
+                   not prof_ok or profile_changed or bool(dev.get("last_error")))
+        update_device(db, mac, last_state=state, last_action=action,
+                      last_error="" if (rt_ok and prof_ok) else detail,
+                      last_seen=now_ts())
+        if changed:
+            record_event(db, mac, dev.get("iface", ""), action,
+                         "ok" if (rt_ok and prof_ok) else "warn", detail)
+        say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
+        return True, detail
+    failures = consecutive_recover_failures(db, mac, action)
+    cooldown = recent_hardware_action(db, mac)
+    hardware_due = (not reset_first and cooldown is None and
+                    failures >= HARDWARE_FAILURE_THRESHOLD - 1)
+    last_detail = "device absent"
+    if hardware_due:
+        if found:
+            say("  hardware recovery after %d consecutive failure(s) iface=%s state=%s"
+                % (failures + 1, dev.get("iface"), state))
+        for method in methods:
+            if method not in HARDWARE_METHODS or method in tried:
+                continue
+            tried.add(method)
+            say("  recover method=%s" % method)
+            ok, detail = apply_hardware_method(dev, method)
+            last_detail = detail
+            record_event(db, mac, dev.get("iface", ""), method,
+                         "ok" if ok else "fail", detail)
+            say("    %s: %s" % ("ok" if ok else "fail", detail))
+            found = refresh_device_from_discovery(dev, db=db)
+            if not found:
+                continue
+            prof_ok, prof_msg, prof = configure_profile(dev, db)
             if not prof_ok:
-                detail += "; profile=" + "; ".join(prof_msg)
-            if not rt_ok:
-                detail += "; runtime=" + "; ".join("%s:%s" % (s, d) for s, d in rt)
-            profile_changed = any("modified" in m or "changes=" in m for m in prof_msg)
-            changed = (dev.get("last_state") != state or
-                       dev.get("last_action") != action or not rt_ok or
-                       not prof_ok or profile_changed)
-            update_device(db, mac, last_state=state, last_action=action,
-                          last_error="" if (rt_ok and prof_ok) else detail,
-                          last_seen=now_ts())
-            if changed:
-                record_event(db, mac, dev.get("iface", ""), action,
-                             "ok" if (rt_ok and prof_ok) else "warn", detail)
-            say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
-            return True, detail
-        if prof_ok:
+                last_detail = "; ".join(prof_msg)
+                continue
             ok, detail = connect_device(dev, prof)
             if ok:
                 rt_ok, rt = apply_runtime(dev)
@@ -1027,36 +1146,31 @@ def recover_device(dev, db, dry_run=False, reset_first=False, action="recover"):
                 record_event(db, mac, dev.get("iface", ""), action, "ok", detail)
                 say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
                 return True, detail
+            last_detail = detail
             say("    connect failed: %s" % detail)
-    last_detail = "device absent"
-    for method in methods:
-        if method not in HARDWARE_METHODS or method in tried:
-            continue
-        tried.add(method)
-        say("  recover method=%s" % method)
-        ok, detail = apply_hardware_method(dev, method)
-        last_detail = detail
-        record_event(db, mac, dev.get("iface", ""), method,
-                     "ok" if ok else "fail", detail)
-        say("    %s: %s" % ("ok" if ok else "fail", detail))
-        found = refresh_device_from_discovery(dev, db=db)
-        if not found:
-            continue
-        prof_ok, prof_msg, prof = configure_profile(dev, db)
-        if not prof_ok:
-            last_detail = "; ".join(prof_msg)
-            continue
-        ok, detail = connect_device(dev, prof)
-        if ok:
-            rt_ok, rt = apply_runtime(dev)
-            detail += "; runtime=" + ("ok" if rt_ok else "warn")
-            update_device(db, mac, last_state="connected", last_action=action,
-                          last_error="", last_seen=now_ts())
-            record_event(db, mac, dev.get("iface", ""), action, "ok", detail)
-            say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
-            return True, detail
-        last_detail = detail
-        say("    connect failed: %s" % detail)
+    else:
+        if cooldown is not None:
+            last_detail += "; hardware cooldown %s age=%.0fs" % (cooldown[0], cooldown[1])
+        elif not reset_first:
+            last_detail += "; hardware deferred until %d failed cycle(s)" % HARDWARE_FAILURE_THRESHOLD
+        if found:
+            prof_ok, prof_msg, prof = configure_profile(dev, db)
+            for msg in prof_msg:
+                say("  %s" % msg)
+            if prof_ok:
+                ok, detail = connect_device(dev, prof)
+                if ok:
+                    rt_ok, rt = apply_runtime(dev)
+                    detail += "; runtime=" + ("ok" if rt_ok else "warn")
+                    update_device(db, mac, last_state="connected", last_action=action,
+                                  last_error="", last_seen=now_ts())
+                    record_event(db, mac, dev.get("iface", ""), action, "ok", detail)
+                    say("  ok %s iface=%s %s" % (mac, dev.get("iface"), detail))
+                    return True, detail
+                last_detail = detail
+                say("    connect failed: %s" % detail)
+            else:
+                last_detail = "; ".join(prof_msg)
     state = profile_state(dev.get("iface", ""))
     msg = "recovery failed: %s" % last_detail
     update_device(db, mac, last_state=state, last_action=action,
@@ -1222,22 +1336,32 @@ def cmd_recover(args, db, reset_first=False):
     if devs is None:
         return 1
     action = "reset" if reset_first else "recover"
-    say("mode=%s db=%s devices=%d dry_run=%s"
-        % (action, args.db_path, len(devs), args.dry_run))
-    rc_all = 0
-    for dev in devs:
-        if not int(dev.get("enabled") or 0):
-            say("  skip %s disabled" % dev["permanent_mac"])
-            continue
-        refresh_device_from_discovery(dev, db=db, dry_run=args.dry_run)
-        say("device %s iface=%s role=%s state=%s methods=%s"
-            % (dev["permanent_mac"], dev.get("iface") or "-", dev.get("role"),
-               profile_state(dev.get("iface", "")), dev.get("recover_methods")))
-        ok, detail = recover_device(dev, db, dry_run=args.dry_run,
-                                    reset_first=reset_first, action=action)
-        if not ok:
-            rc_all = 1
-    return rc_all
+    lock = None
+    if not args.dry_run:
+        lock = acquire_overlap_lock()
+        if lock is None:
+            say("mode=%s db=%s skip: another recovery is already running"
+                % (action, args.db_path))
+            return 0
+    try:
+        say("mode=%s db=%s devices=%d dry_run=%s"
+            % (action, args.db_path, len(devs), args.dry_run))
+        rc_all = 0
+        for dev in devs:
+            if not int(dev.get("enabled") or 0):
+                say("  skip %s disabled" % dev["permanent_mac"])
+                continue
+            refresh_device_from_discovery(dev, db=db, dry_run=args.dry_run)
+            say("device %s iface=%s role=%s state=%s methods=%s"
+                % (dev["permanent_mac"], dev.get("iface") or "-", dev.get("role"),
+                   profile_state(dev.get("iface", "")), dev.get("recover_methods")))
+            ok, detail = recover_device(dev, db, dry_run=args.dry_run,
+                                        reset_first=reset_first, action=action)
+            if not ok:
+                rc_all = 1
+        return rc_all
+    finally:
+        release_overlap_lock(lock)
 
 
 def restore_all(db, dry_run=False, mac_filter=""):
@@ -1345,14 +1469,15 @@ def systemd_units(script_path, db_path, python_path):
     )
     timer = (
         "[Unit]\n"
-        "Description=Run database-managed device recovery every 30s\n\n"
+        "Description=Run database-managed device recovery every %ds\n\n"
         "[Timer]\n"
-        "OnBootSec=30s\n"
-        "OnUnitActiveSec=30s\n"
+        "OnBootSec=%ds\n"
+        "OnUnitActiveSec=%ds\n"
         "AccuracySec=5s\n"
         "Persistent=false\n\n"
         "[Install]\n"
         "WantedBy=timers.target\n"
+        % (TIMER_INTERVAL_SECONDS, TIMER_INTERVAL_SECONDS, TIMER_INTERVAL_SECONDS)
     )
     return service, timer
 
@@ -1540,6 +1665,39 @@ def self_test():
               "belkin2-eeff")
         check("recover methods", recover_methods(updated) ==
               ["connect", "usbreset", "driver_reload", "xhci_reset"])
+        check("state helpers", state_is_connected("connected") and
+              state_is_in_progress("connecting (configuring)") and
+              not state_is_in_progress("disconnected"))
+        check("connect timeout", CONNECT_TIMEOUT_SECONDS >= 45)
+        record_event(db, loaded["permanent_mac"], "wlp", "recover", "fail",
+                     "recovery failed: test")
+        record_event(db, loaded["permanent_mac"], "wlp", "recover", "fail",
+                     "recovery failed: test")
+        check("consecutive failures",
+              consecutive_recover_failures(db, loaded["permanent_mac"], "recover") == 2)
+        record_event(db, loaded["permanent_mac"], "wlp", "driver_reload", "ok",
+                     "reloaded test")
+        check("hardware cooldown",
+              recent_hardware_action(db, loaded["permanent_mac"], 300) is not None)
+        db.execute("DELETE FROM device_events WHERE permanent_mac=?",
+                   (loaded["permanent_mac"],))
+        old_ts = (datetime.now().astimezone() - timedelta(seconds=400)).isoformat(
+            timespec="seconds")
+        db.execute(
+            "INSERT INTO device_events(ts,permanent_mac,iface,action,result,detail) "
+            "VALUES(?,?,?,?,?,?)",
+            (old_ts, loaded["permanent_mac"], "wlp", "driver_reload", "ok", "old"))
+        db.commit()
+        check("hardware cooldown expiry",
+              recent_hardware_action(db, loaded["permanent_mac"], 300) is None)
+        lock_file = os.path.join(w, "recover.lock")
+        lock_a = acquire_overlap_lock(lock_file)
+        lock_b = acquire_overlap_lock(lock_file)
+        check("overlap lock", lock_a is not None and lock_b is None)
+        release_overlap_lock(lock_a)
+        lock_c = acquire_overlap_lock(lock_file)
+        check("overlap release", lock_c is not None)
+        release_overlap_lock(lock_c)
         usb = os.path.join(w, "usb", "2-1")
         os.makedirs(usb, exist_ok=True)
         write_text(os.path.join(usb, "idVendor"), "083a\n")
@@ -1547,7 +1705,7 @@ def self_test():
         check("usb sysfs lookup", find_usb_sysfs("083a", "4505", os.path.join(w, "usb")) == usb)
         service, timer = systemd_units("/usr/local/sbin/device-manager.py", dbp, "/usr/bin/python3")
         disp = dispatcher_content("/usr/local/sbin/device-manager.py", dbp, "/usr/bin/python3")
-        check("unit content", "recover" in service and "OnUnitActiveSec=30s" in timer)
+        check("unit content", "recover" in service and "OnUnitActiveSec=60s" in timer)
         check("dispatcher content", "dispatcher" in disp and dbp in disp)
         db.close()
     finally:

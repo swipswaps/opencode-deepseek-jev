@@ -5393,6 +5393,18 @@ setInterval(async () => {
   SSE_REFRESHING = false;
   for (const c of SSE_CLIENTS) c.write("delta", payload);
 }, SSE_MS);
+// Slow synchronous SQLite panels (for example /api/network?limit=300) can
+// hold the event loop for several seconds. Node's 5 s default keep-alive
+// timeout then closes an idle Caddy upstream connection while a follow-up
+// POST (such as /api/rum) is in flight, which Caddy reports as 502
+// "connection reset by peer". Keep idle upstream sockets alive past the
+// slowest read and keep headers timeout above keep-alive (Node requirement).
+server.keepAliveTimeout = Number(process.env.DASH_KEEPALIVE_MS || 65000);
+server.headersTimeout = Math.max(
+  Number(process.env.DASH_HEADERS_TIMEOUT_MS || 70000),
+  server.keepAliveTimeout + 5000,
+);
+server.requestTimeout = Number(process.env.DASH_REQUEST_TIMEOUT_MS || 120000);
 server.listen(port, host, () => {
   console.log("opencode observability: http://" + host + ":" + port + "  (db: " + dbPath + ")");
   // No eager pre-warm of the heavy panels. The worker is single-threaded:

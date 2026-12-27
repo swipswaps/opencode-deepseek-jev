@@ -44,6 +44,13 @@ SERVICE_PATH = Path("/etc/systemd/system/node-net-watchdog.service")
 TIMER_PATH = Path("/etc/systemd/system/node-net-watchdog.timer")
 UNIT_NAME = "node-net-watchdog"
 DISPATCHER_PATH = Path("/etc/NetworkManager/dispatcher.d/90-device-manager")
+LEGACY_CONFLICT_UNITS = (
+    "wifi-monitor.service",
+    "device-manager-recover.timer",
+    "device-manager-recover.service",
+    "wifi-prefer.timer",
+    "wifi-selfheal.service",
+)
 EVENT_LOG_MAX = 2_000_000
 HISTORY_MAX = 40
 EVIDENCE_WINDOW_S = 120
@@ -1111,7 +1118,9 @@ def maybe_recover(prev, obs, events_path, allow_recover, now):
                         "last_event": result.get("last_event", "")}, actions
         if primary_attempt:
             results.insert(0, primary_attempt)
-        base.update({"action": "quiesce_failed", "reason": "secondary_still_active",
+        last_result = results[-1] if results else {}
+        reason = last_result.get("reason") or "secondary_still_active"
+        base.update({"action": "quiesce_failed", "reason": reason,
                      "results": results})
         return base, actions
     if not allow_recover:
@@ -1396,6 +1405,36 @@ def systemctl_run(args, timeout=20):
     return run(["systemctl"] + args, timeout=timeout)
 
 
+def systemctl_unit_state(unit):
+    rc_a, out_a, err_a = systemctl_run(["is-active", unit], timeout=5)
+    rc_e, out_e, err_e = systemctl_run(["is-enabled", unit], timeout=5)
+    return (out_a.strip() or "unknown"), (out_e.strip() or "unknown")
+
+
+def disable_conflicting_units(units=LEGACY_CONFLICT_UNITS, log=False):
+    results = []
+    ok = True
+    for unit in units:
+        active, enabled = systemctl_unit_state(unit)
+        if active != "active" and enabled != "enabled":
+            results.append({"unit": unit, "action": "already-inactive",
+                            "active": active, "enabled": enabled})
+            continue
+        rc, out, err = systemctl_run(["disable", "--now", unit], timeout=15)
+        systemctl_run(["stop", unit], timeout=10)
+        after_active, after_enabled = systemctl_unit_state(unit)
+        still = after_active == "active" or after_enabled == "enabled"
+        action = "still-active" if still else "disabled"
+        if still:
+            ok = False
+        results.append({"unit": unit, "action": action, "rc": rc,
+                        "detail": (err or out).strip()[:180],
+                        "active": after_active, "enabled": after_enabled})
+        if log and action in ("disabled", "still-active"):
+            say("takeover: %s %s" % (unit, action))
+    return ok, results
+
+
 def disable_conflicting_dispatcher():
     path = Path(os.environ.get("NODE_NET_DISPATCHER_PATH") or str(DISPATCHER_PATH))
     try:
@@ -1431,14 +1470,13 @@ def install_service(takeover=True):
     os.chmod(str(TIMER_PATH), 0o644)
     if takeover:
         disable_conflicting_dispatcher()
-        for old in ("wifi-monitor.service", "device-manager-recover.timer",
-                    "wifi-prefer.timer", "wifi-selfheal.service"):
-            rc_a, out_a, err_a = systemctl_run(["is-active", old], timeout=5)
-            rc_e, out_e, err_e = systemctl_run(["is-enabled", old], timeout=5)
-            if out_a.strip() == "active" or out_e.strip() == "enabled":
-                systemctl_run(["disable", "--now", old], timeout=15)
-                systemctl_run(["stop", old], timeout=10)
-                say("takeover: disabled %s" % old)
+        units_ok, unit_results = disable_conflicting_units(log=True)
+        if not units_ok:
+            blocked = [r for r in unit_results if r.get("action") == "still-active"]
+            say("takeover failed: legacy recovery unit still active: %s"
+                % ", ".join("%s=%s/%s" % (r["unit"], r.get("active"), r.get("enabled"))
+                            for r in blocked))
+            return 1
     rc, out, err = systemctl_run(["daemon-reload"], timeout=15)
     if rc != 0:
         say("daemon-reload failed: %s" % ((err or out).strip()[:180]))
@@ -1619,6 +1657,46 @@ def self_test():
                 os.environ.pop("NODE_NET_DISPATCHER_PATH", None)
             else:
                 os.environ["NODE_NET_DISPATCHER_PATH"] = old_dp
+    orig_systemctl = globals()["systemctl_run"]
+    try:
+        state = {"device-manager-recover.timer": ["active", "enabled"]}
+
+        def fake_systemctl(args, timeout=20):
+            cmd = args[0]
+            unit = args[-1]
+            row = state.get(unit, ["inactive", "disabled"])
+            if cmd == "is-active":
+                return (0 if row[0] == "active" else 3), row[0], ""
+            if cmd == "is-enabled":
+                return (0 if row[1] == "enabled" else 1), row[1], ""
+            if cmd == "disable":
+                row[0], row[1] = "inactive", "disabled"
+                return 0, "", ""
+            if cmd == "stop":
+                row[0] = "inactive"
+                return 0, "", ""
+            return 0, "", ""
+
+        globals()["systemctl_run"] = fake_systemctl
+        ok_units, unit_results = disable_conflicting_units(("device-manager-recover.timer",))
+        check("legacy timer takeover verified",
+              ok_units and unit_results[0]["action"] == "disabled" and
+              state["device-manager-recover.timer"] == ["inactive", "disabled"])
+
+        def stubborn_systemctl(args, timeout=20):
+            cmd = args[0]
+            if cmd == "is-active":
+                return 0, "active", ""
+            if cmd == "is-enabled":
+                return 0, "enabled", ""
+            return 0, "", ""
+
+        globals()["systemctl_run"] = stubborn_systemctl
+        ok_stubborn, stubborn_results = disable_conflicting_units(("device-manager-recover.timer",))
+        check("legacy timer takeover fails closed",
+              not ok_stubborn and stubborn_results[0]["action"] == "still-active")
+    finally:
+        globals()["systemctl_run"] = orig_systemctl
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
 

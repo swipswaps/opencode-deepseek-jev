@@ -13,6 +13,72 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
+## Where we are — 2026-12-27 (three-node network self-heal hardening)
+
+> **Canonical starting point for this round.** Older dated sections remain
+> history. Evidence: `logs/network-selfheal-20261227/` and
+> `logs/ux-closeout/network-selfheal-20261227/`.
+
+### What changed
+
+1. **Fixed the Lighthouse recovery conflict.** `node-net-watchdog.py` and
+   `node-net-fleet.py` now verify that conflicting legacy recovery units
+   (`device-manager-recover.timer`, `device-manager-recover.service`, the old
+   dispatcher and sibling timers) are inactive/disabled during takeover, and
+   fail closed if one remains active. Lighthouse had both watchdogs enabled:
+   the legacy `device-manager-recover.timer` reactivated `wlp0s20u2` while
+   `node-net-watchdog` tried to quiesce the flapping secondary, producing the
+   repeated `quiesce_failed` loop. Deployment on 2026-12-27 left
+   `node-net-watchdog.timer` active and `device-manager-recover.timer`
+   inactive/disabled; Lighthouse is now degraded only by the known hardware
+   `b43` transmit-retry risk on primary `wlp2s0b1`, with both radios carrying
+   a gateway-reachable path.
+2. **Hardened ws24's database-managed radios.** `device-manager.py` now
+   defers `connecting*` states, waits 45 s for activation, requires two
+   consecutive failed recoveries plus a 300 s hardware cooldown before
+   `driver_reload`/USB reset, runs under an overlap lock, and schedules every
+   60 s. USB `wlp0s16f0u2` is an enabled metric-100 standby on `belkin2 1`.
+   Forced reconnect tests through the installed service recovered in 8.7 s and
+   18.8 s (service wall 9.66 s for the latter; total includes `nmcli` teardown),
+   with zero driver reloads; a 130 s observation recorded zero failures or
+   reloads. Isolated PCI reconnect measured 5.6–7.2 s; no persistent
+   `rtl8188ee` latency was reproduced.
+3. **Fixed the dashboard RUM 502 found by computer use.** Real Chrome audit of
+   `/app/#network` showed `POST /api/rum` returning 502 because slow synchronous
+   `/api/network` work held the Node event loop past the default 5 s keep-alive
+   timeout, resetting Caddy's upstream connection. `scripts/dashboard.mjs` now
+   sets `keepAliveTimeout=65 s`, `headersTimeout=70 s`, and
+   `requestTimeout=120 s`. Re-run of the real-Chrome audit on desktop and
+   mobile returned **0 findings**, with fresh screenshots in
+   `logs/ux-closeout/network-selfheal-20261227/`.
+4. **Fleet truth is freshest-state aware.** `node-net-fleet.py` now selects the
+   newest state file instead of preferring a stale legacy path, and records
+   per-node mode/online/radio truth in `data/observability/node-networks.json`.
+
+### Current fleet state (measured 2026-12-27 09:53 EST)
+
+| Node | Mode | Overall | Notes |
+|---|---|---|---|
+| `ws24` `10.100.0.24` | shared observer + root `device-manager-recover.timer` | healthy | both radios gateway-reachable; USB metric 100 standby |
+| `Lighthouse` `10.100.0.1` | root `node-net-watchdog.timer` | degraded | known `b43` retry risk only; legacy timer inactive/disabled |
+| `Darkhouse` `10.100.0.25` | root `node-net-watchdog.timer` | healthy | existing root unit; updated script self-test passed remotely |
+
+### Verify
+
+```bash
+python3 scripts/maintenance/device-manager.py --self-test
+python3 scripts/maintenance/node-net-watchdog.py --self-test
+python3 scripts/maintenance/node-net-fleet.py --self-test
+python3 scripts/maintenance/node-net-fleet.py --once
+CHROME_PATH=/home/owner/.local/bin/google-chrome bash scripts/app-ux-audit.sh --views network --shots logs/ux-closeout/network-selfheal-20261227
+```
+
+**Residual:** Lighthouse `b43` high transmit retry remains hardware/wired
+remediation; the updated watchdog script on Darkhouse waits for a root
+install (`sudo python3 /tmp/node-net-watchdog.py --install-service`). On ws24
+the watchdog runs as the user observer while `device-manager-recover.timer`
+owns root recovery.
+
 ## Where we are — 2026-12-24 (linked Evidence workspace, committed and restarted)
 
 > **Canonical starting point.** Latest durable handoff:

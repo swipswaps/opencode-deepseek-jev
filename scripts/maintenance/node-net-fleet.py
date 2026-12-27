@@ -39,6 +39,13 @@ DEFAULT_PEER_LIST = [
     {"name": "Darkhouse", "mesh_ip": "10.100.0.25", "user": "owner"},
 ]
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6"]
+LEGACY_CONFLICT_UNITS = (
+    "wifi-monitor.service",
+    "device-manager-recover.timer",
+    "device-manager-recover.service",
+    "wifi-prefer.timer",
+    "wifi-selfheal.service",
+)
 STATUS_SNIPPET = r'''
 import json, os, sys, time
 from pathlib import Path
@@ -65,7 +72,7 @@ if state_files:
     recent = [x for x in state_files if now - x[0] < 900]
     pool = recent or state_files
     prio = {"system": 0, "shared": 1, "user": 2}
-    state_mtime, p, mode = sorted(pool, key=lambda x: (prio.get(x[2], 9), -x[0]))[0]
+    state_mtime, p, mode = sorted(pool, key=lambda x: (-x[0], prio.get(x[2], 9)))[0]
     state_path = str(p)
     try:
         state = json.loads(p.read_text(encoding="utf-8"))
@@ -334,17 +341,39 @@ def remote_root_install(target, unit):
                           "#!/bin/sh\n# disabled by node-net-watchdog; old dispatcher re-queued recovery on every down\n:\n")
     steps = [
         "sudo -n /usr/bin/systemctl daemon-reload",
-        "for u in wifi-monitor.service device-manager-recover.timer wifi-prefer.timer wifi-selfheal.service; do "
-        "sudo -n /usr/bin/systemctl disable --now \"$u\" || true; "
-        "sudo -n /usr/bin/systemctl stop \"$u\" || true; done",
         "sudo -n /usr/bin/systemctl enable --now node-net-watchdog.timer",
         "sudo -n /usr/bin/systemctl start node-net-watchdog.service",
     ]
+    for unit in LEGACY_CONFLICT_UNITS:
+        rc_a, out_a, err_a = run(
+            ["ssh"] + SSH_OPTS + [target, "sudo -n /usr/bin/systemctl is-active %s" % unit],
+            timeout=12)
+        rc_e, out_e, err_e = run(
+            ["ssh"] + SSH_OPTS + [target, "sudo -n /usr/bin/systemctl is-enabled %s" % unit],
+            timeout=12)
+        active = (out_a or err_a).strip().splitlines()[-1] if (out_a or err_a).strip() else "unknown"
+        enabled = (out_e or err_e).strip().splitlines()[-1] if (out_e or err_e).strip() else "unknown"
+        if active == "active" or enabled == "enabled":
+            run(["ssh"] + SSH_OPTS + [target,
+                "sudo -n /usr/bin/systemctl disable --now %s" % unit], timeout=20)
+            run(["ssh"] + SSH_OPTS + [target,
+                "sudo -n /usr/bin/systemctl stop %s" % unit], timeout=15)
+            rc_a2, out_a2, err_a2 = run(
+                ["ssh"] + SSH_OPTS + [target, "sudo -n /usr/bin/systemctl is-active %s" % unit],
+                timeout=12)
+            rc_e2, out_e2, err_e2 = run(
+                ["ssh"] + SSH_OPTS + [target, "sudo -n /usr/bin/systemctl is-enabled %s" % unit],
+                timeout=12)
+            active2 = (out_a2 or err_a2).strip().splitlines()[-1] if (out_a2 or err_a2).strip() else "unknown"
+            enabled2 = (out_e2 or err_e2).strip().splitlines()[-1] if (out_e2 or err_e2).strip() else "unknown"
+            if active2 == "active" or enabled2 == "enabled":
+                return False, "legacy conflict %s still active=%s enabled=%s" % (
+                    unit, active2, enabled2)
     for cmd in steps:
         rc, out, err = run(["ssh"] + SSH_OPTS + [target, cmd], timeout=50)
         if rc != 0 and ("node-net-watchdog.timer" in cmd or "node-net-watchdog.service" in cmd):
             return False, "root step failed rc=%s: %s" % (rc, (err or out).strip()[:180])
-    return True, "root service installed"
+    return True, "root service installed; legacy conflicts verified inactive"
 
 
 def deploy_local():
@@ -356,6 +385,11 @@ def deploy_local():
         rc, out, err = run([sys.executable, str(SCRIPT), "--install-service"], timeout=90)
         return {"name": "ws24", "mesh_ip": local_mesh_ip(), "mode": "root", "ok": rc == 0,
                 "detail": (err or out).strip()[-220:]}
+    rc_sys, out_sys, err_sys = run(["systemctl", "is-active", "node-net-watchdog.timer"], timeout=10)
+    if out_sys.strip() == "active":
+        return {"name": "ws24", "mesh_ip": local_mesh_ip(), "mode": "root-required",
+                "ok": False,
+                "detail": "system node-net-watchdog.timer active; run sudo installer to update"}
     rc, out, err = run([sys.executable, str(SCRIPT), "--install-user-service"], timeout=60)
     return {"name": "ws24", "mesh_ip": local_mesh_ip(), "mode": "observer", "ok": rc == 0,
             "detail": ((err or out).strip()[-220:] or "root_required; user observer installed")}
@@ -388,6 +422,12 @@ def deploy_remote(peer):
             return {"name": peer.get("name"), "mesh_ip": peer.get("mesh_ip"),
                     "mode": "root", "ok": True, "detail": detail}
         say("%s: root install failed (%s); falling back to user observer" % (peer.get("name"), detail))
+    rc_t, out_t, err_t = run(
+        ["ssh"] + SSH_OPTS + [target, "systemctl is-active node-net-watchdog.timer"], timeout=10)
+    if out_t.strip() == "active":
+        return {"name": peer.get("name"), "mesh_ip": peer.get("mesh_ip"),
+                "mode": "root-required", "ok": False,
+                "detail": "root node-net-watchdog.timer active; passwordless sudo unavailable for update"}
     rc, out, err = run(["ssh"] + SSH_OPTS + [target, "python3 /tmp/node-net-watchdog.py --install-user-service"], timeout=60)
     return {"name": peer.get("name"), "mesh_ip": peer.get("mesh_ip"), "mode": "observer",
             "ok": rc == 0,
@@ -467,6 +507,9 @@ def self_test():
     root = render_root_unit()
     check("root unit rendered", root["install_path"] == "/usr/local/sbin/node-net-watchdog.py" and
           "--once --recover" in root["service"])
+    check("legacy conflict units guarded",
+          "device-manager-recover.timer" in LEGACY_CONFLICT_UNITS and
+          "device-manager-recover.service" in LEGACY_CONFLICT_UNITS)
     check("status snippet self parses", parse_status_output("{}\n") == {})
     print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1

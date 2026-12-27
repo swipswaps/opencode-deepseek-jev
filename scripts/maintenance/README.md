@@ -30,6 +30,21 @@ after a boot where the USB disk is late, and the migration must be reversible.
 - `inspect-ssd.sh` — read-only btrfs layout/space inspection.
 - `check-invariants.sh` — PGDATA-on-USB, fstab, journal checks.
 - `wizard-v3.sh` … `wizard-v8.sh` — the guided wizard; v8 is current.
+- `device-manager.py` / `device-manager-install.sh` — SQLite-managed Wi-Fi
+  lifecycle and bounded recovery. Defers `connecting*`, waits 45 s, requires
+  two consecutive failures plus a 300 s hardware cooldown, serializes runs
+  with an overlap lock, and uses a 60 s timer. Install with
+  `sudo bash scripts/maintenance/device-manager-install.sh`; self-test with
+  `python3 scripts/maintenance/device-manager.py --self-test`.
+- `node-net-watchdog.py` / `node-net-fleet.py` — per-node network truth
+  (gateway/route/driver/station evidence), bounded recovery with hysteresis
+  and circuit breaker, and fleet collection into
+  `data/observability/node-networks.json`. Takeover verifies conflicting
+  legacy recovery units are inactive/disabled and fails closed otherwise;
+  fleet collection selects the freshest state file. Commands:
+  `python3 scripts/maintenance/node-net-fleet.py --once`,
+  `python3 scripts/maintenance/node-net-fleet.py --deploy --only Lighthouse`,
+  `python3 scripts/maintenance/node-net-watchdog.py --self-test`.
 - Top-level helpers: `scripts/host-preflight.sh`, `scripts/usb3-verify.sh`,
   `scripts/check-script-telemetry.py`, `scripts/move-opencode-db.sh`,
   `scripts/response-gate.sh`.
@@ -57,6 +72,10 @@ maint firewalld --disable     # (cycle-free) or --apply/--deep/--revert
 maint boot-guard --apply      # install/refresh the boot recovery unit
 bash scripts/maintenance/ssh-keepalive.sh       # run on the CLIENT
 bash scripts/maintenance/ssh-harden-server.sh   # run on ws24 (self-elevates)
+python3 scripts/maintenance/node-net-fleet.py --once                    # collect all three nodes
+python3 scripts/maintenance/node-net-fleet.py --deploy --only Lighthouse # verify takeover disables legacy recovery
+python3 scripts/maintenance/device-manager.py --self-test
+python3 scripts/maintenance/node-net-watchdog.py --self-test
 maint preflight               # read-only PASS/FAIL
 ```
 
@@ -241,6 +260,11 @@ set -a; . ./.env.local; set +a
   23 as non-fatal (then verifying SQLite/`pg_controldata`) is intentional.
 - **Never create the symlink target.** If `/mnt/nvme` is not the verified disk,
   the recovery fails closed instead of writing into the internal HDD.
+- **One recovery owner per node.** `node-net-watchdog` and
+  `device-manager-recover` must not both drive NetworkManager: the old timer
+  reactivates a radio while the watchdog is quiescing it. Takeover now verifies
+  legacy timers/services are disabled and fails closed, and fleet collection
+  reads the freshest state file rather than a stale legacy path.
 
 ## Verification
 
