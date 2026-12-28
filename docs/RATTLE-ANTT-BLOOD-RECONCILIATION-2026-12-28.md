@@ -133,11 +133,12 @@ approved before touching `session-guard.sh`.
 
 ## Outstanding
 
-- Not done: commit the handoff docs and this record separately from the dirty
-  foil handoff (explicit paths only). The gate baseline was refreshed
-  2026-12-28T22:02Z with `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`:
-  4 pass / 0 fail at `17ef785` (lint 581/0, test-hygiene 156/0,
-  test-patterns 6/0, check-placeholders PASS).
+- Done: committed the handoff docs, this record, `scripts/next-hole.py`, and
+  its catalog/self-test wiring in `05b27e5` (dirty foil handoff excluded). The
+  gate baseline was refreshed 2026-12-28T22:22Z with
+  `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`: 4 pass / 0 fail at
+  `05b27e5` (lint 582/0, test-hygiene 157/0, test-patterns 6/0,
+  check-placeholders PASS).
 - Not done: an approved cold-cache handoff verifier or per-gate incremental
   cache; both need a spike plus offline fixtures first.
 - Worth keeping: the existing four-layer enforcement (runtime guard, static
@@ -180,4 +181,12 @@ handoff-validate: PASS docs/HANDOFF-2026-12-28-answer-audit.md (34 file(s))
 [2026-12-28T22:02Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261228T220209Z","rev":"17ef785","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 581 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 156 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
 [2026-12-28T22:02Z] exit=0
+
+[2026-12-28T22:18Z] $ python3 scripts/next-hole.py --self-test
+next-hole.py self-test PASS (20/20)
+[2026-12-28T22:18Z] exit=0
+
+[2026-12-28T22:22Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261228T222222Z","rev":"05b27e5","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 582 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 157 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-28T22:22Z] exit=0
 ```
