@@ -657,6 +657,15 @@ next-action.sh
     transcript replay. Read-only, no model call. --json; --self-test;
     NEXT_ACTION_REPO / LEDGER_DB seams.
 
+next-hole.py
+    Read-only single-hole projector over the JSON already emitted by
+    harness.sh, answer-audit.py, audit-tool-calls.py, and capabilities.mjs.
+    Normalizes each shape, sorts open holes deterministically, and returns
+    one active_hole plus remaining count (Rattle/AnTT style bounded goal).
+    Accepts a file or stdin, tolerates harness log lines before its JSON, and
+    exits 0 no holes / 1 open holes / 2 bad input. Offline; no model call;
+    no writes. --format/--json/--self-test.
+
 issue-benchmark.py
     One repeatable measurement of the issues claimed fixed: security posture
     (security-posture.sh --offline under --run), guard/injection counts, stall

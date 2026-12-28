@@ -2543,5 +2543,16 @@
       "sudo python3 scripts/maintenance/service-steward.py --apply --live",
       "python3 scripts/maintenance/service-steward.py --self-test"
     ]
+  },
+  {
+    "id": "next-hole",
+    "title": "Project tool JSON into one deterministic next hole",
+    "where": "both",
+    "purpose": "Read-only bounded-goal projector over harness.sh, answer-audit.py, audit-tool-calls.py, and capabilities.mjs JSON. Normalizes each shape, sorts holes deterministically, returns one active_hole plus remaining count; exit 0 no holes, 1 open holes, 2 bad input. Offline, no model call, no writes.",
+    "commands": [
+      "./scripts/next-hole.py --self-test",
+      "./scripts/next-hole.py --json",
+      "python3 scripts/answer-audit.py --json --strict --text draft.md | ./scripts/next-hole.py --json"
+    ]
   }
 ]
