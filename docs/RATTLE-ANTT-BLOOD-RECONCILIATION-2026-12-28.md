@@ -156,7 +156,9 @@ unchanged unless `--incremental` is passed.
   2026-12-28T22:50Z at `19f155c` (4 pass / 0 fail: lint 583/0, test-hygiene
   158/0, test-patterns 6/0, check-placeholders PASS). A verification run after
   adding gate-cache passed 4 / 0 at 2026-12-28T23:06Z with lint 584/0 and
-  test-hygiene 159/0 (the extra check is the gate-cache self-test).
+  test-hygiene 159/0 (the extra check is the gate-cache self-test), and the
+  committed baseline at `c70cd67` passed 4 / 0 at 2026-12-28T23:17Z with the
+  same lint 584/0 and test-hygiene 159/0 counts.
 - Not done: the remaining deferred ideas (sandbox wrapper, consumed-handoff
   log, Blood `verify` model checker) stay rejected or deferred as recorded
   above; none is needed for this slice.
@@ -217,6 +219,10 @@ cold-check.py self-test PASS (13/13)
 [2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
 gate-cache.py self-test PASS (23/23)
 [2026-12-28T23:06Z] exit=0
+
+[2026-12-28T23:17Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261228T231702Z","rev":"c70cd67","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-28T23:17Z] exit=0
 
 [2026-12-28T23:06Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261228T230655Z","rev":"0ce8311","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
