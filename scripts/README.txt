@@ -666,6 +666,16 @@ next-hole.py
     exits 0 no holes / 1 open holes / 2 bad input. Offline; no model call;
     no writes. --format/--json/--self-test.
 
+cold-check.py
+    Cache-bypassed offline recheck for handoff/closeout. Ignores
+    data/observability/last-gate.json and runs deterministic checks with all
+    tool state in a fresh temp directory (HARNESS_STATE/LEDGER_DB/GATE_TIMINGS/
+    LOOP_LOCK_FILE isolated): scan-constraints, source-guard, capabilities
+    live, handoff-validate --check, next-hole --self-test; --full adds lint,
+    test-hygiene, test-patterns, check-placeholders. Accepts --repo and an
+    offline --manifest FILE of {name, argv}; per-check --timeout. Exit 0 all
+    PASS / 1 FAIL or TIMEOUT / 2 bad manifest. --json/--self-test.
+
 issue-benchmark.py
     One repeatable measurement of the issues claimed fixed: security posture
     (security-posture.sh --offline under --run), guard/injection counts, stall

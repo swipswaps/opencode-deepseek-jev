@@ -11,10 +11,11 @@ loop (a fast checker, a cold recheck, typed holes, and linear resources) and
 Blood's effect declarations (`needs`/`provide`) plus definition-addressed
 incremental checking. This record maps each idea to the script that already owns
 that job in the Jev Engineering Framework (JEF) harness, then records a
-port/adapt/reject decision, path collisions, and absent dependencies. One
-additive slice is implemented: `scripts/next-hole.py`, a read-only single-hole
-projector over existing JSON; it adds one self-test check to `test-hygiene.sh`
-and does not change existing gate behavior.
+port/adapt/reject decision, path collisions, and absent dependencies. Two
+additive slices are implemented: `scripts/next-hole.py` (read-only single-hole
+projector over existing JSON) and `scripts/cold-check.py` (cache-bypassed
+offline recheck); both self-tests are registered in `test-hygiene.sh` and no
+existing gate behavior changed.
 
 Sources: the Rattle/AnTT repository
 <https://github.com/anthropics/rattle> (research preview; its README marks the
@@ -51,7 +52,7 @@ is empty.
 | Transcript concept | Real JEF owner (file:line) | Decision | Reason and next step |
 | --- | --- | --- | --- |
 | Fast kernel | `scripts/harness.sh:276-286` runs `lint`, `test-hygiene`, `test-patterns`, `check-placeholders`, and (unless `--fast`) `test-dashboard`; `--json` emits `{ts,rev,passed,failed,gates[]}` (`harness.sh:13`, `harness.sh:345`); `scripts/gate-bound.py:33-34,98-104` measures per-gate deadlines; `data/observability/last-gate.json` is a run verdict (`harness.sh:331`). | Adapt (already owned) | Keep `scripts/harness.sh` as the fast path. Do not add a second kernel. Note: `last-gate.json` is a timestamp/verdict marker, not a content-hash proof cache. |
-| Cold slow kernel | `scripts/session-guard.sh:280-305` only writes the handoff brief and requires `--session ID` (`session-guard.sh:282-284`); `scripts/handoff-brief.sh` produces the redacted brief; `scripts/handoff-validate.py:115-149` checks handoff schema + Secure Hash Algorithm 256-bit (SHA-256); `scripts/hardening-gate.sh` runs review/evidence/handoff/guard; `scripts/closeout-gate.py:126-243` checks root/built/served/gates/retest/tracked/citations. | Adapt later (gap recorded) | The cold-cache full recheck does not exist in `session-guard.sh --handoff`. Adding it modifies an existing gate or adds a wrapper; defer until an explicit spike with offline fixtures is approved. |
+| Cold slow kernel | `scripts/session-guard.sh:280-305` only writes the handoff brief and requires `--session ID` (`session-guard.sh:282-284`); `scripts/handoff-brief.sh` produces the redacted brief; `scripts/handoff-validate.py:115-149` checks handoff schema + Secure Hash Algorithm 256-bit (SHA-256); `scripts/hardening-gate.sh` runs review/evidence/handoff/guard; `scripts/closeout-gate.py:126-243` checks root/built/served/gates/retest/tracked/citations; `scripts/cold-check.py` is the new read-only cache-bypassed recheck (13/13 offline self-test checks, isolated temp state, ignores `last-gate.json`). | Adapt: implemented `scripts/cold-check.py` | The wrapper leaves `session-guard.sh --handoff` untouched and adds the cold path as a separate tool: default checks (scan-constraints, source-guard, capabilities live, handoff-validate, next-hole self-test) or `--full` gates, with per-check timeout and `--json`. It records no state in the repo. |
 | `requires` preconditions | `scripts/preflight.sh:156-167` checks last-gate state, `:175-196` balance, `:202-218` model policy, `:240-247` context budget, `:265-274` clipboard, `:277-288` guard health, `:295-305` the tool-call ratchet. `scripts/models.py` and `scripts/models.policy.json` own the model verdict. `scripts/doc-budget.sh` is a gate in `commit-ready.sh:70`, `test-hygiene.sh:1504-1513`, and `verify-tier-budget.sh:101-107`, not in `preflight.sh`. | Adapt (already owned); reject new schema | Imperative fail-closed checks already exist. A declarative `contracts.schema.json` would duplicate them, drift, and need `jsonschema` (absent). |
 | `ensures` postconditions | `.opencode/plugins/blacklist-guard.js:1-31,148-179` rewrites/blocks the agent's own bash calls at execution; `scripts/scan-constraints.py:53-60,107-120,274-303` classifies shell code/string/comment for `scripts/*.sh`; `scripts/test-hygiene.sh:89-93,406-414,758-770` runs the static scan, guard self-test, and live capability gate; `scripts/tool-call-contract-gate.py:7-22,130-175` is the per-session new-hits ratchet; `scripts/audit-tool-calls.py` is the report; `scripts/closeout-gate.py` is the completion gate. | Adapt (already owned); reject new schema | Existing enforcement covers runtime, static, session, and completion layers. `scan-constraints.py` scans configured file globs (default `scripts/*.sh`), not `git diff` or untracked files repo-wide; do not claim diff-level coverage. |
 | Typed `?` holes / single-hole loop | `scripts/harness.sh --json` emits `gates[]`; `scripts/answer-audit.py:101-154` emits structured findings in `--json`; `scripts/audit-tool-calls.py:205-211` emits JSON; `scripts/issue-solutions.py` pairs error signatures with proven follow-up commands; `scripts/next-action.sh` prints the next durable unit; `scripts/choice-gate.py:1-27` is the bounded menu; `scripts/session-health.mjs` reports risks; `scripts/capabilities.mjs:10-18,67-75` reports DEGRADED/MISSING; `scripts/next-hole.py` is the new read-only projector over these JSON shapes (20/20 offline self-test checks, `--self-test`). | Adapt: implemented `scripts/next-hole.py` | The projector normalizes harness gates, answer-audit findings, tool-call counts, and capability status into one deterministic `active_hole` + `remaining` count; it adds no gate behavior, writes nothing, and leaves `next-action.sh`/`choice-gate.py` as the durable queue and menu owners. |
@@ -122,14 +123,16 @@ Measured 2026-12-28T22:00Z with `command -v`:
 
 ## Slice decision
 
-One additive slice is implemented and passes its offline fixtures:
+Two additive slices are implemented and pass their offline fixtures:
 `scripts/next-hole.py` (20/20 self-test checks) projects the existing
 `harness.sh`, `answer-audit.py`, `audit-tool-calls.py`, and `capabilities.mjs`
-JSON into one deterministic active hole. It is documented in
-`scripts/README.txt` and `scripts/tools.json`, and its self-test is registered
-in `test-hygiene.sh`; no existing gate behavior changed. The first deferred
-candidate remains a read-only cold-check wrapper with offline fixtures, to be
-approved before touching `session-guard.sh`.
+JSON into one deterministic active hole; `scripts/cold-check.py` (13/13
+self-test checks) runs cache-bypassed offline checks with all tool state in a
+temporary directory and ignores `last-gate.json`. Both are documented in
+`scripts/README.txt` and `scripts/tools.json`, and both self-tests are
+registered in `test-hygiene.sh`; no existing gate behavior changed. The
+remaining deferred candidate is Blood-style per-gate incremental invalidation,
+which would modify `harness.sh` and needs its own spike plus fixture.
 
 ## Outstanding
 
@@ -139,8 +142,8 @@ approved before touching `session-guard.sh`.
   `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`: 4 pass / 0 fail at
   `05b27e5` (lint 582/0, test-hygiene 157/0, test-patterns 6/0,
   check-placeholders PASS).
-- Not done: an approved cold-cache handoff verifier or per-gate incremental
-  cache; both need a spike plus offline fixtures first.
+- Not done: per-gate incremental invalidation (Blood-style) would modify
+  `harness.sh`; it needs a spike plus offline fixtures first.
 - Worth keeping: the existing four-layer enforcement (runtime guard, static
   scan, session ratchet, completion gate) and the tier-1 budget discipline; do
   not replace them with declarative duplicates.

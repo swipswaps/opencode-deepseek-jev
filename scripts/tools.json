@@ -2554,5 +2554,17 @@
       "./scripts/next-hole.py --json",
       "python3 scripts/answer-audit.py --json --strict --text draft.md | ./scripts/next-hole.py --json"
     ]
+  },
+  {
+    "id": "cold-check",
+    "title": "Cache-bypassed offline recheck for handoff/closeout",
+    "where": "both",
+    "purpose": "Cold cache verifier: ignores last-gate.json, isolates tool state in a temp dir (HARNESS_STATE/LEDGER_DB/GATE_TIMINGS/LOOP_LOCK_FILE), and runs offline deterministic checks. Default: scan-constraints, source-guard, capabilities live, handoff-validate --check, next-hole --self-test; --full adds lint, test-hygiene, test-patterns, check-placeholders. Supports --repo, offline --manifest, --timeout; exit 0 all PASS / 1 FAIL or TIMEOUT / 2 bad manifest.",
+    "commands": [
+      "./scripts/cold-check.py --self-test",
+      "./scripts/cold-check.py",
+      "./scripts/cold-check.py --json",
+      "./scripts/cold-check.py --full"
+    ]
   }
 ]

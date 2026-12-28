@@ -227,6 +227,17 @@ PY
         bad 'next-hole.py present'
     fi
 
+    if [ -f "$REPO/scripts/cold-check.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/cold-check.py" --self-test > "$work/cc_st.txt" 2>&1; then
+            ok 'cold-check: self-test (isolated state, stale marker ignored, timeout)'
+        else
+            bad 'cold-check: self-test'
+            tail -8 "$work/cc_st.txt"
+        fi
+    else
+        bad 'cold-check.py present'
+    fi
+
     if [ -f "$REPO/scripts/self-test-contract.py" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/self-test-contract.py" --check > "$work/stc_check.txt" 2>&1; then
             ok 'self-test-contract: every --self-test invokes a non-empty test'
