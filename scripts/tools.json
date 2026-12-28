@@ -2566,5 +2566,18 @@
       "./scripts/cold-check.py --json",
       "./scripts/cold-check.py --full"
     ]
+  },
+  {
+    "id": "gate-cache",
+    "title": "Definition-addressed incremental verdict cache for gates",
+    "where": "both",
+    "purpose": "Blood-style incremental invalidation for harness.sh: hashes a gate script, its declared dependency globs, and tool stat state; reuses a prior PASS only on an exact digest match. Fail closed on miss, corrupt cache, unknown gate, or non-cacheable gate. Only static file gates are cacheable (lint); live-state gates (test-hygiene, test-patterns, check-placeholders, test-dashboard) always run. Wired into harness.sh --incremental (opt-in, default off). Writes data/observability/gate-cache.json under the state root.",
+    "commands": [
+      "./scripts/gate-cache.py --self-test",
+      "./scripts/gate-cache.py --gate lint --check",
+      "./scripts/gate-cache.py --gate lint --key",
+      "./scripts/gate-cache.py --list --json",
+      "./scripts/harness.sh --fast --incremental"
+    ]
   }
 ]

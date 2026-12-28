@@ -238,6 +238,17 @@ PY
         bad 'cold-check.py present'
     fi
 
+    if [ -f "$REPO/scripts/gate-cache.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/gate-cache.py" --self-test > "$work/gc_st.txt" 2>&1; then
+            ok 'gate-cache: self-test (digest invalidation, fail closed, harness --incremental)'
+        else
+            bad 'gate-cache: self-test'
+            tail -8 "$work/gc_st.txt"
+        fi
+    else
+        bad 'gate-cache.py present'
+    fi
+
     if [ -f "$REPO/scripts/self-test-contract.py" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/self-test-contract.py" --check > "$work/stc_check.txt" 2>&1; then
             ok 'self-test-contract: every --self-test invokes a non-empty test'

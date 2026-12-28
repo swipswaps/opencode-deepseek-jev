@@ -11,11 +11,13 @@ loop (a fast checker, a cold recheck, typed holes, and linear resources) and
 Blood's effect declarations (`needs`/`provide`) plus definition-addressed
 incremental checking. This record maps each idea to the script that already owns
 that job in the Jev Engineering Framework (JEF) harness, then records a
-port/adapt/reject decision, path collisions, and absent dependencies. Two
+port/adapt/reject decision, path collisions, and absent dependencies. Three
 additive slices are implemented: `scripts/next-hole.py` (read-only single-hole
-projector over existing JSON) and `scripts/cold-check.py` (cache-bypassed
-offline recheck); both self-tests are registered in `test-hygiene.sh` and no
-existing gate behavior changed.
+projector over existing JSON), `scripts/cold-check.py` (cache-bypassed offline
+recheck), and `scripts/gate-cache.py` (definition-addressed incremental verdict
+cache wired into `harness.sh --incremental`, opt-in and off by default). All
+three self-tests are registered in `test-hygiene.sh`; no existing gate behavior
+changed.
 
 Sources: the Rattle/AnTT repository
 <https://github.com/anthropics/rattle> (research preview; its README marks the
@@ -58,7 +60,7 @@ is empty.
 | Typed `?` holes / single-hole loop | `scripts/harness.sh --json` emits `gates[]`; `scripts/answer-audit.py:101-154` emits structured findings in `--json`; `scripts/audit-tool-calls.py:205-211` emits JSON; `scripts/issue-solutions.py` pairs error signatures with proven follow-up commands; `scripts/next-action.sh` prints the next durable unit; `scripts/choice-gate.py:1-27` is the bounded menu; `scripts/session-health.mjs` reports risks; `scripts/capabilities.mjs:10-18,67-75` reports DEGRADED/MISSING; `scripts/next-hole.py` is the new read-only projector over these JSON shapes (20/20 offline self-test checks, `--self-test`). | Adapt: implemented `scripts/next-hole.py` | The projector normalizes harness gates, answer-audit findings, tool-call counts, and capability status into one deterministic `active_hole` + `remaining` count; it adds no gate behavior, writes nothing, and leaves `next-action.sh`/`choice-gate.py` as the durable queue and menu owners. |
 | Linear `HANDOFF.md` / single consumption | `scripts/session-guard.sh:280-305` writes and credits the brief; `scripts/handoff-brief.sh` redacts and leak-checks; `scripts/handoff-validate.py:89-149` records per-file SHA-256 in `data/observability/handoff.json`; `scripts/loop-lock.sh:8-24,130-149` is the single-writer time-to-live (TTL) lease; `scripts/loop-state.sh:3-15,58-91` checkpoints the dev-loop segment; `scripts/durable-run.sh` is the step store. | Adapt (existing controls); reject consumed-handoff log now | Existing controls already separate writers and validate the newest handoff. A new `.state/consumed-handoffs.log` adds state and does not map cleanly to the branch/PR flow; defer. |
 | Blood `needs`/`provide` effects | `.opencode/plugins/blacklist-guard.js` is the runtime capability bound; `scripts/capabilities.json` + `scripts/capabilities.mjs` track implementation/registration/test/evidence; `scripts/sandbox-detect.sh` downgrades host-only checks; `scripts/browser_bench.py` selects a browser driver by benchmark; `bwrap` and `unshare` exist and `unshare --user --net true` returned exit 0 at 2026-12-28T22:00Z. | Reject new contracts layer and blanket sandbox now | `bwrap` and `unshare` are present, but wrapping the gate or the model call changes existing behavior; the transcript itself records that `--unshare-net` blocks the model Application Programming Interface (API) (`0002.txt:3765`). Defer any sandbox spike. |
-| Definition-addressed incremental cache | `data/observability/last-gate.json` is whole-run; `data/observability/gate-timings.json` + `scripts/gate-bound.py` cache timing samples; `data/observability/docs.json` (`doc-budget.sh:91-101,129-135`) caches the documentation corpus hash; `data/observability/handoff.json` caches handoff hashes. | Reject Blood CLI drop-ins; adapt per-gate cache later | `blood`, `bjq`, `bgrep`, `bfd`, `bawk` are absent; `jq` is present and `rg` is absent. A dependency-scoped gate cache would modify `harness.sh`; defer until measured gate time justifies it. |
+| Definition-addressed incremental cache | `data/observability/last-gate.json` is whole-run; `data/observability/gate-timings.json` + `scripts/gate-bound.py` cache timing samples; `data/observability/docs.json` (`doc-budget.sh:91-101,129-135`) caches the documentation corpus hash; `data/observability/handoff.json` caches handoff hashes; `scripts/gate-cache.py` is the new dependency-digest verdict cache (23/23 offline self-test checks) wired into `scripts/harness.sh --incremental`. | Reject Blood CLI drop-ins; adapt implemented `scripts/gate-cache.py` | `blood`, `bjq`, `bgrep`, `bfd`, `bawk` are absent; `jq` is present and `rg` is absent. Measured gate time justifies caching the static `lint` gate (host samples in `data/observability/gate-timings.json`: p95 above 180 s; a plain run measured 200 s at 2026-12-28T23:06Z). The cache key hashes the gate script, declared dependency globs, and tool stat state; a prior PASS is reused only on an exact digest match, and any miss, corrupt cache, unknown gate, or non-cacheable gate fails closed. Live-state gates (`test-hygiene`, `test-patterns`, `check-placeholders`, `test-dashboard`) are deliberately not cacheable because a file digest cannot prove their database/UI inputs unchanged. |
 | Blood `verify` model checker | No current owner; `scripts/loop-lock.sh` and `scripts/loop-state.sh` provide crash-safe lease/checkpoint behavior, and `scripts/closeout-gate.py` checks completion evidence. | Reject | `blood` is absent and pre-alpha. Current tests are behavioral; a finite-state model needs a new tool and a real invariant specification. |
 | Skill layout (`AGENTS.md`, `.opencode/skill/`) | `.opencode/skills/<id>/SKILL.md` already exists for 11 skills, including `jev-harness`; `doc-budget.sh:35-37` charges auto-loaded skills to tier 1. `AGENTS.md` and `.opencode/skill/` are absent. | Reject new skill file now | The corrected layout is already in use (`0001.txt:129`). Editing `jev-harness/SKILL.md` or adding `AGENTS.md` spends tier-1 headroom (856 tokens measured at 22:00Z). |
 
@@ -120,30 +122,44 @@ Measured 2026-12-28T22:00Z with `command -v`:
   on their own (`0002.txt:531`).
 - Pasting root drafts creates duplicate/unreviewed gates that do not run under
   the existing `./scripts/harness.sh` path.
+- Expecting `harness.sh --incremental` to skip `test-hygiene`, `test-patterns`,
+  `check-placeholders`, or `test-dashboard` fails by design: `gate-cache.py`
+  refuses those live-state gates (exit 2), so only the static `lint` gate can
+  be served from a cached PASS. Passing `--incremental` without a prior
+  recorded PASS simply runs `lint` and records it.
 
 ## Slice decision
 
-Two additive slices are implemented and pass their offline fixtures:
+Three additive slices are implemented and pass their offline fixtures:
 `scripts/next-hole.py` (20/20 self-test checks) projects the existing
 `harness.sh`, `answer-audit.py`, `audit-tool-calls.py`, and `capabilities.mjs`
 JSON into one deterministic active hole; `scripts/cold-check.py` (13/13
 self-test checks) runs cache-bypassed offline checks with all tool state in a
-temporary directory and ignores `last-gate.json`. Both are documented in
-`scripts/README.txt` and `scripts/tools.json`, and both self-tests are
-registered in `test-hygiene.sh`; no existing gate behavior changed. The
-remaining deferred candidate is Blood-style per-gate incremental invalidation,
-which would modify `harness.sh` and needs its own spike plus fixture.
+temporary directory and ignores `last-gate.json`; `scripts/gate-cache.py`
+(23/23 self-test checks) implements per-gate definition-addressed invalidation
+and is wired into `harness.sh --incremental` (opt-in, default off). The
+gate-cache self-test covers deterministic keys, pass recording, dependency
+add/change/remove invalidation, unrelated-file tolerance, failure and corrupt
+cache fail-closed behavior, state isolation, tool-state changes, refusal of
+live-state gates, and a fixture `harness.sh --fast --incremental` run proving
+that unchanged `lint` is skipped while live-state gates still run. All three
+are documented in `scripts/README.txt` and `scripts/tools.json`, and all three
+self-tests are registered in `test-hygiene.sh`; default harness behavior is
+unchanged unless `--incremental` is passed.
 
 ## Outstanding
 
 - Done: committed the handoff docs, this record, `scripts/next-hole.py`,
-  `scripts/cold-check.py`, and their catalog/self-test wiring in `05b27e5`,
-  `99e4b36`, and `19f155c` (dirty foil handoff excluded). The gate baseline was
-  refreshed 2026-12-28T22:50Z with `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`:
-  4 pass / 0 fail at `19f155c` (lint 583/0, test-hygiene 158/0,
-  test-patterns 6/0, check-placeholders PASS).
-- Not done: per-gate incremental invalidation (Blood-style) would modify
-  `harness.sh`; it needs a spike plus offline fixtures first.
+  `scripts/cold-check.py`, `scripts/gate-cache.py`, the opt-in
+  `harness.sh --incremental` hook, and their catalog/self-test wiring (dirty
+  foil handoff excluded). The earlier gate baseline was refreshed
+  2026-12-28T22:50Z at `19f155c` (4 pass / 0 fail: lint 583/0, test-hygiene
+  158/0, test-patterns 6/0, check-placeholders PASS). A verification run after
+  adding gate-cache passed 4 / 0 at 2026-12-28T23:06Z with lint 584/0 and
+  test-hygiene 159/0 (the extra check is the gate-cache self-test).
+- Not done: the remaining deferred ideas (sandbox wrapper, consumed-handoff
+  log, Blood `verify` model checker) stay rejected or deferred as recorded
+  above; none is needed for this slice.
 - Worth keeping: the existing four-layer enforcement (runtime guard, static
   scan, session ratchet, completion gate) and the tier-1 budget discipline; do
   not replace them with declarative duplicates.
@@ -155,6 +171,7 @@ which would modify `harness.sh` and needs its own spike plus fixture.
 Run these after any edit to this record:
 
     python3 scripts/answer-audit.py --text docs/RATTLE-ANTT-BLOOD-RECONCILIATION-2026-12-28.md --strict --require-telemetry
+    python3 scripts/gate-cache.py --self-test
     bash scripts/doc-budget.sh --json
     python3 scripts/handoff-validate.py --check
 
@@ -196,6 +213,14 @@ next-hole.py self-test PASS (20/20)
 [2026-12-28T22:48Z] $ python3 scripts/cold-check.py --self-test
 cold-check.py self-test PASS (13/13)
 [2026-12-28T22:48Z] exit=0
+
+[2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
+gate-cache.py self-test PASS (23/23)
+[2026-12-28T23:06Z] exit=0
+
+[2026-12-28T23:06Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261228T230655Z","rev":"0ce8311","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-28T23:06Z] exit=0
 
 [2026-12-28T22:50Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261228T225015Z","rev":"19f155c","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 583 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 158 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}

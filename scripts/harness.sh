@@ -12,6 +12,9 @@
 #   ./scripts/harness.sh --export   # also write logs/harness-<UTC>.md
 #   ./scripts/harness.sh --json     # machine output only: {ts,rev,passed,failed,gates[]}
 #   ./scripts/harness.sh --keep-work  # keep per-gate logs even on success
+#   ./scripts/harness.sh --incremental  # reuse a prior PASS for a static gate
+#       whose dependency digest is unchanged (scripts/gate-cache.py; live-state
+#       gates always run; fail closed on any miss/corrupt cache)
 #   HEARTBEAT=10 ./scripts/harness.sh # heartbeat seconds (0 = quiet)
 #   HARNESS_REPO=/other ./scripts/harness.sh --fast  # gate ANOTHER repo with
 #       this script, gate-bound.py, ledger.py and lib/ (the marker check is
@@ -36,6 +39,7 @@ FAST=0
 EXPORT=0
 JSON=0
 KEEP_WORK=0
+INCREMENTAL=0
 HEARTBEAT="${HEARTBEAT:-10}"
 FAILED_GATES=0
 PASS_GATES=0
@@ -104,6 +108,24 @@ run_gate() {
         return 0
     fi
 
+    if [ "$INCREMENTAL" -eq 1 ] && have python3 && [ -f "$TOOLHOME/gate-cache.py" ]; then
+        local ck_out="" ck_rc=1 csep=""
+        ck_out=$(python3 "$TOOLHOME/gate-cache.py" --gate "$name" --check \
+            --repo "$REPO" --state "$STATE" 2>&1)
+        ck_rc=$?
+        if [ "$ck_rc" -eq 0 ]; then
+            PASS_GATES=$((PASS_GATES + 1))
+            res="cached PASS"
+            ok "gate $name pass  $res"
+            [ -n "$GATE_JSON" ] && csep=","
+            GATE_JSON="$GATE_JSON$csep{\"name\":\"$name\",\"rc\":0,\"result\":\"$res\",\"bound\":0,\"timed_out\":false,\"cached\":true}"
+            REPORT_BODY="$REPORT_BODY
+### gate $name (rc=0, cached)
+$res"
+            return 0
+        fi
+    fi
+
     if have python3 && [ -f "$TOOLHOME/gate-bound.py" ]; then
         local b
         b=$(python3 "$TOOLHOME/gate-bound.py" --gate "$name" --env "$GATE_ENV" 2>&1)
@@ -169,6 +191,11 @@ run_gate() {
             fi
         fi
     fi
+    if [ "$INCREMENTAL" -eq 1 ] && have python3 && [ -f "$TOOLHOME/gate-cache.py" ]; then
+        python3 "$TOOLHOME/gate-cache.py" --gate "$name" --record --rc "$rc" \
+            --elapsed "$elapsed" --repo "$REPO" --state "$STATE" >/dev/null 2>&1 \
+            || printf 'gate-cache: record failed (non-fatal)\n'
+    fi
     local sep=""
     # Failure evidence must outlive the host/container /tmp split: keep the
     # failing CHECKS (status=FAIL lines) and the tail in the repo, which both
@@ -212,11 +239,12 @@ main() {
             --export) EXPORT=1; shift ;;
             --json) JSON=1; shift ;;
             --keep-work) KEEP_WORK=1; shift ;;
+            --incremental) INCREMENTAL=1; shift ;;
             --heartbeat)
                 if [ $# -lt 2 ]; then printf 'missing value for --heartbeat\n'; return 2; fi
                 HEARTBEAT="$2"; shift 2 ;;
-            -h|--help) printf 'usage: %s [--fast] [--export] [--json] [--keep-work] [--heartbeat N]\n' "$0"; return 0 ;;
-            *) printf 'usage: %s [--fast] [--export] [--json] [--keep-work] [--heartbeat N]\n' "$0"; return 2 ;;
+            -h|--help) printf 'usage: %s [--fast] [--export] [--json] [--keep-work] [--incremental] [--heartbeat N]\n' "$0"; return 0 ;;
+            *) printf 'usage: %s [--fast] [--export] [--json] [--keep-work] [--incremental] [--heartbeat N]\n' "$0"; return 2 ;;
         esac
     done
 

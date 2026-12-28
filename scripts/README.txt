@@ -676,6 +676,17 @@ cold-check.py
     offline --manifest FILE of {name, argv}; per-check --timeout. Exit 0 all
     PASS / 1 FAIL or TIMEOUT / 2 bad manifest. --json/--self-test.
 
+gate-cache.py
+    Definition-addressed incremental verdict cache for harness.sh (Blood
+    style). Hashes the gate script, declared dependency globs, and tool stat
+    state; reuses a prior PASS only on an exact digest match. Fail closed on
+    miss, corrupt cache, unknown gate, or non-cacheable gate. Only the static
+    file gate lint is cacheable; live-state gates (test-hygiene, test-patterns,
+    check-placeholders, test-dashboard) always run. Opt-in via
+    `harness.sh --incremental`; state lives in data/observability/
+    gate-cache.json under the state root. --check/--record/--key/--list/
+    --json/--self-test.
+
 issue-benchmark.py
     One repeatable measurement of the issues claimed fixed: security posture
     (security-posture.sh --offline under --run), guard/injection counts, stall
