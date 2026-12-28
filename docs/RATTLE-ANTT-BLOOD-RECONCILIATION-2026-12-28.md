@@ -136,12 +136,12 @@ which would modify `harness.sh` and needs its own spike plus fixture.
 
 ## Outstanding
 
-- Done: committed the handoff docs, this record, `scripts/next-hole.py`, and
-  its catalog/self-test wiring in `05b27e5` (dirty foil handoff excluded). The
-  gate baseline was refreshed 2026-12-28T22:22Z with
-  `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`: 4 pass / 0 fail at
-  `05b27e5` (lint 582/0, test-hygiene 157/0, test-patterns 6/0,
-  check-placeholders PASS).
+- Done: committed the handoff docs, this record, `scripts/next-hole.py`,
+  `scripts/cold-check.py`, and their catalog/self-test wiring in `05b27e5`,
+  `99e4b36`, and `19f155c` (dirty foil handoff excluded). The gate baseline was
+  refreshed 2026-12-28T22:50Z with `GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json`:
+  4 pass / 0 fail at `19f155c` (lint 583/0, test-hygiene 158/0,
+  test-patterns 6/0, check-placeholders PASS).
 - Not done: per-gate incremental invalidation (Blood-style) would modify
   `harness.sh`; it needs a spike plus offline fixtures first.
 - Worth keeping: the existing four-layer enforcement (runtime guard, static
@@ -192,4 +192,12 @@ next-hole.py self-test PASS (20/20)
 [2026-12-28T22:22Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261228T222222Z","rev":"05b27e5","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 582 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 157 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
 [2026-12-28T22:22Z] exit=0
+
+[2026-12-28T22:48Z] $ python3 scripts/cold-check.py --self-test
+cold-check.py self-test PASS (13/13)
+[2026-12-28T22:48Z] exit=0
+
+[2026-12-28T22:50Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261228T225015Z","rev":"19f155c","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 583 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 158 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-28T22:50Z] exit=0
 ```
