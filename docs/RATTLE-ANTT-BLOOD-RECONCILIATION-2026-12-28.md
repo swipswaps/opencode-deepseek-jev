@@ -173,7 +173,8 @@ unchanged unless `--incremental` is passed.
   0. This wires the incremental-cache guard, the timing monitor, and the
   documentation headroom guard into the existing offline GitHub Actions gate.
   The committed baseline at `326a1a5` passed 4 / 0 at 2026-12-29T00:03Z (lint
-  584/0, test-hygiene 159/0).
+  584/0, test-hygiene 159/0), and the timing-report slice baseline at `68f3e37`
+  passed 4 / 0 at 2026-12-29T00:21Z (lint 585/0, test-hygiene 160/0).
 - Timing monitor (2026-12-28): `scripts/gate-timings-report.py` reads
   `data/observability/gate-timings.json` and prints per-gate, per-environment
   sample count, min, p50, p95, max, and mean (10/10 self-test checks). The
@@ -232,6 +233,10 @@ cold-check.py self-test PASS (13/13)
 [2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
 gate-cache.py self-test PASS (23/23)
 [2026-12-28T23:06Z] exit=0
+
+[2026-12-29T00:21Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261229T002158Z","rev":"68f3e37","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 585 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 160 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-29T00:21Z] exit=0
 
 [2026-12-29T00:45Z] $ python3 scripts/gate-timings-report.py --self-test
 gate-timings-report.py self-test PASS (10/10)
