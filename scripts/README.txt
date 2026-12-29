@@ -678,8 +678,9 @@ cold-check.py
 
 gate-cache.py
     Definition-addressed incremental verdict cache for harness.sh (Blood
-    style). Hashes the gate script, declared dependency globs, and tool stat
-    state; reuses a prior PASS only on an exact digest match. Fail closed on
+    style). Key = SHA-256 of the gate script, every file matching the declared
+    dependency globs, and tool stat state (path/size/mtime for shellcheck,
+    node, python3); reuses a prior PASS only on an exact digest match. Fail closed on
     miss, corrupt cache, unknown gate, or non-cacheable gate. Only the static
     file gate lint is cacheable; live-state gates (test-hygiene, test-patterns,
     check-placeholders, test-dashboard) always run. Opt-in via

@@ -47,6 +47,13 @@ jobs:
           bash scripts/maintenance/device-manager-install.sh --self-test
           python3 scripts/maintenance/wifi-reconcile.py --self-test
           python3 scripts/maintenance/nebula-roam-tune.py --self-test
+      - name: Incremental gate cache + docs budget (offline)
+        run: |
+          set -o pipefail
+          python3 scripts/gate-cache.py --self-test
+          python3 scripts/next-hole.py --self-test
+          python3 scripts/cold-check.py --self-test
+          bash scripts/doc-budget.sh --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("over")==0, d; print("doc-budget: over=0 tier1=%s/%s" % (d.get("tier1_tokens"), d.get("budget")))'
       - name: Gate report docs (verbatim + full contract)
         run: |
           fail=0

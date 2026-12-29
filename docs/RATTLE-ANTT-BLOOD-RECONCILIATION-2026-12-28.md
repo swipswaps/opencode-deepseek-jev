@@ -167,6 +167,11 @@ unchanged unless `--incremental` is passed.
   not replace them with declarative duplicates.
 - Unresolved: the dirty `docs/HANDOFF-2026-12-25-foil-live-audit.md` remains
   untouched and must be landed or discarded separately.
+- CI follow-up (2026-12-28): `.github/workflows/response-gate.yml` now runs the
+  `gate-cache.py`, `next-hole.py`, and `cold-check.py` self-tests and fails the
+  job when `doc-budget.sh --json` reports `over` above 0. This wires the
+  incremental-cache guard and the documentation headroom guard into the existing
+  offline GitHub Actions gate.
 
 ## Verification
 
@@ -219,6 +224,16 @@ cold-check.py self-test PASS (13/13)
 [2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
 gate-cache.py self-test PASS (23/23)
 [2026-12-28T23:06Z] exit=0
+
+[2026-12-28T23:35Z] $ python3 scripts/gate-cache.py --self-test && python3 scripts/next-hole.py --self-test && python3 scripts/cold-check.py --self-test
+gate-cache.py self-test PASS (23/23)
+next-hole.py self-test PASS (20/20)
+cold-check.py self-test PASS (13/13)
+[2026-12-28T23:35Z] exit=0
+
+[2026-12-28T23:35Z] $ bash scripts/doc-budget.sh --json
+{"tier1_tokens":34144,"tier2_tokens":102127,"total_bytes":545102,"total_tokens":136271,"budget":35000,"over":0,"hash":"271089c645fac8b94ac41b5e55a3050e3819f053bdddb9d60f824d79fef4fc58","changed":0}
+[2026-12-28T23:35Z] exit=0
 
 [2026-12-28T23:17Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261228T231702Z","rev":"c70cd67","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
