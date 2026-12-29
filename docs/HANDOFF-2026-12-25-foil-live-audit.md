@@ -5,6 +5,17 @@ Repo: `/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site`
 Evidence: `/home/owner/Documents/9e3e0363-0237-4c38-93dc-ce25e2f1ec37/repo/logs/ux-closeout/foil-cfd-2026-12-24/live-backend/`
 Jobs backup: `/tmp/foil-audit-20261224T210439Z/jobs-backup.tar`
 
+## Follow-up handoff (2026-12-26)
+
+The deterministic finite-span 3D structured-wing handoff was written at
+`/home/owner/Documents/6af8cd4d-b390-83ea-80a1-abdf7f0df839/foil-cfd-site/docs/HANDOFF-2026-12-26-finite-span-3d-structured-gci.md`
+(linked from that repo's `docs/GCI-VERIFICATION-PLAN.md` and `README.md`).
+It audits the six 3D snappy attempts and completed 2D structured result, cites
+official docs/forums/GitHub topology patterns, specifies a deterministic
+half-wing + tip-cage `blockMesh` family, and lists M0–M4 implementation gates
+plus real-Chrome verification. No new solver result or commit is claimed by
+this follow-up; foil `main` remains at `801a371` until the doc change is landed.
+
 ## Commits (pushed and deployed)
 
 - PR #51 (merged squash as `801a371`): GCI next-step guidance in UI (completed structured2d -> finite-span 3D outstanding; inconclusive snappy -> run structured 2D; synthetic preview note), evidence regression test recomputing Cd/Cl GCI from `hydrofoil-gci-structured-2d.json` (74 backend tests), README wording clarifies six 3D snappy attempts vs completed structured 2D; 3D symmetry-span probe timed out at level 3 (1800 s, rc=124) and experimental patch reverted/not shipped; CI run `51988725251` SUCCESS.
