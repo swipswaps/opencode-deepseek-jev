@@ -2579,5 +2579,16 @@
       "./scripts/gate-cache.py --list --json",
       "./scripts/harness.sh --fast --incremental"
     ]
+  },
+  {
+    "id": "gate-timings-report",
+    "title": "Read-only summary of measured gate durations",
+    "where": "both",
+    "purpose": "Reads data/observability/gate-timings.json (written by gate-bound.py from harness.sh PASS runs) and prints per-gate, per-environment sample count, min, p50, p95, max, and mean. Monitoring view for the cache decision: if lint stops being the slow gate, revisit cache eligibility. Writes nothing, no model or network call; exit 0 report, 2 missing/invalid input. --repo/--file/--json/--self-test.",
+    "commands": [
+      "./scripts/gate-timings-report.py --self-test",
+      "./scripts/gate-timings-report.py",
+      "./scripts/gate-timings-report.py --json"
+    ]
   }
 ]

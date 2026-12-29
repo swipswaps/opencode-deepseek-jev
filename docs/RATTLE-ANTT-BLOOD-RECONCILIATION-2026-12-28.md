@@ -168,11 +168,18 @@ unchanged unless `--incremental` is passed.
 - Unresolved: the dirty `docs/HANDOFF-2026-12-25-foil-live-audit.md` remains
   untouched and must be landed or discarded separately.
 - CI follow-up (2026-12-28): `.github/workflows/response-gate.yml` now runs the
-  `gate-cache.py`, `next-hole.py`, and `cold-check.py` self-tests and fails the
-  job when `doc-budget.sh --json` reports `over` above 0. This wires the
-  incremental-cache guard and the documentation headroom guard into the existing
-  offline GitHub Actions gate. The committed baseline at `326a1a5` passed 4 / 0
-  at 2026-12-29T00:03Z (lint 584/0, test-hygiene 159/0).
+  `gate-cache.py`, `gate-timings-report.py`, `next-hole.py`, and `cold-check.py`
+  self-tests and fails the job when `doc-budget.sh --json` reports `over` above
+  0. This wires the incremental-cache guard, the timing monitor, and the
+  documentation headroom guard into the existing offline GitHub Actions gate.
+  The committed baseline at `326a1a5` passed 4 / 0 at 2026-12-29T00:03Z (lint
+  584/0, test-hygiene 159/0).
+- Timing monitor (2026-12-28): `scripts/gate-timings-report.py` reads
+  `data/observability/gate-timings.json` and prints per-gate, per-environment
+  sample count, min, p50, p95, max, and mean (10/10 self-test checks). The
+  current host p95 is lint 252 s, test-hygiene 303 s, test-dashboard 162 s; if
+  lint stops being the slow cacheable gate, revisit the cache decision. The
+  report is read-only and writes nothing.
 
 ## Verification
 
@@ -225,6 +232,19 @@ cold-check.py self-test PASS (13/13)
 [2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
 gate-cache.py self-test PASS (23/23)
 [2026-12-28T23:06Z] exit=0
+
+[2026-12-29T00:45Z] $ python3 scripts/gate-timings-report.py --self-test
+gate-timings-report.py self-test PASS (10/10)
+[2026-12-29T00:45Z] exit=0
+
+[2026-12-29T00:45Z] $ python3 scripts/gate-timings-report.py
+gate                 env         n   min_s   p50_s   p95_s   max_s  mean_s
+check-placeholders   host       30     1.0     2.0    17.0    20.0     4.3
+lint                 host       30     1.0   176.0   252.0   259.0   164.0
+test-dashboard       host        7   131.0   141.0   162.0   162.0   142.9
+test-hygiene         host       30     0.0   229.0   303.0   320.0   190.6
+test-patterns        host       30     1.0     9.0    13.0    14.0     8.4
+[2026-12-29T00:45Z] exit=0
 
 [2026-12-29T00:03Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
 {"ts":"20261229T000317Z","rev":"326a1a5","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}

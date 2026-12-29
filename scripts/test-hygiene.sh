@@ -249,6 +249,17 @@ PY
         bad 'gate-cache.py present'
     fi
 
+    if [ -f "$REPO/scripts/gate-timings-report.py" ]; then
+        if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/gate-timings-report.py" --self-test > "$work/gtr_st.txt" 2>&1; then
+            ok 'gate-timings-report: self-test (p50/p95, empty env, bad input exit 2)'
+        else
+            bad 'gate-timings-report: self-test'
+            tail -8 "$work/gtr_st.txt"
+        fi
+    else
+        bad 'gate-timings-report.py present'
+    fi
+
     if [ -f "$REPO/scripts/self-test-contract.py" ]; then
         if timeout "${CHECK_TIMEOUT:-120}" python3 "$REPO/scripts/self-test-contract.py" --check > "$work/stc_check.txt" 2>&1; then
             ok 'self-test-contract: every --self-test invokes a non-empty test'

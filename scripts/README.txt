@@ -683,10 +683,18 @@ gate-cache.py
     node, python3); reuses a prior PASS only on an exact digest match. Fail closed on
     miss, corrupt cache, unknown gate, or non-cacheable gate. Only the static
     file gate lint is cacheable; live-state gates (test-hygiene, test-patterns,
-    check-placeholders, test-dashboard) always run. Opt-in via
+    check-placeholders, test-dashboard) always run and are refused by
+    gate-cache.py (exit 2) rather than skipped. Opt-in via
     `harness.sh --incremental`; state lives in data/observability/
     gate-cache.json under the state root. --check/--record/--key/--list/
     --json/--self-test.
+
+gate-timings-report.py
+    Read-only summary of data/observability/gate-timings.json (written by
+    gate-bound.py from harness.sh PASS runs): per-gate, per-environment sample
+    count, min, p50, p95, max, and mean. Monitoring view for the cache
+    decision; writes nothing, no model or network call. --repo/--file/--json;
+    exit 0 report / 2 missing or invalid input; --self-test.
 
 issue-benchmark.py
     One repeatable measurement of the issues claimed fixed: security posture
