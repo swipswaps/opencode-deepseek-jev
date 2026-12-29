@@ -171,7 +171,8 @@ unchanged unless `--incremental` is passed.
   `gate-cache.py`, `next-hole.py`, and `cold-check.py` self-tests and fails the
   job when `doc-budget.sh --json` reports `over` above 0. This wires the
   incremental-cache guard and the documentation headroom guard into the existing
-  offline GitHub Actions gate.
+  offline GitHub Actions gate. The committed baseline at `326a1a5` passed 4 / 0
+  at 2026-12-29T00:03Z (lint 584/0, test-hygiene 159/0).
 
 ## Verification
 
@@ -224,6 +225,10 @@ cold-check.py self-test PASS (13/13)
 [2026-12-28T23:06Z] $ python3 scripts/gate-cache.py --self-test
 gate-cache.py self-test PASS (23/23)
 [2026-12-28T23:06Z] exit=0
+
+[2026-12-29T00:03Z] $ GATE_TIMEOUT=600 ./scripts/harness.sh --fast --json
+{"ts":"20261229T000317Z","rev":"326a1a5","passed":4,"failed":0,"end":true,"gates":[{"name":"lint","rc":0,"result":"=== lint result: 584 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-hygiene","rc":0,"result":"=== result: 159 pass, 0 fail, 0 skip ===","bound":600,"timed_out":false},{"name":"test-patterns","rc":0,"result":"=== result: 6 pass, 0 fail ===","bound":600,"timed_out":false},{"name":"check-placeholders","rc":0,"result":"=== result: PASS check-placeholders","bound":600,"timed_out":false}]}
+[2026-12-29T00:03Z] exit=0
 
 [2026-12-28T23:35Z] $ python3 scripts/gate-cache.py --self-test && python3 scripts/next-hole.py --self-test && python3 scripts/cold-check.py --self-test
 gate-cache.py self-test PASS (23/23)
