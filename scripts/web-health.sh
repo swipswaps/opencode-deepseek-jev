@@ -133,6 +133,61 @@ decide() {
     return 0
 }
 
+orphan_dashboard_pids() {
+    # A killed test-dashboard gate can leave its scratch dashboard reparented
+    # to PID 1 on a non-service port; it keeps scanning the store and starves
+    # both UIs. Only such orphans are eligible: PPID=1, dashboard.mjs, and
+    # NOT the supervised service port. WEB_HEALTH_ORPHANS is the test seam.
+    if [ -n "${WEB_HEALTH_ORPHANS:-}" ]; then
+        printf '%s' "$WEB_HEALTH_ORPHANS"
+        return 0
+    fi
+    local p pid cl ppid sport="${WEB_HEALTH_SERVICE_PORT:-5099}"
+    for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
+        pid=${p#/proc/}
+        cl=$(tr '\0' ' ' < "$p/cmdline" 2>&1) || continue
+        case "$cl" in
+            *dashboard.mjs*) ;;
+            *) continue ;;
+        esac
+        ppid=$(awk '/^PPid:/{print $2}' "$p/status" 2>&1)
+        [ "$ppid" = "1" ] || continue
+        case "$cl" in
+            *" $sport "* | *" $sport") continue ;;
+        esac
+        printf '%s ' "$pid"
+    done
+}
+
+reap_orphan_dashboards() {
+    local pids="${1:-}" p i=0 live=""
+    [ -n "$pids" ] || pids=$(orphan_dashboard_pids)
+    pids="${pids# }"
+    [ -n "$pids" ] || return 0
+    if [ "${WEB_HEALTH_DRY:-0}" = "1" ]; then
+        log "web-health: dry: would reap orphan dashboard pid(s): $pids"
+        return 0
+    fi
+    log "web-health: reaping orphan dashboard pid(s): $pids"
+    for p in $pids; do
+        kill -TERM "$p" || true
+    done
+    while [ "$i" -lt 20 ]; do
+        live=""
+        for p in $pids; do
+            [ -d "/proc/$p" ] && live="$live $p"
+        done
+        [ -z "$live" ] && break
+        sleep 0.25
+        i=$((i + 1))
+    done
+    for p in $pids; do
+        if [ -d "/proc/$p" ]; then kill -KILL "$p" || true; fi
+    done
+    return 0
+}
+
 self_test() {
     local fail=0 work="" o="" rc=0
     work=$(mktemp -d)
@@ -191,10 +246,19 @@ self_test() {
     printf '%s' "$o" | grep -q 'dashboard down' && { printf 'FAIL dashboard 401 treated as down\n'; fail=1; }
     unset WEB_HEALTH_EDGE_CODE WEB_HEALTH_DASH_CODE
 
+    # orphan test-dashboard process: detected and reaped (dry in self-test)
+    export WEB_HEALTH_ORPHANS="999999"
+    o=$(bash "${BASH_SOURCE[0]}" 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] || { printf 'FAIL orphan dry run rc=%s (want 0)\n' "$rc"; fail=1; }
+    printf '%s' "$o" | grep -q 'dry: would reap orphan dashboard pid(s): 999999' \
+        || { printf 'FAIL orphan dashboard reaper\n'; fail=1; }
+    unset WEB_HEALTH_ORPHANS
+
     rm -f "$WEB_HEALTH_STATE"
     rmdir "$work"
     if [ "$fail" -eq 0 ]; then
-        printf 'web-health: self-test PASS (threshold + cooldown + clear + dashboard-only + dashboard-401-healthy)\n'
+        printf 'web-health: self-test PASS (threshold + cooldown + clear + dashboard-only + dashboard-401-healthy + orphan-reap)\n'
     else
         printf 'web-health: self-test FAIL\n'
     fi
@@ -220,17 +284,58 @@ attempt_recovery() {
     return "$rc"
 }
 
-relaunch_dashboard() {
-    # The dashboard is a background child of PID 1 with no supervisor. Replace
-    # just that process when only :5099 is down; a full container restart would
-    # also drop the opencode session.
+kill_container_dashboard() {
+    # TERM first, then KILL if a synchronous SQLite scan swallowed the signal.
     local container="${WEB_HEALTH_CONTAINER:-opencode-deepseek-web}"
+    docker exec "$container" sh -c '
+      pids=""
+      for d in /proc/[0-9]*; do
+        c=$(cat "$d/comm" 2>&1) || continue
+        [ "$c" = node ] || continue
+        cl=$(tr "\000" " " < "$d/cmdline" 2>&1) || continue
+        case "$cl" in *dashboard.mjs*) pids="$pids ${d#/proc/}" ;; esac
+      done
+      [ -n "$pids" ] || exit 0
+      for p in $pids; do kill -TERM "$p" || true; done
+      i=0
+      while [ "$i" -lt 10 ]; do
+        left=""
+        for p in $pids; do [ -d "/proc/$p" ] && left="$left $p"; done
+        [ -z "$left" ] && exit 0
+        sleep 0.2
+        i=$((i + 1))
+      done
+      for p in $pids; do
+        [ -d "/proc/$p" ] && kill -KILL "$p" || true
+      done
+    ' 2>&1 || true
+}
+
+relaunch_dashboard() {
+    # The supervisor loop in docker/web-entrypoint.sh owns the dashboard child.
+    # Kill a stuck child (TERM -> KILL) and let the supervisor restart exactly
+    # one; launching a second process from here raced the supervisor and caused
+    # the EADDRINUSE restart loop. Start a detached fallback only if the
+    # supervisor does not restore :5099 itself.
+    local container="${WEB_HEALTH_CONTAINER:-opencode-deepseek-web}"
+    local sport="${WEB_HEALTH_SERVICE_PORT:-5099}" i=0 code=""
     have docker || return 1
-    docker exec "$container" sh -c 'for d in /proc/[0-9]*; do c=$(cat "$d/comm" 2>&1) || continue; [ "$c" = node ] || continue; tr "\000" " " < "$d/cmdline" 2>&1 | grep -q dashboard.mjs && kill -TERM "${d#/proc/}"; done' 2>&1 || true
-    sleep 1
+    kill_container_dashboard
+    while [ "$i" -lt 24 ]; do
+        sleep 0.5
+        code="$(http_code "https://127.0.0.1:$sport/api/health")"
+        case "$code" in 200|401) return 0 ;; esac
+        i=$((i + 1))
+    done
     docker exec -d "$container" sh -c 'node --no-warnings --experimental-sqlite /workspace/scripts/dashboard.mjs /home/node/.local/share/opencode/opencode.db 5099 0.0.0.0 /workspace/scripts/audit-config.sh >>/tmp/dashboard.log 2>&1' 2>&1 || return 1
-    sleep 4
-    return 0
+    i=0
+    while [ "$i" -lt 10 ]; do
+        sleep 1
+        code="$(http_code "https://127.0.0.1:$sport/api/health")"
+        case "$code" in 200|401) return 0 ;; esac
+        i=$((i + 1))
+    done
+    return 1
 }
 
 print_recovery_cmds() {
@@ -299,6 +404,9 @@ main() {
     if [ ! -x "$REPO/scripts/recover-4096.sh" ]; then
         RECOVER_CMD="scripts/web.sh"
     fi
+
+    # 0. Reap orphan scratch dashboards from a killed gate before probing.
+    reap_orphan_dashboards
 
     # 1. Keep TLS SANs in step with the current network (stable CA, rotating
     #    server cert). A new DHCP/overlay address rotates and restarts caddy.

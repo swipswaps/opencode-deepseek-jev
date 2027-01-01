@@ -1,5 +1,7 @@
 # Handoff — opencode-deepseek-jev
 
+> **Stall self-heal (PIN) 2027-01-01:** `scripts/web-health.sh` now reaps orphan scratch dashboards and restarts a wedged dashboard through the entrypoint supervisor (TERM->KILL, no EADDRINUSE race); `query-lib.mjs` and `session-health.mjs` rollups are bounded to recent session tails; `test-dashboard.sh` cleans up its server on exit/signal. See README "Where we are — 2027-01-01".
+
 > **opencode-web recovery (PIN) 2026-12-31:** `:5099` restored with bounded dashboard queries (`query-lib.mjs`) and authenticated `401` cert check; see `docs/HANDOFF-2026-12-31-opencode-web-recovery.md`.
 
 > **Rattle/AnTT + Blood review + answer audit (PIN) 2026-12-28:** no transcript code landed; preflight re-checked `ready:1, critical:0`; tier-1 34,143/35,000 (857 headroom); `session-guard.sh --handoff` requires `--session ID`. See `docs/HANDOFF-2026-12-28-answer-audit.md` and `docs/HANDOFF-2026-12-28-rattle-antt-blood.md`.

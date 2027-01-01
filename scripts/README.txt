@@ -1113,8 +1113,10 @@ test-dashboard.sh
     the served HTML and /api/* payloads (including that the /api/stream
     snapshot carries MATERIALIZED cost+activity, not stringified promises),
     and that the inline browser script on BOTH / and /runbooks parses
-    (node --check); then runs test-dashboard-ui.mjs. Exits non-zero on any
-    failed assert.
+    (node --check); then runs test-dashboard-ui.mjs. A TERM on exit/signal
+    (including a gate timeout) kills the scratch server so a failed run cannot
+    leave an orphan dashboard scanning the store. Exits non-zero on any failed
+    assert.
 
 test-dashboard-ui.mjs
     Headless execution test: fetches the served / page, runs its inline
@@ -1178,13 +1180,15 @@ session-health.mjs
     Read-only, browser-independent detection of stalled/blank turns from the
     opencode db (no model call): a tool part still "running" past the
     deadline, and a recent session whose last part is a tool with no text
-    after it. Interactive tools (a pending `question`, which blocks on the
-    OPERATOR by design) are excluded from both — the 2026-10-17 [HIGH] stall
-    flags were all `question`, a false positive. The naive "long gap" signal is
-    deliberately NOT a finding (~100% user-idle false positives). Exports
-    healthReport() (/api/health, /explore ▸ signals) and handoffAdvice()
-    (latest input vs CONTEXT_BUDGET: ok/warn/over + an action). --json, --live,
-    --self-test.
+    after it. S0/S1 inspect only the newest 200 parts per recent session
+    (append-only rowid order; part_session_idx reverse), so the 3.7 GB store
+    answers in seconds instead of hanging >90 s on json_extract. Interactive
+    tools (a pending `question`, which blocks on the OPERATOR by design) are
+    excluded from both — the 2026-10-17 [HIGH] stall flags were all
+    `question`, a false positive. The naive "long gap" signal is deliberately
+    NOT a finding (~100% user-idle false positives). Exports healthReport()
+    (/api/health, /explore ▸ signals) and handoffAdvice() (latest input vs
+    CONTEXT_BUDGET: ok/warn/over + an action). --json, --live, --self-test.
 
 quirks.mjs
     Correlates a symptom with a vendored map of known upstream issues
@@ -1289,17 +1293,24 @@ web-install.sh
     --no-linger, --write-only, --uninstall, --self-test.
 
 web-health.sh
-    Redundant watchdog: runs certs-init (rotates the server cert when the
-    network/LAN IP changes, then restarts caddy), probes :4096/:5099 on
-    loopback plus every present Nebula/Tailscale/LAN interface, and acts only
-    on a PERSISTING failure: one settle retry absorbs a caddy restart, then a
-    consecutive-failure threshold (WEB_HEALTH_FAIL_THRESHOLD, default 2) and
-    a recovery cooldown (WEB_HEALTH_COOLDOWN_SEC, default 600) gate the
-    action, so a 2-minute timer cannot self-induce a restart loop. The action
-    delegates to the checkpointed, ledger-logged scripts/recover-4096.sh
-    --recover (falling back to web.sh), keeping output in logs/. --quiet,
-    --self-test (offline seams: threshold + cooldown + clear). Exit 0
-    healthy/recovered, 2 still down. Deferred is still 2, never a fake PASS.
+    Reusable stall detector + self-healer for the opencode-web access plane:
+    reaps orphan scratch dashboards (dashboard.mjs reparented to PID 1 on a
+    non-service port, e.g. from a killed test gate, that starve the store),
+    runs certs-init (rotates the server cert when the network/LAN IP changes,
+    then restarts caddy), probes :4096/:5099 on loopback plus every present
+    Nebula/Tailscale/LAN interface, and acts only on a PERSISTING failure:
+    one settle retry absorbs a caddy restart, then a consecutive-failure
+    threshold (WEB_HEALTH_FAIL_THRESHOLD, default 2) and a recovery cooldown
+    (WEB_HEALTH_COOLDOWN_SEC, default 600) gate the action, so a 2-minute
+    timer cannot self-induce a restart loop. A dashboard-only stall replaces
+    the hung child with TERM->KILL and lets the entrypoint supervisor restart
+    exactly one (no duplicate/EADDRINUSE race; detached fallback only if the
+    supervisor stays down). Full outages delegate to the checkpointed,
+    ledger-logged scripts/recover-4096.sh --recover (falling back to
+    web.sh), keeping output in logs/. --quiet, --self-test (offline seams:
+    threshold + cooldown + clear + dashboard-only + 401 healthy + orphan
+    reaper). Exit 0 healthy/recovered, 2 still down. Deferred is still 2,
+    never a fake PASS.
 
 diag-opencode-web.sh
     Read-only access-plane diagnosis: container state, upstream :4096/:5099
@@ -1334,13 +1345,14 @@ deploy.sh
 
 recover-4096.sh
     Automated :4096 recovery probe: asserts containers, compose DNS, loopback
-    + mesh TLS edge (401 healthy; 000/400/502 classified), dashboard, cert
-    battery, authenticated data plane (secret by name only) and the session
-    store (read-only). --recover adds one bounded restart + re-probe, and the
-    restart is checkpointed (durable-run, job recover-4096); --resume skips a
-    second restart after a crash. One RECOVERY ledger row per check. --json,
-    --no-log, --db/--session/--rev, --self-test (incl. checkpoint/resume).
-    Gated in test-hygiene.sh.
+    + mesh TLS edge (401 healthy; 000/400/502 classified), dashboard (200/401
+    healthy: Basic auth is a live response), cert battery, authenticated data
+    plane (secret by name only) and the session store (read-only). --recover
+    adds one bounded restart + re-probe, and the restart is checkpointed
+    (durable-run, job recover-4096); --resume skips a second restart after a
+    crash. One RECOVERY ledger row per check. --json, --no-log,
+    --db/--session/--rev, --self-test (incl. checkpoint/resume). Gated in
+    test-hygiene.sh.
 
 clipboard-preflight.sh
     The paste path as a gate, across Wayland/X11 and SSH. Detects the session

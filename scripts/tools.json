@@ -95,6 +95,17 @@
     ]
   },
   {
+    "id": "web-health",
+    "title": "Reusable stall detector + self-healer for opencode-web",
+    "where": "host",
+    "purpose": "Detects and repairs access-plane stalls: reaps orphan scratch dashboards (dashboard.mjs reparented to PID 1 on a non-service port), probes :4096/:5099 on loopback and every present mesh/LAN interface with bounded timeouts, absorbs a single restart gap, then acts only after a consecutive-failure threshold and cooldown. A dashboard-only stall kills the wedged child (TERM->KILL) and waits for the entrypoint supervisor to restart exactly one (no EADDRINUSE race); full outages delegate to recover-4096.sh --recover. Writes logs/ and supports --quiet, --self-test, and WEB_HEALTH_* seams.",
+    "commands": [
+      "./scripts/web-health.sh",
+      "./scripts/web-health.sh --quiet",
+      "./scripts/web-health.sh --self-test"
+    ]
+  },
+  {
     "id": "web-restart",
     "title": "Restart the :5099 dashboard container",
     "where": "host",
@@ -120,7 +131,7 @@
     "id": "recover-4096",
     "title": ":4096 recovery probe with ledger logging",
     "where": "host",
-    "purpose": "Asserts every :4096 stratum (containers, compose DNS, loopback+mesh TLS edge, dashboard, cert battery, authenticated data plane, session store readonly) with per-signature recovery hints; logs one RECOVERY row per check to observability.db for watchdog polling. Check-only by default; --recover allows one bounded restart+reprobe.",
+    "purpose": "Asserts every :4096 stratum (containers, compose DNS, loopback+mesh TLS edge, dashboard 200/401 healthy, cert battery, authenticated data plane, session store readonly) with per-signature recovery hints; logs one RECOVERY row per check to observability.db for watchdog polling. Check-only by default; --recover allows one bounded restart+reprobe.",
     "commands": [
       "./scripts/recover-4096.sh --session ses_<id>",
       "./scripts/recover-4096.sh --json --no-log",
@@ -787,7 +798,7 @@
     "id": "session-health",
     "title": "Session health (stalls / blank turns)",
     "where": "container",
-    "purpose": "Read-only, browser-independent detection of stalled (running tool) and blank (no text after the last tool) turns straight from opencode.db. Interactive tools (a pending `question`, which blocks on the OPERATOR) are excluded. Surfaces at /explore \u25b8 signals and /api/health; --live also reads /session/status.",
+    "purpose": "Read-only, browser-independent detection of stalled (running tool) and blank (no text after the last tool) turns straight from opencode.db. Bounded to the newest 200 parts per recent session (append-only rowid order), so /api/health and session-guard finish in seconds on the 3.7 GB store. Interactive tools (a pending `question`, which blocks on the OPERATOR) are excluded. Surfaces at /explore \u25b8 signals and /api/health; --live also reads /session/status.",
     "commands": [
       "node --experimental-sqlite scripts/session-health.mjs",
       "node --experimental-sqlite scripts/session-health.mjs --json",

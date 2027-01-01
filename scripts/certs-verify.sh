@@ -30,6 +30,22 @@ FAIL=0
 ok() { printf 'PASS: %s\n' "$1"; }
 bad() { printf 'FAIL: %s\n' "$1"; FAIL=1; }
 
+# The dashboard supervisor restarts about hourly ("dashboard exited; retrying
+# in 2s"), so :5099 can be briefly unreachable (curl=000) mid-check. Retry a
+# refused connection a few times before calling it a failure.
+curl_code() {
+    local url="$1" attempts="${2:-4}" delay="${3:-1}" i=1 code=""
+    while :; do
+        code="$(curl -s --cacert "$CA_CRT" --max-time 8 -o /dev/null -w '%{http_code}' "$url" 2>&1)" || code="000"
+        if [ "$code" != "000" ] || [ "$i" -ge "$attempts" ]; then
+            break
+        fi
+        sleep "$delay"
+        i=$((i + 1))
+    done
+    printf '%s' "$code"
+}
+
 main() {
     local pw=0
     case "${1:-}" in
@@ -89,12 +105,12 @@ main() {
     printf '== 5. curl --cacert (full verification) ==\n'
     local code
     if [ -f "$CA_CRT" ]; then
-        code="$(curl -s --cacert "$CA_CRT" --max-time 8 -o /dev/null -w '%{http_code}' https://127.0.0.1:5099/api/rev 2>&1)" || code="000"
+        code="$(curl_code https://127.0.0.1:5099/api/rev)"
         case "$code" in
             200|401) ok ":5099 verifies + $code (alive, authed)" ;;
             *) bad ":5099 curl=$code" ;;
         esac
-        code="$(curl -s --cacert "$CA_CRT" --max-time 8 -o /dev/null -w '%{http_code}' https://127.0.0.1:4096/ 2>&1)" || code="000"
+        code="$(curl_code https://127.0.0.1:4096/)"
         [ "$code" = "401" ] && ok ":4096 verifies + 401 (alive, authed)" || bad ":4096 curl=$code"
     else
         bad "no CA file; cannot verify without -k"

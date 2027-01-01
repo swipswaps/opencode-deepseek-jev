@@ -25,13 +25,54 @@ function clipField(value) {
 // window via part_session_idx measured ~1.4 s at 40 sessions and ~3.4 s at 120.
 // A pathological giant paste is skipped by the length cap. Full-history text
 // search stays available through /api/semantic (on-disk FTS + overlay).
-const SEARCH_MAX_SESSIONS = Math.max(10, Number(process.env.SEARCH_MAX_SESSIONS) || 120);
+const SEARCH_MAX_SESSIONS = Math.max(10, Number(process.env.SEARCH_MAX_SESSIONS) || 60);
 const SEARCH_MAX_BYTES = Math.max(4096, Number(process.env.SEARCH_MAX_BYTES) || 262144);
+const SEARCH_MAX_PARTS_PER_SESSION = Math.max(10, Number(process.env.SEARCH_MAX_PARTS_PER_SESSION) || 80);
+// Other rollups read only the newest tail of the recent session window. The
+// store is append-only, so rowid DESC is newest-first and part_session_idx
+// serves it in reverse without sorting the whole 176k-row part table.
+const RECENT_SESSION_WINDOW = Math.max(1, Number(process.env.RECENT_SESSION_WINDOW) || 40);
+const RECENT_PARTS_PER_SESSION = Math.max(10, Number(process.env.RECENT_PARTS_PER_SESSION) || 120);
 
 export function queryDb(dbPath, sql, ...args) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     return db.prepare(sql).all(...args);
+  } finally {
+    db.close();
+  }
+}
+
+// Bounded recent-part window shared by the rollups. Returns each recent
+// session's newest `perSession` parts (rowid order), with the session title
+// attached. One read-only handle, one point query per session -> milliseconds
+// instead of an unbounded json_extract scan over the 3.7 GB store.
+export function recentPartRows(dbPath, opts = {}) {
+  const sessions = Math.max(1, Number(opts.sessions) || RECENT_SESSION_WINDOW);
+  const perSession = Math.max(1, Number(opts.perSession) || RECENT_PARTS_PER_SESSION);
+  const order = opts.order === "time_created" ? "time_created" : "time_updated";
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const srows = db
+      .prepare(`SELECT id, title, model FROM session ORDER BY ${order} DESC LIMIT ?`)
+      .all(sessions);
+    const stmt = db.prepare(
+      "SELECT rowid, time_created, data FROM part WHERE session_id = ? ORDER BY rowid DESC LIMIT ?",
+    );
+    const rows = [];
+    for (const s of srows) {
+      for (const p of stmt.all(s.id, perSession)) {
+        rows.push({
+          session_id: s.id,
+          title: s.title,
+          model: s.model,
+          rowid: p.rowid,
+          time_created: p.time_created,
+          data: p.data,
+        });
+      }
+    }
+    return { sessions: srows, rows };
   } finally {
     db.close();
   }
@@ -69,8 +110,11 @@ export function apiTrendsFresh(dbPath) {
 }
 
 // /api/search legacy substring search. The LIKE + json_extract scan measured
-// 6.8 s on the live 59k-part store, so it runs in the worker (off-loop) and is
-// cached by query; /api/semantic remains the fast FTS5 path.
+// 6.8 s on an older 59k-part store and 92 s on the current 3.7 GB store, so it
+// runs in the worker (off-loop), is cached by query, and reads only the newest
+// SEARCH_MAX_PARTS_PER_SESSION parts of the recent sessions it searches. JSON
+// is parsed once in JS instead of json_extract per predicate. /api/semantic
+// remains the full-history FTS5 path.
 export function apiSearchFresh(dbPath, q, limit, full = false) {
   const needle = String(q || "").replace(/[%_\\]/g, "");
   const like = "%" + needle + "%";
@@ -83,25 +127,38 @@ export function apiSearchFresh(dbPath, q, limit, full = false) {
     "SELECT id, title, cost, tokens_input, time_created FROM session WHERE title LIKE ? ORDER BY time_created DESC LIMIT ?",
     like, limit
   );
-  const keep = queryDb(
-    dbPath,
-    "SELECT id FROM session ORDER BY time_updated DESC LIMIT ?",
-    SEARCH_MAX_SESSIONS
-  ).map((r) => r.id);
-  const ph = keep.map(() => "?").join(",");
-  const rows = keep.length ? queryDb(
-    dbPath,
-    "SELECT p.session_id sid, s.title title, p.time_created ts, json_extract(p.data,'$.type') type, " +
-      "json_extract(p.data,'$.tool') tool, json_extract(p.data,'$.state.status') status, " +
-      "COALESCE(json_extract(p.data,'$.text'), json_extract(p.data,'$.state.input.command'), json_extract(p.data,'$.tool'), '') snippet " +
-      "FROM part p JOIN session s ON s.id = p.session_id " +
-      "WHERE p.session_id IN (" + ph + ") AND length(p.data) <= ? " +
-      "AND (json_extract(p.data,'$.text') LIKE ? OR json_extract(p.data,'$.state.input.command') LIKE ?) " +
-      "ORDER BY p.time_created DESC LIMIT ?",
-    ...keep, SEARCH_MAX_BYTES, like, like, limit
-  ) : [];
-  const hits = rows.map((h) => ({ session: h.sid, title: h.title, ts: h.ts, type: h.type, tool: h.tool || "", status: h.status || "", snippet: String(h.snippet || "").slice(0, cap) }));
-  return { q: needle, sessions, hits, full: !!full };
+  const { rows } = recentPartRows(dbPath, {
+    sessions: SEARCH_MAX_SESSIONS,
+    perSession: SEARCH_MAX_PARTS_PER_SESSION,
+    order: "time_updated",
+  });
+  const lower = needle.toLowerCase();
+  const hits = [];
+  for (const row of rows) {
+    if (row.data.length > SEARCH_MAX_BYTES) continue;
+    let d;
+    try {
+      d = JSON.parse(row.data);
+    } catch {
+      continue;
+    }
+    if (!d || typeof d !== "object") continue;
+    const text = d.text != null ? String(d.text) : "";
+    const cmd = d.state && d.state.input && d.state.input.command ? String(d.state.input.command) : "";
+    if (!text.toLowerCase().includes(lower) && !cmd.toLowerCase().includes(lower)) continue;
+    const snippet = d.text ?? (d.state && d.state.input && d.state.input.command) ?? d.tool ?? "";
+    hits.push({
+      session: row.session_id,
+      title: row.title,
+      ts: row.time_created,
+      type: d.type,
+      tool: d.tool || "",
+      status: (d.state && d.state.status) || "",
+      snippet: String(snippet || "").slice(0, cap),
+    });
+  }
+  hits.sort((a, b) => b.ts - a.ts);
+  return { q: needle, sessions, hits: hits.slice(0, limit), full: !!full };
 }
 
 // /api/integrations: json_extract GROUP BY over a recent window. A full scan
@@ -255,68 +312,117 @@ export function apiBoardFresh(dbPath, todoPath, obsDbPath) {
 const STOP = new Set(("the a an and or but if then else of to in on for with is are was were be been this that these those it its as at by from we you i he she they not no do does did can could will would should may might about into over under out up down so very just than what when where which who how all any more most other some only own same your our").split(" "));
 
 export function apiSignalsFresh(dbPath) {
-  const errors = queryDb(dbPath,
-    "SELECT s.id sid, s.title title, p.time_created ts, json_extract(p.data,'$.tool') tool, " +
-    "COALESCE(json_extract(p.data,'$.state.input.command'), json_extract(p.data,'$.state.input.filePath'), json_extract(p.data,'$.tool'), '') detail " +
-    "FROM part p JOIN session s ON s.id=p.session_id " +
-    "WHERE json_extract(p.data,'$.type')='tool' AND json_extract(p.data,'$.state.status')='error' " +
-    "ORDER BY p.time_created DESC LIMIT 40"
-  );
-  // ONE full scan for all 10 terms (was 10 scans): COUNT(*) under a WHERE
-  // condition equals SUM(CASE WHEN condition) over the same rows, and OR is
-  // commutative, so per-term counts are identical to the old loop. NULL text
-  // matches nothing in both forms.
+  const { rows } = recentPartRows(dbPath, {
+    sessions: RECENT_SESSION_WINDOW,
+    perSession: RECENT_PARTS_PER_SESSION,
+    order: "time_created",
+  });
   const terms = ["SyntaxError", "Unexpected token", "EADDRINUSE", "FAIL:", "ReferenceError", "Traceback",
     "sed ", "2>/dev/null", "echo ", "rm -rf"];
-  const sums = terms.map((_, i) => "SUM(CASE WHEN t LIKE ? OR c LIKE ? THEN 1 ELSE 0 END) AS n" + i).join(", ");
-  const likeArgs = [];
-  for (const t of terms) likeArgs.push("%" + t + "%", "%" + t + "%");
-  const counts = queryDb(dbPath,
-    "SELECT " + sums + " FROM (SELECT json_extract(data,'$.text') t, json_extract(data,'$.state.input.command') c FROM part)",
-    ...likeArgs
-  )[0];
+  const lowerTerms = terms.map((t) => t.toLowerCase());
+  const counts = new Array(terms.length).fill(0);
+  const allErrors = [];
+  const patchCounts = new Map();
+  for (const row of rows) {
+    let d;
+    try { d = JSON.parse(row.data); } catch { continue; }
+    if (!d || typeof d !== "object") continue;
+    if (d.type === "tool") {
+      const tool = d.tool || "";
+      if (d.state && d.state.status === "error") {
+        const inp = d.state.input || {};
+        const detail = d.text ?? inp.command ?? inp.filePath ?? d.tool ?? "";
+        allErrors.push({
+          sid: row.session_id,
+          title: row.title,
+          ts: row.time_created,
+          tool,
+          detail: String(detail),
+        });
+      }
+    }
+    if (d.type === "patch") {
+      const key = JSON.stringify(d.files ?? null);
+      patchCounts.set(key, (patchCounts.get(key) || 0) + 1);
+    }
+    const t = d.text != null ? String(d.text).toLowerCase() : "";
+    const c = d.state && d.state.input && d.state.input.command
+      ? String(d.state.input.command).toLowerCase()
+      : "";
+    for (let i = 0; i < lowerTerms.length; i++) {
+      if (t.includes(lowerTerms[i]) || c.includes(lowerTerms[i])) counts[i]++;
+    }
+  }
+  allErrors.sort((a, b) => b.ts - a.ts);
+  const errors = allErrors.slice(0, 40);
   const signatures = {};
-  terms.slice(0, 6).forEach((s, i) => { signatures[s] = counts["n" + i]; });
+  terms.slice(0, 6).forEach((s, i) => { signatures[s] = counts[i]; });
   const ruleMentions = {};
-  terms.slice(6).forEach((r, i) => { ruleMentions[r] = counts["n" + (6 + i)]; });
-  const patches = queryDb(dbPath,
-    "SELECT json_extract(data,'$.files') files, COUNT(*) n FROM part WHERE json_extract(data,'$.type')='patch' GROUP BY files ORDER BY n DESC LIMIT 20"
-  );
+  terms.slice(6).forEach((r, i) => { ruleMentions[r] = counts[6 + i]; });
+  const patches = [...patchCounts.entries()]
+    .map(([files, n]) => ({ files, n }))
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 20);
   return { errorCount: errors.length, errors, signatures, ruleMentions, patches };
 }
 
 export function apiPatternsFresh(dbPath, limit) {
-  // Recent-40 session window (same as health/ledger/activity): the full-log
-  // window function + two full scans cost ~5s sync on the single-threaded
-  // loop per TTL expiry. SQLite window functions:
-  // https://www.sqlite.org/windowfunctions.html (lead() partitions tool
-  // calls per session in one pass instead of N correlated subqueries). Values are now recent-windowed like every other
-  // panel (shape unchanged; counts reflect current behavior, not history).
-  const recent = 40;
-  const win = "session_id IN (SELECT id FROM session ORDER BY time_created DESC LIMIT ?)";
-  const ngrams = queryDb(dbPath,
-    "SELECT tool || '->' || next_tool AS gram, tool AS \"from\", next_tool AS \"to\", COUNT(*) n, MAX(session_id) example_sid FROM (" +
-    "SELECT session_id, json_extract(data,'$.tool') tool, time_created, " +
-    "lead(json_extract(data,'$.tool')) OVER (PARTITION BY session_id ORDER BY time_created) next_tool " +
-    "FROM part WHERE json_extract(data,'$.type')='tool' AND " + win + ") " +
-    "WHERE next_tool IS NOT NULL GROUP BY tool, next_tool ORDER BY n DESC LIMIT ?", recent, limit);
-  const errorTools = queryDb(dbPath,
-    "SELECT json_extract(data,'$.tool') tool, COUNT(*) n, MAX(session_id) example_sid FROM part " +
-    "WHERE json_extract(data,'$.type')='tool' AND json_extract(data,'$.state.status')='error' " +
-    "AND " + win + " " +
-    "GROUP BY tool ORDER BY n DESC LIMIT 10", recent);
-  const d = queryDb(dbPath, "SELECT COUNT(DISTINCT json_extract(data,'$.tool')) n FROM part WHERE json_extract(data,'$.type')='tool' AND " + win, recent)[0];
-  return { ngrams, errorTools, distinct: d ? d.n : 0 };
+  // Recent-40 session window, bounded to the newest parts of each session.
+  // The full-log window function over all 58k recent parts exceeded 90 s on
+  // the 3.7 GB store; the bounded tail is computed in one JS pass.
+  const { rows } = recentPartRows(dbPath, {
+    sessions: RECENT_SESSION_WINDOW,
+    perSession: RECENT_PARTS_PER_SESSION,
+    order: "time_created",
+  });
+  const bySession = new Map();
+  const toolSet = new Set();
+  const errorCounts = new Map();
+  for (const row of rows) {
+    let d;
+    try { d = JSON.parse(row.data); } catch { continue; }
+    if (!d || d.type !== "tool" || d.tool == null) continue;
+    const tool = String(d.tool);
+    toolSet.add(tool);
+    const status = d.state && d.state.status;
+    if (status === "error") {
+      const e = errorCounts.get(tool) || { tool, n: 0, example_sid: "" };
+      e.n++;
+      if (row.session_id > e.example_sid) e.example_sid = row.session_id;
+      errorCounts.set(tool, e);
+    }
+    let arr = bySession.get(row.session_id);
+    if (!arr) { arr = []; bySession.set(row.session_id, arr); }
+    arr.push({ t: row.time_created, r: row.rowid, tool, sid: row.session_id });
+  }
+  const grams = new Map();
+  for (const arr of bySession.values()) {
+    arr.sort((a, b) => (a.t - b.t) || (a.r - b.r));
+    for (let i = 0; i + 1 < arr.length; i++) {
+      const from = arr[i].tool;
+      const to = arr[i + 1].tool;
+      const key = from + "->" + to;
+      const g = grams.get(key) || { gram: key, from, to, n: 0, example_sid: "" };
+      g.n++;
+      if (arr[i].sid > g.example_sid) g.example_sid = arr[i].sid;
+      grams.set(key, g);
+    }
+  }
+  const ngrams = [...grams.values()].sort((a, b) => b.n - a.n).slice(0, limit);
+  const errorTools = [...errorCounts.values()].sort((a, b) => b.n - a.n).slice(0, 10);
+  return { ngrams, errorTools, distinct: toolSet.size };
 }
 
+const WORDS_MAX_ROWS = Math.max(100, Number(process.env.WORDS_MAX_ROWS) || 4000);
 export function apiWordsFresh(dbPath, limit) {
-  const rows = queryDb(dbPath,
-    "SELECT data FROM part WHERE json_extract(data, '$.type') IN ('reasoning','text') ORDER BY time_created DESC LIMIT 4000"
-  );
+  // Newest rows by rowid (append order) instead of sorting the full table by
+  // time_created; non-text parts are skipped in JS.
+  const rows = queryDb(dbPath, "SELECT data FROM part ORDER BY rowid DESC LIMIT ?", WORDS_MAX_ROWS);
   const counts = {};
   for (const r of rows) {
     let d;
     try { d = JSON.parse(r.data); } catch { continue; }
+    if (!d || (d.type !== "reasoning" && d.type !== "text")) continue;
     const words = String(d.text || "").toLowerCase().split(/[^a-z0-9_]+/);
     for (const w of words) {
       if (w.length < 3 || STOP.has(w)) continue;
@@ -340,6 +446,11 @@ export function apiWordsFresh(dbPath, limit) {
 // short window would rebuild almost continuously under write load and starve
 // the single query worker; 2 min bounds that while keeping search fresh enough.
 export const FTS_MIN_REBUILD_MS = Number(process.env.FTS_MIN_REBUILD_MS || 120000);
+// A cold in-memory FTS build over the whole 176k-part / 3.7 GB store can
+// exceed the worker's 60 s timeout and block the search worker. Without an
+// on-disk index, index only the newest tail (the full history stays available
+// after `semantic-search.sh --rebuild` writes data/search/opencode-index.db).
+const FTS_MAX_PARTS = Math.max(500, Number(process.env.FTS_MAX_PARTS) || 2000);
 let FTS = { db: null, at: 0, count: -1, sourceMax: -1, ocrMax: 0, mode: "" };
 
 // On-disk FTS index (built by semantic-search.sh with an atomic swap) is the
@@ -459,11 +570,30 @@ function ensureFts(dbPath, minRebuildMs) {
   if (!FTS.db) {
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE VIRTUAL TABLE parts_fts USING fts5(part_id UNINDEXED, session_id UNINDEXED, type UNINDEXED, text)");
-    const rows = queryDb(dbPath,
-      "SELECT id, session_id, json_extract(data,'$.type') type, " +
-      "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
-      "FROM part WHERE json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL"
-    );
+    const bounded = n > FTS_MAX_PARTS;
+    let rows;
+    if (bounded) {
+      const raw = queryDb(
+        dbPath,
+        "SELECT id, session_id, data FROM part ORDER BY rowid DESC LIMIT ?",
+        FTS_MAX_PARTS,
+      );
+      rows = [];
+      for (const r of raw) {
+        let d;
+        try { d = JSON.parse(r.data); } catch { continue; }
+        const text = d && d.text != null ? d.text
+          : (d && d.state && d.state.input ? d.state.input.command : null);
+        if (text == null) continue;
+        rows.push({ id: r.id, session_id: r.session_id, type: d.type || "", text: String(text) });
+      }
+    } else {
+      rows = queryDb(dbPath,
+        "SELECT id, session_id, json_extract(data,'$.type') type, " +
+        "COALESCE(json_extract(data,'$.text'), json_extract(data,'$.state.input.command'), '') text " +
+        "FROM part WHERE json_extract(data,'$.text') IS NOT NULL OR json_extract(data,'$.state.input.command') IS NOT NULL"
+      );
+    }
     const ins = db.prepare("INSERT INTO parts_fts(part_id, session_id, type, text) VALUES (?,?,?,?)");
     db.exec("BEGIN");
     for (const r of rows) ins.run(r.id, r.session_id, r.type || "", String(r.text || ""));
@@ -471,7 +601,10 @@ function ensureFts(dbPath, minRebuildMs) {
     for (const o of ocr) ins.run("ocr" + o.id, "OCR", "ocr", String(o.text || ""));
     db.exec("COMMIT");
     const ocrMax = ocr.reduce((a, o) => Math.max(a, Number(o.id) || 0), 0);
-    FTS = { db, at: Date.now(), count: n, sourceMax: m, ocrMax, mode: "full", source: "memory" };
+    FTS = {
+      db, at: Date.now(), count: n, sourceMax: m, ocrMax,
+      mode: bounded ? "bounded-" + FTS_MAX_PARTS : "full", source: "memory",
+    };
     return db;
   }
   // New parts only: append past the rowid watermark (the store is append-only;

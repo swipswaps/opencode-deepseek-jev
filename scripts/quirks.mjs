@@ -31,6 +31,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { recentPartRows } from "./query-lib.mjs";
 
 const HERE = new URL(".", import.meta.url);
 const KNOWN_ISSUES = fileURLToPath(new URL("./known-issues.json", import.meta.url));
@@ -258,35 +259,54 @@ export function adaptModel(row) {
 // is the action.
 export function modelLedger(dbPath, opts = {}) {
   const recent = opts.recentSessions ?? 40;
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  const rows = db
-    .prepare(
-      `SELECT
-         CASE WHEN s.model IS NULL THEN '(unattributed)'
-              ELSE COALESCE(json_extract(s.model,'$.id'), json_extract(s.model,'$'), s.model) END AS model,
-         COUNT(DISTINCT s.id) AS sessions,
-         SUM(CASE WHEN json_extract(p.data,'$.type')='tool' THEN 1 ELSE 0 END) AS tool_parts,
-         SUM(CASE WHEN json_extract(p.data,'$.type')='tool'
-                   AND json_extract(p.data,'$.state.status')='error' THEN 1 ELSE 0 END) AS errors,
-         SUM(CASE WHEN json_extract(p.data,'$.state.input.command') LIKE '% sed %'
-                    OR json_extract(p.data,'$.state.input.command') LIKE '%|sed %'
-                    THEN 1 ELSE 0 END) AS used_sed,
-         SUM(CASE WHEN json_extract(p.data,'$.state.input.command') LIKE '%/dev/null%'
-                    THEN 1 ELSE 0 END) AS used_devnull,
-         SUM(CASE WHEN json_extract(p.data,'$.state.input.command') LIKE '%subprocess.run%'
-                    THEN 1 ELSE 0 END) AS used_subprocess
-       FROM part p JOIN session s ON s.id = p.session_id
-      WHERE p.session_id IN (SELECT id FROM session ORDER BY time_created DESC LIMIT ?)
-      GROUP BY 1
-      ORDER BY tool_parts DESC`,
-    )
-    .all(recent);
-  for (const r of rows) {
+  const { rows } = recentPartRows(dbPath, {
+    sessions: recent,
+    perSession: opts.recentParts ?? 120,
+    order: "time_created",
+  });
+  const byModel = new Map();
+  for (const row of rows) {
+    let model = "(unattributed)";
+    if (row.model != null && row.model !== "") {
+      try {
+        const o = JSON.parse(row.model);
+        model = typeof o === "string" ? o : (o && (o.id || o.modelID)) || row.model;
+      } catch {
+        model = row.model;
+      }
+    }
+    let a = byModel.get(model);
+    if (!a) {
+      a = { model, sids: new Set(), tool_parts: 0, errors: 0, used_sed: 0, used_devnull: 0, used_subprocess: 0 };
+      byModel.set(model, a);
+    }
+    a.sids.add(row.session_id);
+    let d;
+    try { d = JSON.parse(row.data); } catch { continue; }
+    if (!d || d.type !== "tool") continue;
+    a.tool_parts++;
+    const state = d.state && typeof d.state === "object" ? d.state : {};
+    if (state.status === "error") a.errors++;
+    const cmd = state.input && state.input.command ? String(state.input.command) : "";
+    if (cmd.includes(" sed ") || cmd.includes("|sed ")) a.used_sed++;
+    if (cmd.includes("/dev/null")) a.used_devnull++;
+    if (cmd.includes("subprocess.run")) a.used_subprocess++;
+  }
+  const out = [...byModel.values()].map((a) => ({
+    model: a.model,
+    sessions: a.sids.size,
+    tool_parts: a.tool_parts,
+    errors: a.errors,
+    used_sed: a.used_sed,
+    used_devnull: a.used_devnull,
+    used_subprocess: a.used_subprocess,
+  })).sort((a, b) => b.tool_parts - a.tool_parts);
+  for (const r of out) {
     r.error_rate = r.tool_parts ? Number((r.errors / r.tool_parts).toFixed(3)) : 0;
     r.quirk_hits = (r.used_sed || 0) + (r.used_devnull || 0) + (r.used_subprocess || 0);
     r.adaptation = adaptModel(r);
   }
-  return rows;
+  return out;
 }
 
 // --- corpus scan (CLI): where does this quirk already appear? --------------
@@ -361,12 +381,12 @@ async function selfTest() {
   // Second fixture: sessions + parts for the per-model ledger.
   const mdb = join(dir, "m.db");
   const m = new DatabaseSync(mdb);
-  m.exec("CREATE TABLE session(id TEXT, model TEXT, time_created INTEGER); CREATE TABLE part(session_id TEXT, data TEXT);");
-  m.prepare("INSERT INTO session VALUES(?,?,?)").run("s1", '{"id":"deepseek-flash"}', 2000);
-  m.prepare("INSERT INTO session VALUES(?,?,?)").run("s2", '{"id":"free-model"}', 1000);
-  m.prepare("INSERT INTO part VALUES(?,?)").run("s1", JSON.stringify({ type: "tool", tool: "bash", state: { status: "error", input: { command: "ls /x 2>/dev/null" } } }));
-  m.prepare("INSERT INTO part VALUES(?,?)").run("s1", JSON.stringify({ type: "tool", tool: "bash", state: { status: "completed", input: { command: "grep x f" } } }));
-  m.prepare("INSERT INTO part VALUES(?,?)").run("s2", JSON.stringify({ type: "tool", tool: "read", state: { status: "completed", input: { filePath: "/x" } } }));
+  m.exec("CREATE TABLE session(id TEXT, title TEXT, model TEXT, time_created INTEGER, time_updated INTEGER); CREATE TABLE part(session_id TEXT, time_created INTEGER, data TEXT);");
+  m.prepare("INSERT INTO session VALUES(?,?,?,?,?)").run("s1", "one", '{"id":"deepseek-flash"}', 2000, 2000);
+  m.prepare("INSERT INTO session VALUES(?,?,?,?,?)").run("s2", "two", '{"id":"free-model"}', 1000, 1000);
+  m.prepare("INSERT INTO part VALUES(?,?,?)").run("s1", 2001, JSON.stringify({ type: "tool", tool: "bash", state: { status: "error", input: { command: "ls /x 2>/dev/null" } } }));
+  m.prepare("INSERT INTO part VALUES(?,?,?)").run("s1", 2002, JSON.stringify({ type: "tool", tool: "bash", state: { status: "completed", input: { command: "grep x f" } } }));
+  m.prepare("INSERT INTO part VALUES(?,?,?)").run("s2", 1001, JSON.stringify({ type: "tool", tool: "read", state: { status: "completed", input: { filePath: "/x" } } }));
   m.close();
 
   const issues = loadIssues();

@@ -16,6 +16,24 @@ PASS=0
 FAIL=0
 PORT="${TEST_DASH_PORT:-5196}"
 HOST="127.0.0.1"
+SERVER_PID=""
+
+# A killed gate must never orphan its scratch dashboard server (it kept
+# scanning the 3.7 GB store and starved both UIs). TERM on exit/signal, KILL
+# if it refuses to leave.
+cleanup_server() {
+    if [ -n "${SERVER_PID:-}" ] && [ -d "/proc/$SERVER_PID" ]; then
+        kill -TERM "$SERVER_PID" || true
+        sleep 0.2
+        if [ -d "/proc/$SERVER_PID" ]; then
+            kill -KILL "$SERVER_PID" || true
+        fi
+    fi
+    SERVER_PID=""
+}
+trap cleanup_server EXIT
+trap 'cleanup_server; exit 130' INT
+trap 'cleanup_server; exit 143' TERM
 
 resolve_repo() {
     local c="$1"
@@ -105,6 +123,7 @@ main() {
 
     NETWORK_REQUEST_DIR="$work/netctl" DASH_AUTH=off node --no-warnings --experimental-sqlite "$REPO/scripts/dashboard.mjs" "$db" "$PORT" "$HOST" "$REPO/scripts/audit-config.sh" >"$work/server.log" 2>&1 &
     local srv=$!
+    SERVER_PID="$srv"
 
     local code="" tries=0
     while [ "$tries" -lt 40 ]; do
@@ -761,6 +780,7 @@ PY
 
     kill -TERM "$srv" || true
     wait "$srv" || true
+    SERVER_PID=""
 
     # Failure-only forensics: a red gate must be learnable. Preserve the
     # whole work dir (server log + every fetched artifact) under logs/
