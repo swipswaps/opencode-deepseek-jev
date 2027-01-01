@@ -132,7 +132,7 @@ uninstall it.
 
 ### 3. Configure a cheap, allowed model
 
-Use an existing allowed endpoint or a scoped key, never `.env.local` itself.
+Use an existing allowed endpoint or a scoped key, not `.env.local` itself.
 Prefer a low-cost model for the first smoke test. Do not put provider keys in
 this handoff, shell history, or a committed file.
 
@@ -174,7 +174,7 @@ Compare:
 - command approval and allowlists
 - secret storage and redaction
 - container or sandbox isolation
-- network bind addresses (loopback or Tailnet, never public)
+- network bind addresses (loopback or Tailnet, not public)
 - direct-message (DM) pairing and remote-user policy
 - what Hermes can read from the repository or home directory
 
@@ -192,7 +192,7 @@ Choose one and record the evidence:
 
 Rollback: use the upstream uninstall command if provided; otherwise move
 `~/.hermes` (or the disposable home) to an archive path after proving no shell
-startup file references it. Never delete the only session or memory copy.
+startup file references it. Do not delete the only session or memory copy.
 
 ## Evaluation results (2026-12-23)
 
@@ -288,7 +288,7 @@ reimplementing tools. No runtime adoption without A's evidence.
 ## Risks
 
 - Two agents editing the same repository. Use a separate branch/worktree and
-  never run both on the same files at once.
+  do not run both on the same files at once.
 - Secret sprawl. Give Hermes a scoped key, not the production `.env.local`.
 - Network exposure. The gateway must bind loopback or Tailnet only.
 - Upstream installer changes. Pin or record the installer hash/date.
@@ -309,3 +309,13 @@ Start with A after the operator confirms the scope. Deliverable for that unit:
 an evaluation note with install evidence, model smoke test, capability
 comparison, security review, and an adopt/borrow/reject/defer verdict. No
 production code changes until that verdict exists.
+
+## Verification recheck (2027-01-01T01:31Z)
+
+The host still has no `hermes` binary, so nothing from the evaluation ran.
+
+```text
+$ command -v hermes
+2027-01-01T01:31Z
+exit=1
+```

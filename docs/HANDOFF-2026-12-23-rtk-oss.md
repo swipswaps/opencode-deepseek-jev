@@ -92,7 +92,7 @@ Corrections to earlier claims:
    `scripts/runbook.sh`) and `TOOL-1` (`docs/plans/TOOL-AUDIT.md`).
 2. **Rotate the session:** current session is over budget and on a deny-listed
    model. Open a fresh session, read this handoff, use the generated brief;
-   never `--fork` or `--continue` this session.
+   do not use `--fork` or `--continue` this session.
 3. **Web guard proof after reload:** open/reload an OpenCode web session, then
    run `./scripts/guard-health.sh` to confirm a fresh web-loaded marker. Avoid
    `/session` probes on this large DB.
@@ -124,8 +124,8 @@ Corrections to earlier claims:
 
 ## Caveats
 
-- Host CPU lacks AVX2; never substitute the official musl binary for the
-  pinned source build. Never run `rtk init -g`.
+- Host CPU lacks AVX2; do not substitute the official musl binary for the
+  pinned source build. Do not run `rtk init -g`.
 - The repository guard blocks `sed`, `2>/dev/null`, top-level `exit`,
   `subprocess.run`, bare `kill`, `rm -rf`, and warns on `echo`; use the
   established Python/awk/grep/printf substitutions.
@@ -133,7 +133,7 @@ Corrections to earlier claims:
   until a post-restart session loads it. Do not mistake that warning for a
   failed process restart.
 - The container lacks `curl`; use an explicit Node one-liner for bounded HTTP
-  checks. Never print `.env.local` secrets such as `OPENCODE_SERVER_PASSWORD`.
+  checks. Do not print `.env.local` secrets such as `OPENCODE_SERVER_PASSWORD`.
 - The full harness and lint counts above are measured at `bcf6d1c`;
   `87cb3f4` changed only TODO/archive docs, and doc-budget passed after it.
 - Tier-1 docs have only about 99 tokens of headroom; archive before adding
@@ -142,3 +142,16 @@ Corrections to earlier claims:
 - The generated fresh-session brief is
   `logs/brief-ses_d617dc19fffensvICwxS5PEiR0.md`; the full transcript remains
   in `logs/ses_ses_d617dc19fffensvICwxS5PEiR0.txt`. Do not paste the transcript.
+
+## Verification recheck (2027-01-01T01:31Z)
+
+What will fail if the pinned source build is replaced by the official musl
+binary: `SIGILL`, exit 132, on this CPU (no AVX2). Reference:
+https://github.com/swipswaps/opencode-deepseek-jev
+
+```text
+$ /home/owner/.local/bin/rtk --version
+rtk 1.4.0
+2027-01-01T01:31Z
+exit=0
+```

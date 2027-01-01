@@ -11,7 +11,7 @@ Measured 2026-12-24 (this session `ses_d582599e0ffegejFGJjbtCVkkj`, read-only un
 - Orientation: HEAD `dcf0590` on `feat/rtk-oss` (1 ahead of `origin/feat/rtk-oss`; 33 ahead of `origin/main`, do not push/merge without explicit instruction). `harness.sh --fast` 4 pass / 0 fail twice (`20261224T120937Z`, `20261224T122605Z`). `doc-budget.sh --fail` exit 0: tier-1 34,821 / 35,000 tokens (179 headroom). `token-audit.py --self-test` PASS.
 - Chat-log evidence: `data/opencode/opencode.db` (3,172,339,712 bytes) queried read-only (`file:...?mode=ro`). Session `ses_d5ca6ffb5ffeJW7n48r4t1QNri` references pre-fix shots `logs/ux-closeout/sys-evi-2026-12-23/{system,evidence}.png`; session `ses_d5a9d7a20ffedg3KH0BY8XTstf` references 23 ux-closeout files including post-fix `sys-evi-2026-12-24-fixed/` and computer-use `cua-2026-12-23/`. All referenced files exist.
 - OCR (`node scripts/ocr-tesseractjs.mjs <png> eng`): pre-fix shots contain `helper unavailable` (system) and `0 actionable clusters` (evidence). Post-fix and computer-use shots contain none of: `helper unavailable`, `No log/database errors`, `Preferred minimum I/O size`, `Dependency failed for xdg-desktop-portal`, `0 error signatures`, `0 actionable clusters`. Visual read of post-fix shots confirms: `725 error signatures | 12,967 occurrences`; `725 actionable clusters | 12,967 occurrences | 33 solutions`; populated evidence graph and timeline; selected signature with verified runbook.
-- Live rendered check: `bash scripts/app-ux-audit.sh --views system,evidence --shots logs/ux-closeout/sys-evi-2026-12-24-closeout` → `findings: 0`, both viewports. Credential read from the web container by the script; never printed.
+- Live rendered check: `bash scripts/app-ux-audit.sh --views system,evidence --shots logs/ux-closeout/sys-evi-2026-12-24-closeout` → `findings: 0`, both viewports. Credential read from the web container by the script; not printed.
 - Live API (`docker exec opencode-deepseek-web python3 /workspace/scripts/dashboard-api-probe.py`): `/api/incidents` 200 `clusters=729 actionable=727 noise=2 occ=12966 solutions=33`; `/api/incident-timeline` 200 `samples=1025 incidents=6 config=6`; `/api/f45/status` 200 `ok=True available=True helper=ws24-f45-storage auto={'home': True, 'root': True} mounted={'home': True, 'root': True}`. Local index files (`data/observability/error-index.json`, `incident-timeline.json`, refreshed 2026-12-24 06:02 EST) agree within hourly drift (728/726 when read from disk minutes earlier) — assert bounds, not exact counts.
 - Fedora 45 host state: `mount` shows `/dev/sda3[/home00]` ro on `/mnt/f45-home` and `/dev/sda3[/root00]` ro on `/mnt/f45-root`; systemd user units `mnt-f45-home.mount`, `mnt-f45-root.mount`, `ws24-f45-storage.service` all active. Auto-mount is therefore configured now (the 2026-12-23 handoff left it 0/2 for the operator).
 - Obsidian: 7 skills under `~/.config/opencode/skills/` (`obsidian-markdown`, `obsidian-bases`, `json-canvas`, `obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`); `ob --version` → `0.0.14`; `obsidian vaults` → `ObsidianVault`, `test`; vault file count 3 before this close-out note.
@@ -23,7 +23,7 @@ Measured 2026-12-24 (this session `ses_d582599e0ffegejFGJjbtCVkkj`, read-only un
 ## What changed
 
 - `dcf0590` `feat(ops): add bounded dashboard API probe for closeout checks`:
-  - `scripts/dashboard-api-probe.py` (new): one compact stats line per endpoint for `/api/rev`, `/api/incidents`, `/api/incident-timeline`, `/api/f45/status`; credential from the environment, never printed; exit 2 on failure; stale served-rev printed, not fatal; offline `--self-test` (6 checks PASS).
+  - `scripts/dashboard-api-probe.py` (new): one compact stats line per endpoint for `/api/rev`, `/api/incidents`, `/api/incident-timeline`, `/api/f45/status`; credential from the environment, not printed; exit 2 on failure; stale served-rev printed, not fatal; offline `--self-test` (6 checks PASS).
   - `scripts/README.txt`: catalog entry. `scripts/test-hygiene.sh`: self-test wiring.
 - Host/repo state outside git: close-out screenshots in `logs/ux-closeout/sys-evi-2026-12-24-closeout/` (gitignored); ledger rows `sys-evi-closeout-20261224-ux` (UX PASS) and `sys-evi-closeout-20261224-decision` (DECISION completed) in `data/observability/observability.db`; Obsidian vault note `System Evidence Closeout 2026-12-24` (see UX section). No tier-1 doc text changed except the `HANDOFF.md` pin for this document.
 
@@ -60,8 +60,8 @@ Measured cause, not vibes: `opencode.db` is 3.17 GB; a long session retains mega
 Reliance pattern (use this order; stop at the cheapest layer that answers the question):
 
 1. **Obsidian vault = curated memory (cheapest).** `/home/owner/Documents/ObsidianVault/` holds short review notes (`5099 System and Evidence Review 2026-12-23`, `Chat Log Review - ses_d5ca6ffb5ffeJW7n48r4t1QNri`, and the `System Evidence Closeout 2026-12-24` note from this pass). Read the note first; follow its links to the dated repo handoff; only then touch the DB. Write new findings back as vault notes so the next session starts from summaries, not transcripts.
-2. **Bounded scripted extraction (medium).** `python3 scripts/token-audit.py [--session ID]` for cost attribution; `scripts/session-digest.sh <id>` for a ~1.5 KB deterministic digest; `scripts/dashboard-api-probe.py` (in-container) for API stats; `bash scripts/app-ux-audit.sh --views system,evidence` for rendered findings; `scripts/next-action.sh` for queue state. All print summaries, never bodies.
-3. **Chat-log database = evidence of last resort (read-only, surgical).** Open `file:data/opencode/opencode.db?mode=ro`; select by `session_id` and part time; extract only the fields needed (e.g. file paths via regex over `part.data` for one session, as done here: 2,522 + 2,274 parts scanned, 23 paths kept, zero transcript text pasted). Never dump a session, never `--fork/--continue` a mega-session, never paste the transcript file.
+2. **Bounded scripted extraction (medium).** `python3 scripts/token-audit.py [--session ID]` for cost attribution; `scripts/session-digest.sh <id>` for a ~1.5 KB deterministic digest; `scripts/dashboard-api-probe.py` (in-container) for API stats; `bash scripts/app-ux-audit.sh --views system,evidence` for rendered findings; `scripts/next-action.sh` for queue state. All print summaries, not bodies.
+3. **Chat-log database = evidence of last resort (read-only, surgical).** Open `file:data/opencode/opencode.db?mode=ro`; select by `session_id` and part time; extract only the fields needed (e.g. file paths via regex over `part.data` for one session, as done here: 2,522 + 2,274 parts scanned, 23 paths kept, zero transcript text pasted). Do not dump a session, do not `--fork/--continue` a mega-session, and do not paste the transcript file.
 4. **Session hygiene:** fresh session per unit; `tail_turns=5` compaction; `doc-budget.sh --fail` before any tier-1 edit (179 tokens headroom — archive first); re-check `token-audit.py` verdict before long reads; prefer OCR/grep counts over reading images (images are the most expensive turns — read at most the two decisive frames).
 
 Operator commands for the optional residuals (run yourself, in your terminal; the agent must not): `ob login`; `./scripts/web-restart.sh` (session-ending); `git push` when/if you choose to publish `dcf0590` and the branch.
@@ -93,4 +93,16 @@ $ bash scripts/app-ux-audit.sh --views system,evidence
 findings: 0
 $ ./scripts/harness.sh --fast
 gates passed: 4   gates failed: 0
+```
+
+## Verification recheck (2027-01-01T01:31Z)
+
+Probe self-test still passes after the recovery work; see the repository at
+https://github.com/swipswaps/opencode-deepseek-jev.
+
+```text
+$ python3 scripts/dashboard-api-probe.py --self-test
+result: PASS
+2027-01-01T01:31Z
+exit=0
 ```
