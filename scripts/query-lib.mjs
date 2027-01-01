@@ -104,20 +104,23 @@ export function apiSearchFresh(dbPath, q, limit, full = false) {
   return { q: needle, sessions, hits, full: !!full };
 }
 
-// /api/integrations: json_extract GROUP BY over every part (8.6 s measured).
-// Static enough for a 60 s cache; runs in the worker.
+// /api/integrations: json_extract GROUP BY over a recent window. A full scan
+// over the live 3.7GB part table measured >45s and starved the fast worker;
+// the newest 5000 tool parts answer the panel in well under a second.
 export function apiIntegrationsFresh(dbPath) {
   const tools = queryDb(
     dbPath,
-    "SELECT json_extract(data,'$.tool') tool, COUNT(*) n FROM part WHERE json_extract(data,'$.type')='tool' GROUP BY tool ORDER BY n DESC"
+    "SELECT json_extract(data,'$.tool') tool, COUNT(*) n FROM (" +
+      "SELECT data FROM part ORDER BY rowid DESC LIMIT 5000" +
+    ") WHERE json_extract(data,'$.type')='tool' GROUP BY tool ORDER BY n DESC"
   );
   const sum = (re) => tools.filter((t) => re.test(t.tool || "")).reduce((a, t) => a + t.n, 0);
   return { jev: sum(/jev/i), laya: sum(/laya/i), tools };
 }
 
-// /api/cost: polling endpoint (home every 2 s). Cold compute includes 12
-// correlated part lookups; run it in the worker so a TTL expiry cannot block
-// the loop. Same payload the home page already renders.
+// /api/cost: polling endpoint (home every 2 s). The correlated MIN/MAX(part)
+// lookups and MAX(part.time_created) scanned the 3.7GB table (>120s on the live
+// store); use one grouped bounds query and the session table's time_updated.
 export function apiCostFresh(dbPath) {
   const totals = queryDb(
     dbPath,
@@ -125,14 +128,18 @@ export function apiCostFresh(dbPath) {
   )[0];
   const sessions = queryDb(
     dbPath,
-    "SELECT s.id, s.title, s.cost, s.tokens_input, s.tokens_output, s.tokens_reasoning, s.tokens_cache_read, s.model, s.agent, s.directory, s.time_created, s.time_updated, " +
-      "(SELECT MIN(p.time_created) FROM part p WHERE p.session_id=s.id) p_start, " +
-      "(SELECT MAX(p.time_updated) FROM part p WHERE p.session_id=s.id) p_end " +
-      "FROM session s ORDER BY s.time_created DESC LIMIT 12"
+    "WITH recent AS (" +
+      "SELECT id, title, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, model, agent, directory, time_created, time_updated " +
+      "FROM session ORDER BY time_created DESC LIMIT 12" +
+    "), bounds AS (" +
+      "SELECT p.session_id, MIN(p.time_created) p_start, MAX(p.time_updated) p_end " +
+      "FROM part p JOIN recent r ON r.id = p.session_id GROUP BY p.session_id" +
+    ") SELECT r.id, r.title, r.cost, r.tokens_input, r.tokens_output, r.tokens_reasoning, r.tokens_cache_read, r.model, r.agent, r.directory, r.time_created, r.time_updated, b.p_start, b.p_end " +
+      "FROM recent r LEFT JOIN bounds b ON b.session_id = r.id ORDER BY r.time_created DESC"
   );
-  const latest = queryDb(dbPath, "SELECT title FROM session ORDER BY time_created DESC LIMIT 1")[0];
-  const lastPart = queryDb(dbPath, "SELECT MAX(time_created) m FROM part")[0];
-  const active = !!(lastPart && lastPart.m && Date.now() - Number(lastPart.m) < 30000);
+  const latest = queryDb(dbPath, "SELECT title, time_updated FROM session ORDER BY time_created DESC LIMIT 1")[0];
+  const lastUpdate = queryDb(dbPath, "SELECT MAX(time_updated) m FROM session")[0];
+  const active = !!(lastUpdate && lastUpdate.m && Date.now() - Number(lastUpdate.m) < 30000);
   return { totals, sessions, latest: latest ? latest.title : null, active };
 }
 

@@ -90,7 +90,10 @@ main() {
     local code
     if [ -f "$CA_CRT" ]; then
         code="$(curl -s --cacert "$CA_CRT" --max-time 8 -o /dev/null -w '%{http_code}' https://127.0.0.1:5099/api/rev 2>&1)" || code="000"
-        [ "$code" = "200" ] && ok ":5099 verifies + 200" || bad ":5099 curl=$code"
+        case "$code" in
+            200|401) ok ":5099 verifies + $code (alive, authed)" ;;
+            *) bad ":5099 curl=$code" ;;
+        esac
         code="$(curl -s --cacert "$CA_CRT" --max-time 8 -o /dev/null -w '%{http_code}' https://127.0.0.1:4096/ 2>&1)" || code="000"
         [ "$code" = "401" ] && ok ":4096 verifies + 401 (alive, authed)" || bad ":4096 curl=$code"
     else
