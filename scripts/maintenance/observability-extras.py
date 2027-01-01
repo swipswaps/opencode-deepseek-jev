@@ -140,11 +140,43 @@ HOST_RES_CMD = (
     "printf 'dstate '; ps -eo stat= | awk '/^D/{n++} END{print n+0}'"
 )
 
+# The last K warnings of the last 2 h, from the journal: jmsg K NAME MATCHES...
+# With "-n 80 --since -2h" journalctl goes back until it has 80 lines, however
+# old they are, and only then leaves out those from before the date. A node
+# with few such warnings has its whole journal read for that. On 2026-12-31 it
+# took 28 s and 67 s on the hard disk of Darkhouse, was started anew every
+# 30 s, went on when ssh gave up after 12 s, kept that disk 95 to 99 % busy,
+# and what ssh had read by then was thrown away. Measured with systemd 258 and
+# 600000 lines, of which none matched: 240373 looks into the journal with -n,
+# and 776 without it. So only the date is given here, and tail does the rest.
+# A node also remembers what the last search found, in its runtime directory
+# (memory, not disk), and searches again when that is 10 minutes old: never
+# twice at once, last in the queue for processor and disk, and for 5 minutes
+# at most. Nobody waits for that: the next pass shows what it found. On ws24
+# systemd ends what a pass leaves behind, so there it waits, JWAIT s at most.
+# Refs: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
+#       https://man7.org/linux/man-pages/man1/ionice.1.html
+#       https://man7.org/linux/man-pages/man1/flock.1.html
+JOURNAL_FN = (
+    "jmsg() { k=$1; n=$2; shift 2; d=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/jev-journal\"; "
+    "mkdir -p -m 700 \"$d\" || { printf 'journal_unavailable=%s\\n' \"$n\"; return; }; f=\"$d/$n\"; "
+    "if [ ! -e \"$f.asked\" ] || [ -n \"$(find \"$f.asked\" -mmin +9)\" ]; then : > \"$f.asked\"; "
+    "( flock -n 9 || exit 0; "
+    "{ nice -n 19 ionice -c 3 timeout \"${JWAIT:-300}\" journalctl \"$@\" --since=-2h -q -o cat; "
+    "printf '%s' \"$?\" > \"$f.code\"; } | tail -n \"$k\" > \"$f.new\"; "
+    "[ \"$(cat \"$f.code\")\" != 0 ] || mv -f \"$f.new\" \"$f.lines\" "
+    ") 9> \"$f.lock\" < /dev/null > \"$f.log\" 2>&1 & "
+    "[ -z \"${JWAIT:-}\" ] || wait $!; fi; "
+    "[ ! -e \"$f.code\" ] || [ \"$(cat \"$f.code\")\" = 0 ] || printf 'journal_unavailable=%s\\n' \"$n\"; "
+    "[ ! -e \"$f.lines\" ] || cat \"$f.lines\"; }; "
+)
+
 # Read-only link/hardware/message collection shared by the local host and the
 # batched SSH calls. Emits key=value records separated by `iface=` plus a
 # @@ROUTES section (default routes), @@KMSG (kernel warnings) and @@WPA
-# (supplicant warnings). No secrets, no writes, no packet capture.
-LINKS_BODY = (
+# (supplicant warnings). No secrets, no packet capture; the only writes are
+# what JOURNAL_FN remembers.
+LINKS_BODY = JOURNAL_FN + (
     "printf '@@LINKS\\n'; "
     "for d in /sys/class/net/*; do "
     "[ -e \"$d/wireless\" ] || [ -e \"$d/phy80211\" ] || continue; "
@@ -177,10 +209,10 @@ LINKS_BODY = (
     "printf '%s=%s\\n' \"$s\" \"$(cat \"$d/statistics/$s\")\"; done; "
     "done; "
     "printf '@@ROUTES\\n'; ip -4 route show default; "
-    "printf '@@KMSG\\n'; journalctl -k -p warning --since -2h -o cat -n 80 || printf 'journal_unavailable=kernel\\n'; "
-    "printf '@@WPA\\n'; journalctl -u wpa_supplicant -p warning --since -2h -o cat -n 40 || printf 'journal_unavailable=supplicant\\n'"
+    "printf '@@KMSG\\n'; jmsg 80 kernel -k -p warning; "
+    "printf '@@WPA\\n'; jmsg 40 supplicant -u wpa_supplicant -p warning"
 )
-LOCAL_LINKS_CMD = LINKS_BODY + "; printf '\\n@@END\\n'"
+LOCAL_LINKS_CMD = "JWAIT=10; " + LINKS_BODY + "; printf '\\n@@END\\n'"
 
 
 def parse_host_resources(text):
@@ -1570,6 +1602,54 @@ def system_snapshot():
             "cycle_pressure_backoff": (cycle_state or {}).get("pressure_backoff")}
 
 
+def journal_self_test(check):
+    """The searches in the journal, with a stand-in for journalctl that writes down how it was called and takes 4 s."""
+    OBS.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OBS) as td:  # in /tmp a program may not be allowed to run (noexec)
+        td = Path(td)
+        (td / "bin").mkdir()
+        fake = td / "bin/journalctl"
+        fake.write_text("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s/calls; sleep 4; [ ! -e %s/broken ] || exit 3\n"
+                        "for i in 1 2 3; do printf 'search %%s line %%s\\n' \"$(wc -l < %s/calls)\" $i; done\n" % (td, td, td), encoding="utf-8")
+        fake.chmod(0o755)
+        if not os.access(fake, os.X_OK):
+            print("SKIP journal: no program may be started from %s" % OBS)
+            return
+        ask = "PATH=%s:$PATH; export PATH; XDG_RUNTIME_DIR=%s; %s jmsg 2 kernel -k -p warning" % (td / "bin", td, JOURNAL_FN)
+
+        def calls():
+            return (td / "calls").read_text().splitlines() if (td / "calls").exists() else []
+
+        def settled(n):
+            """Until search N has begun, and then until it has ended."""
+            until = time.monotonic() + 20
+            while time.monotonic() < until and len(calls()) < n:
+                time.sleep(0.05)
+            run(["flock", "-w", "20", str(td / "jev-journal/kernel.lock"), "true"], timeout=25)
+
+        def later():
+            os.utime(td / "jev-journal/kernel.asked", (time.time() - 660,) * 2)
+        begun = time.monotonic()
+        rc, first, err = run(["sh", "-c", ask])
+        check("journal: nobody waits for a search", rc == 0 and first == "" and time.monotonic() - begun < 3.5)
+        settled(1)
+        rc, text, err = run(["sh", "-c", ask])
+        check("journal: the next pass shows the last lines that it found", text == "search 1 line 2\nsearch 1 line 3\n")
+        check("journal: bounded by the date, never by a number of lines", calls() == ["-k -p warning --since=-2h -q -o cat"])
+        later()
+        run(["sh", "-c", ask])
+        later()
+        rc, text, err = run(["sh", "-c", ask])
+        settled(2)
+        check("journal: after 10 min one more, never two at once, and the old lines until it is done",
+              len(calls()) == 2 and text.startswith("search 1 line 2"))
+        (td / "broken").touch()
+        later()
+        rc, text, err = run(["sh", "-c", "JWAIT=30; " + ask], timeout=40)
+        check("journal: here the pass waits, and a search that failed is said",
+              text.splitlines() == ["journal_unavailable=kernel", "search 2 line 2", "search 2 line 3"])
+
+
 def self_test():
     fails = 0
 
@@ -1689,6 +1769,7 @@ def self_test():
                                {"name": "now", "guidance": {"received": now_iso()}}])
     check("node guidance staleness is age-based", guided[0]["guidance"].get("stale") is True
           and guided[1]["guidance"].get("stale") is False)
+    journal_self_test(check)
     probe_sock = socket.socket()
     probe_sock.bind(("127.0.0.1", 0))
     closed_port = probe_sock.getsockname()[1]

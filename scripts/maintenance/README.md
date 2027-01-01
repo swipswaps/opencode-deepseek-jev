@@ -222,6 +222,13 @@ set -a; . ./.env.local; set +a
 - System view: `observability-extras.py` writes read-only `system.json` (apps/
   services/timers/containers/resources/storage and deduped redacted events);
   `/api/system` + `/app/#system` expose it with no action buttons.
+- Journal searches on the nodes: `observability-extras.py` asks each node for
+  the radio warnings of the last 2 h. A node searches at most every 10 min,
+  never twice at once, last in the queue for processor and disk (`nice`,
+  `ionice`, `flock`), and keeps the result in `$XDG_RUNTIME_DIR/jev-journal`.
+  Never use `journalctl -n N --since DATE` for few matches: it goes back until
+  it has N lines, through the whole journal if need be. Give only the date and
+  use `tail`. On 2026-12-31 that kept the hard disk of Darkhouse 95 % busy.
 - NetworkManager tray: `nm-applet` restored with active XFCE session env after
   clearing the `host-autoheal` circuit; System tab reports running/ok.
 - 2026-12-18 16:00 ws24 hard freeze: unclean journals/pstore empty; last
