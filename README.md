@@ -13,6 +13,73 @@ handoff documents, and scripts for the OpenCode + DeepSeek + Jev stack. The
 README title names the stack; this line supplies the expansion that
 [RULES #96](RULES.md) requires on first use.
 
+## Where we are — 2027-01-01 (stall self-heal + bounded dashboard reads)
+
+> **Canonical starting point for this round.** The web stack now detects and
+> repairs its own stalls without manual PID hunting: bounded database
+> rollups keep the single-threaded dashboard responsive, an orphan reaper
+> removes stray scratch servers, and the watchdog restarts a wedged dashboard
+> through its supervisor with TERM->KILL escalation.
+
+### Stall detection and self-heal (reusable)
+
+- **`scripts/web-health.sh`** is the reusable stall detector and self-healer
+  (scheduled by `opencode-web-health.timer`, safe to run from a terminal):
+  - **Detect:** probes `:4096` and `:5099` on loopback and every present
+    Nebula/Tailscale/LAN address with a bounded timeout; a live process whose
+    event loop is blocked by a slow query answers `000` and counts as DOWN.
+    A persisting failure needs the consecutive-failure threshold plus a
+    cooldown before action, so a restart window cannot cause a restart loop.
+  - **Reap orphans:** a `dashboard.mjs` reparented to PID 1 on a non-service
+    port (for example a scratch server left by an interrupted test gate) is
+    terminated and, if unresponsive, SIGKILLed. This prevents a stray scan of
+    the 3.7 GB store from starving both UIs.
+  - **Heal dashboard-only stalls:** kills the wedged dashboard child inside
+    `opencode-deepseek-web` (TERM, then KILL), then waits for the entrypoint
+    supervisor to restart exactly one instance; a detached fallback starts
+    only if the supervisor stays down. It never races the supervisor into an
+    `EADDRINUSE` loop and never restarts the whole container just to fix
+    `:5099`.
+  - **Heal full outages:** delegates to the checkpointed, ledger-logged
+    `scripts/recover-4096.sh --recover` (single bounded restart + re-probe),
+    preserving logs under `logs/` and writing `RECOVERY` rows to the ledger.
+- **Bounded reads keep the dashboard fast on the live store:**
+  - `scripts/query-lib.mjs` search/patterns/signals/words read only the newest
+    parts of the recent sessions (rowid append order via `part_session_idx`),
+    parsing JSON once instead of repeated `json_extract` full scans; `/api/search`
+    measures ~3 s and `/api/patterns` ~1.5 s on the 3.7 GB store instead of
+    timing out the request.
+  - `scripts/session-health.mjs` bounds S0/S1 to the newest 200 parts per
+    recent session, so `/api/health` and `session-guard.sh --handoff` finish
+    in seconds instead of hanging >90 s; `--self-test` covers the detector.
+- **Scratch-server hygiene:** `scripts/test-dashboard.sh` traps EXIT/INT/TERM
+  and terminates its test server on port `5196`; `scripts/certs-verify.sh`
+  retries a transient `:5099` `000` across the hourly supervisor restart gap.
+
+### How to use
+
+```bash
+./scripts/web-health.sh --self-test   # offline detector/self-heal contracts
+./scripts/web-health.sh              # probe + reap + heal now (quiet on OK)
+./scripts/web-health.sh --quiet
+./scripts/recover-4096.sh --self-test
+./scripts/recover-4096.sh --recover --json --no-log
+node --experimental-sqlite scripts/session-health.mjs --self-test
+bash scripts/certs-verify.sh
+systemctl --user list-timers opencode-web-health.timer --no-pager
+```
+
+### Verification (2027-01-01)
+
+- `scripts/web-health.sh --self-test`: PASS (threshold + cooldown + clear +
+  dashboard-only + 401-healthy + orphan-reap).
+- `scripts/recover-4096.sh --self-test`: PASS (11 checks).
+- `node --experimental-sqlite scripts/session-health.mjs --self-test`: PASS.
+- `bash scripts/certs-verify.sh`: `ALL CHECKS PASSED`.
+- Live `/api/search` ~3.0 s, `/api/patterns` ~1.5 s, `/api/signals` ~0.6 s,
+  `/api/words` ~2.2 s on the 3.7 GB `opencode.db`; `/api/health` ~6 s total
+  including `budgetRisks`.
+
 ## Where we are — 2026-12-27 (three-node network self-heal, audit-rules fix, scheduled traces)
 
 > **Canonical starting point for this round.** Older dated sections remain

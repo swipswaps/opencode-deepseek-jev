@@ -135,6 +135,7 @@ export function budgetRisks(dbPath, opts = {}) {
 export const DEFAULTS = {
   runMs: 120_000, // a tool "running" longer than this is a stall
   recentSessions: 40, // only the most recent N sessions are online-interesting
+  recentParts: 200, // newest parts per session inspected (rowid = append order)
 };
 
 // Tools that legitimately stay `state.status="running"` while awaiting OPERATOR
@@ -160,71 +161,86 @@ export function healthReport(dbPath, opts = {}) {
   const now = opts.now ?? Date.now(); // injectable for deterministic tests
   const runMs = opts.runMs ?? DEFAULTS.runMs;
   const recent = opts.recentSessions ?? DEFAULTS.recentSessions;
+  const recentParts = Math.max(
+    1,
+    Number(opts.recentParts ?? DEFAULTS.recentParts) || DEFAULTS.recentParts,
+  );
   const db = new DatabaseSync(dbPath, { readOnly: true });
 
-  // S0 — tools stuck in `running` (join session for per-model attribution).
-  // Interactive tools (a pending `question`) are excluded: they block on the
-  // OPERATOR, not on the server, so they are not a stall.
-  const excl = INTERACTIVE_TOOLS.map((t) => `'${t}'`).join(",");
-  const running = db
+  const sessions = db
     .prepare(
-      `SELECT p.session_id                           AS session_id,
-              p.time_created                          AS time_created,
-              json_extract(p.data,'$.tool')           AS tool,
-              json_extract(p.data,'$.state.input.command') AS cmd,
-              s.model                                 AS model
-         FROM part p LEFT JOIN session s ON s.id = p.session_id
-        WHERE json_extract(p.data,'$.type') = 'tool'
-          AND json_extract(p.data,'$.state.status') = 'running'
-          AND json_extract(p.data,'$.tool') NOT IN (${excl})
-          AND p.time_created < ?
-          AND p.session_id IN (SELECT id FROM session ORDER BY time_created DESC LIMIT ?)
-        ORDER BY p.time_created DESC
-        LIMIT 20`,
+      `SELECT id, title, model FROM session
+        ORDER BY time_created DESC LIMIT ?`,
     )
-    .all(now - runMs, recent);
+    .all(recent);
 
-  // S1 — blank tails among recent sessions. The extra `< now - runMs` bound
-  // removes the transient "a tool is legitimately in progress right now" case
-  // that would otherwise look blank on every active session.
-  // Single grouped pass (was 2 correlated full-table scans per session):
-  // MAX over the same per-session sets, so results are identical. The part
-  // table grows without bound while recent sessions hold most of it; 80
-  // correlated scans turned this into the dashboard's slowest sync query
-  // (~5 s, blocking the single-threaded server on every /api/health miss).
-  const blank = db
-    .prepare(
-      `SELECT s.id    AS id,
-              s.title AS title,
-              s.model AS model,
-              MAX(CASE WHEN json_extract(p.data,'$.type') = 'text'
-                       THEN p.time_created END) AS last_text,
-              MAX(CASE WHEN json_extract(p.data,'$.type') = 'tool'
-                        AND json_extract(p.data,'$.tool') NOT IN (${excl})
-                       THEN p.time_created END) AS last_tool
-         FROM session s LEFT JOIN part p ON p.session_id = s.id
-        WHERE s.id IN (SELECT id FROM session
-                        ORDER BY time_created DESC LIMIT ?)
-        GROUP BY s.id
-       HAVING last_tool IS NOT NULL
-          AND last_tool < ?
-          AND (last_text IS NULL OR last_text < last_tool)`,
-    )
-    .all(recent, now - runMs);
-
-  const scanned = db
-    .prepare(
-      `SELECT COUNT(*) AS c FROM (
-         SELECT id FROM session ORDER BY time_created DESC LIMIT ?)`,
-    )
-    .get(recent).c;
+  // `part` has no (session_id, time_created) index, so ordering by time_created
+  // scans every part of every recent session (58k parts / >90 s on the live
+  // 3.7 GB store). `part` is append-only, so rowid DESC is newest-first and the
+  // part_session_idx index serves it in reverse without a temp sort. This
+  // inspects only the newest `recentParts` parts per session: a running tool
+  // and the blank tail both sit at the tail of a session.
+  const partStmt = db.prepare(
+    `SELECT time_created, data FROM part
+      WHERE session_id = ?
+      ORDER BY rowid DESC LIMIT ?`,
+  );
+  const interactive = new Set(INTERACTIVE_TOOLS);
+  const running = [];
+  const blank = [];
+  for (const s of sessions) {
+    const parts = partStmt.all(s.id, recentParts);
+    let lastText = null;
+    let lastTool = null;
+    for (const p of parts) {
+      let data;
+      try {
+        data = JSON.parse(p.data);
+      } catch {
+        continue;
+      }
+      if (!data || typeof data !== "object") continue;
+      if (data.type === "text") {
+        if (lastText === null || p.time_created > lastText) lastText = p.time_created;
+      } else if (data.type === "tool") {
+        const tool = data.tool;
+        if (tool == null || interactive.has(tool)) continue;
+        if (lastTool === null || p.time_created > lastTool) lastTool = p.time_created;
+        const state = data.state && typeof data.state === "object" ? data.state : {};
+        if (state.status === "running" && p.time_created < now - runMs) {
+          running.push({
+            session_id: s.id,
+            time_created: p.time_created,
+            tool,
+            cmd: state.input && state.input.command,
+            model: s.model,
+          });
+        }
+      }
+    }
+    if (
+      lastTool !== null &&
+      lastTool < now - runMs &&
+      (lastText === null || lastText < lastTool)
+    ) {
+      blank.push({
+        id: s.id,
+        title: s.title,
+        model: s.model,
+        last_text: lastText,
+        last_tool: lastTool,
+      });
+    }
+  }
+  running.sort((a, b) => b.time_created - a.time_created);
+  const topRunning = running.slice(0, 20);
 
   // Exclude a session already reported by S0 from S1 (avoid double-counting a
   // single incident as two findings).
-  const stallSessions = new Set(running.map((r) => r.session_id));
+  const stallSessions = new Set(topRunning.map((r) => r.session_id));
 
   const findings = [];
-  for (const r of running) {
+  for (const r of topRunning) {
     findings.push({
       kind: "running_tool",
       session: r.session_id,
@@ -251,10 +267,10 @@ export function healthReport(dbPath, opts = {}) {
     ts: new Date(now).toISOString(),
     db: dbPath,
     method: "db-readonly",
-    thresholds: { run_ms: runMs, recent_sessions: recent },
+    thresholds: { run_ms: runMs, recent_sessions: recent, recent_parts: recentParts },
     counts: {
-      sessions_scanned: scanned,
-      running_tools: running.length,
+      sessions_scanned: sessions.length,
+      running_tools: topRunning.length,
       blank_tails: findings.filter((f) => f.kind === "blank_tail").length,
       findings: findings.length,
     },

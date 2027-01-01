@@ -220,11 +220,10 @@ c_dashboard() {
     p=$(probe "https://127.0.0.1:5099/api/rev" 8)
     code=${p%% *}
     secs=${p#* }
-    if [ "$code" = "200" ]; then
-        printf 'PASS|/api/rev 200 %ss' "$secs"
-    else
-        printf 'FAIL|/api/rev -> %s; dashboard shares the web process' "$code"
-    fi
+    case "$code" in
+        200|401) printf 'PASS|/api/rev %s %ss (401=alive, auth required)' "$code" "$secs" ;;
+        *) printf 'FAIL|/api/rev -> %s; dashboard shares the web process' "$code" ;;
+    esac
 }
 
 c_certs() {
